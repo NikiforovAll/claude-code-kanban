@@ -4880,8 +4880,14 @@ body.show-resizing iframe {
 .sidebar-right .terminal-pane.dock-rail-on,
 .sidebar-right .terminal-pane.show-docked {
   padding-left: 0;
-  --dock-start: calc(var(--dock-panel-w) + var(--dock-rail-w) + 12px);
+  --dock-start: calc(var(--dock-panel-w) + var(--dock-rail-w));
   --dock-end: 0px;
+}
+/* The gap sits in the frame's border, not the host, so the host's focus ring stays hidden there. */
+.sidebar-right .terminal-pane.dock-rail-on .terminal-frame,
+.sidebar-right .terminal-pane.show-docked .terminal-frame {
+  box-sizing: border-box;
+  border-left: 12px solid var(--bg-deep);
 }
 .sidebar-right .dock-rail {
   right: auto;
@@ -9390,6 +9396,10 @@ body.light .msg-assistant .msg-text {
   transition:
     color 0.15s ease,
     border-color 0.15s ease;
+}
+
+.help-docs + .help-docs {
+  margin-left: -6px;
 }
 
 .help-docs:hover {
