@@ -150,6 +150,10 @@ body::before {
   height: 100vh;
 }
 
+.sidebar-right .app {
+  flex-direction: row-reverse;
+}
+
 /* #endregion */
 
 /* #region SIDEBAR */
@@ -364,6 +368,70 @@ body::before {
 
 .sidebar.collapsed .sidebar-resize-handle {
   display: none;
+}
+
+.sidebar-right .sidebar {
+  border-right: none;
+  border-left: 1px solid color-mix(in srgb, var(--border) 35%, transparent);
+  box-shadow: -1px 0 12px rgba(0, 0, 0, 0.04);
+}
+.sidebar-right .sidebar-resize-handle {
+  right: auto;
+  left: 0;
+}
+.sidebar-right .sessions-list {
+  padding-left: 10px;
+}
+.sidebar-right
+  :is(
+    .sg-section-label,
+    .session-group-header,
+    .project-group-header,
+    .project-group-breadcrumb,
+    .pinned-sub-header,
+    .sg-sub-label
+  ) {
+  margin-left: -2px;
+}
+.sidebar-right :is(.sg-section-label, .session-group-header, .project-group-header) {
+  padding-left: 6px;
+}
+.sidebar-right .project-group-breadcrumb {
+  padding-left: 24px;
+}
+.sidebar-right .pinned-sub-header {
+  padding-left: 14px;
+}
+.sidebar-right .sg-sub-label {
+  padding-left: 4px;
+}
+.sidebar-right .sidebar-toggle-btn svg {
+  scale: -1 1;
+}
+.sidebar-right .app > .detail-panel:not(.expanded),
+.sidebar-right .app > .message-panel {
+  left: 0;
+  right: auto;
+  border-left: none;
+  border-right: 1px solid color-mix(in srgb, var(--border) 35%, transparent);
+  box-shadow: 1px 0 12px rgba(0, 0, 0, 0.04);
+}
+.sidebar-right .app > .message-panel.full-width {
+  right: var(--sidebar-w, 0);
+}
+.sidebar-right .app > :is(.detail-panel, .message-panel) > .panel-resize-handle,
+.sidebar-right .kanbot-popover.docked .kanbot-resize {
+  left: auto;
+  right: 0;
+}
+.sidebar-right .kanbot-popover:not(.expanded, .docked) {
+  left: auto;
+  right: 12px;
+}
+.sidebar-right .kanbot-popover.docked:not(.expanded) {
+  left: 0;
+  right: auto;
+  border-width: 0 1px 0 0;
 }
 
 .panel-resize-handle {
@@ -4137,6 +4205,8 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
 .terminal-pane {
   --dock-rail-w: 0px;
   --dock-panel-w: 0px;
+  --dock-start: 0px;
+  --dock-end: calc(var(--dock-panel-w) + var(--dock-rail-w));
 }
 
 .terminal-pane.dock-rail-on {
@@ -4156,13 +4226,14 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
 
 .terminal-pane.dock-rail-on .terminal-frame,
 .terminal-pane.show-docked .terminal-frame {
-  width: calc(100% - var(--dock-panel-w) - var(--dock-rail-w));
+  margin-left: var(--dock-start);
+  width: calc(100% - var(--dock-start) - var(--dock-end));
 }
 
 .terminal-pane.dock-rail-on .terminal-bar,
 .terminal-pane.show-docked .terminal-bar {
   top: 8px;
-  right: calc(8px + var(--dock-panel-w) + var(--dock-rail-w));
+  right: calc(8px + var(--dock-end));
 }
 
 .dock-rail {
@@ -4236,8 +4307,8 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  border-left: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  border: solid var(--border);
+  border-width: 0 0 1px 1px;
   background: var(--bg-surface);
   color: var(--text-secondary);
   font-family: var(--font-mono);
@@ -4804,6 +4875,40 @@ body.show-resizing {
 
 body.show-resizing iframe {
   pointer-events: none;
+}
+
+.sidebar-right .terminal-pane.dock-rail-on,
+.sidebar-right .terminal-pane.show-docked {
+  padding-left: 0;
+  --dock-start: calc(var(--dock-panel-w) + var(--dock-rail-w) + 12px);
+  --dock-end: 0px;
+}
+.sidebar-right .dock-rail {
+  right: auto;
+  left: 0;
+  border-left: 0;
+  border-right: 1px solid var(--border);
+}
+.sidebar-right .dock-addon,
+.sidebar-right .show-card.docked {
+  right: auto;
+  left: var(--dock-rail-w);
+  border-style: solid;
+  border-width: 0 1px 1px 0;
+}
+.sidebar-right .dock-addon.expanded,
+.sidebar-right .show-card.docked.expanded {
+  right: 0;
+}
+.sidebar-right .show-card:not(.docked) {
+  right: var(--show-inset);
+}
+.sidebar-right .show-card.expanded:not(.docked) {
+  left: calc(var(--show-inset) + var(--dock-rail-w));
+}
+.sidebar-right .show-dock-edge {
+  left: auto;
+  right: 0;
 }
 
 .show-reopen {
@@ -5832,7 +5937,7 @@ body.show-resizing iframe {
   width: 60vw;
 }
 .message-panel.full-width {
-  left: var(--sidebar-edge, 0);
+  left: var(--sidebar-w, 0);
   width: auto;
 }
 .message-panel.full-width .panel-resize-handle {

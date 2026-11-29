@@ -34,6 +34,17 @@
   },
   "settings": [
     {
+      "key": "sidebarSide",
+      "type": "choice",
+      "label": "Sidebar side",
+      "help": "Puts the sessions sidebar on the left or the right of the board.",
+      "options": [
+        { "value": "left", "label": "Left" },
+        { "value": "right", "label": "Right" }
+      ],
+      "default": "left"
+    },
+    {
       "key": "zenCentered",
       "type": "boolean",
       "label": "Center zen mode",

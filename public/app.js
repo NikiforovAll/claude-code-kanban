@@ -1052,9 +1052,8 @@ function initMessagePanelFull() {
   const panel = document.getElementById('message-panel');
   const sidebar = document.querySelector('.sidebar');
   if (sidebar) {
-    const sync = () => panel.style.setProperty('--sidebar-edge', `${sidebar.getBoundingClientRect().right}px`);
+    const sync = ([e]) => panel.style.setProperty('--sidebar-w', `${e.borderBoxSize[0].inlineSize}px`);
     new ResizeObserver(sync).observe(sidebar);
-    sync();
   }
   applyMessagePanelFull(store.getItem(MESSAGE_PANEL_FULL_KEY) === 'true');
 }
@@ -12765,6 +12764,7 @@ let terminalHost = null;
 let sentTerminalHost = null;
 
 function applyHubSettings(s) {
+  document.documentElement.classList.toggle('sidebar-right', s.sidebarSide === 'right');
   sessionsList.classList.toggle('zen-centered', s.zenCentered === true);
   if (s.zenPattern) sessionsList.dataset.zenPattern = s.zenPattern;
   else delete sessionsList.dataset.zenPattern;
@@ -13175,15 +13175,16 @@ function _initDragResize(handle, { onStart, onMove, onEnd }) {
 function initSidebarResize() {
   const sidebar = document.querySelector('.sidebar');
   const handle = document.getElementById('sidebar-resize');
-  let startWidth;
+  let startWidth, sign;
 
   _initDragResize(handle, {
     onStart() {
       if (sidebar.classList.contains('collapsed')) return false;
       startWidth = sidebar.offsetWidth;
+      sign = growSign(handle, sidebar);
     },
     onMove(dx) {
-      const w = Math.min(600, Math.max(200, startWidth + dx));
+      const w = Math.min(600, Math.max(200, startWidth + sign * dx));
       sidebar.style.setProperty('--sidebar-width', `${w}px`);
       sidebar.style.width = `${w}px`;
     },
@@ -13197,15 +13198,23 @@ function initPanelResize(panelId, handleId, cssVar) {
   initResize(document.getElementById(panelId), document.getElementById(handleId), cssVar, panelWidthKey(panelId), 200);
 }
 
+// The sidebar side setting moves grips between edges, so the drag direction comes from where the grip is.
+function growSign(handle, el) {
+  const h = handle.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  return h.left + h.width / 2 > r.left + r.width / 2 ? 1 : -1;
+}
+
 function initResize(panel, handle, cssVar, key, min) {
-  let startWidth;
+  let startWidth, sign;
   _initDragResize(handle, {
     onStart() {
       startWidth = panel.offsetWidth;
+      sign = growSign(handle, panel);
       panel.classList.add('resizing');
     },
     onMove(dx) {
-      panel.style.setProperty(cssVar, `${Math.max(min, startWidth - dx)}px`);
+      panel.style.setProperty(cssVar, `${Math.max(min, startWidth + sign * dx)}px`);
     },
     onEnd() {
       panel.classList.remove('resizing');
@@ -19364,11 +19373,12 @@ function startDockDrag(e, panel) {
   edge.setPointerCapture(e.pointerId);
   const hostW = dockHostWidth();
   const start = { x: e.clientX, w: panel.offsetWidth };
+  const sign = growSign(edge, panel);
   let w = start.w;
   let raf = 0;
   document.body.classList.add('show-resizing');
   const move = (ev) => {
-    w = showDockWidth(Math.round(start.w + start.x - ev.clientX), hostW);
+    w = showDockWidth(Math.round(start.w + sign * (ev.clientX - start.x)), hostW);
     raf ||= requestAnimationFrame(() => {
       raf = 0;
       panel.style.setProperty('--show-dock-drag', `${w}px`);
