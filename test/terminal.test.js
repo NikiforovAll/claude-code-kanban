@@ -878,7 +878,7 @@ describe('terminal restore', { concurrency: true }, () => {
   const GAP_MS = 60;
   const SAVE_MS = 20;
 
-  function service(restore, initial, { live = [], dead = new Set(), rekeys = [] } = {}) {
+  function service(restore, initial, { live = [], dead = new Set(), rekeys = [], lines = [] } = {}) {
     const store = { data: initial, loads: 0, saves: 0 };
     const pty = fakePty();
     const t = createTerminalService({
@@ -899,9 +899,31 @@ describe('terminal restore', { concurrency: true }, () => {
       isPidAlive: (pid) => !dead.has(pid),
       exitPollMs: SAVE_MS,
       onRekey: (from, to) => rekeys.push([from, to]),
+      log: (line) => lines.push(line),
     });
     return { t, pty, store };
   }
+
+  it('logs with a timestamp why each terminal leaves the restore list', async () => {
+    const lines = [];
+    const { t, pty, store } = service(true, { sessions: [A, ELSEWHERE, UNKNOWN, B] }, { lines });
+    const left = (id) => lines.find((l) => l.includes(`Terminal ${id} left the restore list`));
+    t.restore();
+    await until(() => store.data.sessions.length === 2);
+    assert.match(lines[0], new RegExp(`^\\d{4}-\\d\\d-\\d\\dT\\S+Z Restoring 4 terminal\\(s\\): ${A}, ${ELSEWHERE}, ${UNKNOWN}, ${B}$`));
+    assert.match(left(ELSEWHERE), /not restored, claude runs it outside this board$/);
+    assert.match(left(UNKNOWN), /not restored, unknown session$/);
+    assert.equal(left(A), undefined);
+
+    assert.equal(t.end(A, TOKEN), null);
+    await until(() => left(A));
+    assert.match(left(A), /: ended from the board$/);
+
+    pty.spawned.find((p) => p.args.join(' ').includes(B)).exit();
+    await until(() => left(B));
+    assert.match(left(B), /: terminal process exited \(code 0\)$/);
+    t.shutdown();
+  });
 
   it('spawns on the bundled ConPTY when asked, and falls back when it fails', { skip: process.platform !== 'win32' }, async () => {
     const pty = fakePty();
