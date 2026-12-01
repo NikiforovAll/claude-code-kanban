@@ -4535,12 +4535,11 @@ function renderSessions() {
   sessionsList.classList.toggle('zen', zenMode || zenScope);
   sessionsList.dataset.zenState = zenSession ? sessionState(zenSession) : '';
   let filteredSessions;
-  if (zenScope) {
-    const scoped = getFilteredSessions({ zen: true });
-    // inZenScope places a nested child with its parent, so the anchors come from the unscoped list.
-    if (zenProject) childAnchors = computeChildAnchors(scoped);
-    filteredSessions = applyStableSessionOrder(zenProject ? scoped.filter(inZenScope) : scoped);
-  } else if (zenMode) filteredSessions = zenSession ? [zenSession] : [];
+  const scoped = zenScope ? getFilteredSessions({ zen: true }) : null;
+  // inZenScope places a nested child with its parent, so the anchors come from the unscoped list.
+  if (zenProject) childAnchors = computeChildAnchors(scoped);
+  if (zenMode) filteredSessions = zenSession ? [zenSession] : [];
+  else if (zenScope) filteredSessions = applyStableSessionOrder(zenProject ? scoped.filter(inZenScope) : scoped);
   else filteredSessions = applyStableSessionOrder(getFilteredSessions());
 
   const outside = sidebarSearch.rows(zenMode || zenScope ? '' : searchQuery, filteredSessions);
@@ -12713,27 +12712,34 @@ function renderFilterState() {
 }
 
 // With the sidebar cursor on a group or project header, zen shows that group or project instead
-// of the open session.
-function toggleZenMode() {
-  const leavingSessionZen = zenMode;
-  if (zenMode) zenMode = false;
-  else if (zenGroup || zenProject) setZenScope(null, null);
-  else {
-    const el = focusZone === 'sidebar' && sessionsList.querySelector('.kb-selected');
-    const sel = el && sgDragPayload(el);
-    setZenScope(
-      sel?.kind === 'group' ? sgGroupById(sel.ref)?.id || null : null,
-      sel?.kind === 'project' ? sel.ref : null,
-    );
-    zenMode = !zenGroup && !zenProject;
+// of the open session. Session zen nests inside group or project zen: leaving it shows the scope,
+// and the key on the scope's own header leaves the scope. `all` leaves every level at once.
+function toggleZenMode({ all = false } = {}) {
+  if (zenMode) return applyZen(false, all ? null : zenGroup, all ? null : zenProject);
+  const el = focusZone === 'sidebar' && sessionsList.querySelector('.kb-selected');
+  const sel = el && sgDragPayload(el);
+  if (zenGroup || zenProject) {
+    const onScopeHeader =
+      (sel?.kind === 'group' && sel.ref === zenGroup) || (sel?.kind === 'project' && sel.ref === zenProject);
+    return all || onScopeHeader ? applyZen(false, null, null) : applyZen(true, zenGroup, zenProject);
   }
+  const group = sel?.kind === 'group' ? sgGroupById(sel.ref)?.id || null : null;
+  const project = sel?.kind === 'project' ? sel.ref : null;
+  applyZen(!group && !project, group, project);
+}
+
+function applyZen(mode, group, project) {
+  const scopeBefore = `${zenGroup}|${zenProject}`;
+  const enteringSessionZen = mode && !zenMode;
+  zenMode = mode;
+  setZenScope(group, project);
   store.setItem(ZEN_KEY, String(zenMode));
   renderZenState();
   if (zenMode) closeFilterMenu();
   renderSessions();
   // The open session or the scope's sessions may be outside the current server page/filter,
-  // and leaving a scope needs the filtered page back.
-  if (!leavingSessionZen) fetchSessions(false);
+  // and leaving a scope needs the filtered page back. The query reads the scope, not zenMode.
+  if (enteringSessionZen || `${zenGroup}|${zenProject}` !== scopeBefore) fetchSessions(false);
 }
 
 function setZenScope(group, project) {
@@ -12757,7 +12763,7 @@ function inZenScope(session) {
 function leaveZenScopeFor(sessionId) {
   if ((!zenGroup && !zenProject) || document.body.classList.contains('booting')) return;
   const session = sessions.find((s) => s.id === sessionId);
-  if (!session || !inZenScope(session)) toggleZenMode();
+  if (!session || !inZenScope(session)) applyZen(zenMode, null, null);
 }
 
 let terminalHost = null;

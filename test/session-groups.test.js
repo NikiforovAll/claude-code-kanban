@@ -220,3 +220,112 @@ describe('project zen scope', () => {
     assert.deepEqual([...ids], ['own', 'moved-in']);
   });
 });
+
+describe('nested zen', () => {
+  const make = (state = {}) => {
+    const ctx = vm.createContext({
+      zenMode: false,
+      zenGroup: null,
+      zenProject: null,
+      focusZone: 'sidebar',
+      selected: null,
+      fetches: 0,
+      ZEN_KEY: 'zenMode',
+      ZEN_SCOPE_KEY: 'zenScope',
+      store: { setItem() {}, writeJson() {}, removeItem() {} },
+      document: { body: { classList: { contains: () => false } } },
+      sessionsList: { querySelector: () => ctx.selected },
+      sgDragPayload: (el) => el,
+      sgGroupById: (id) => ({ id }),
+      sgKey: (id) => id,
+      setZenPeek() {},
+      renderZenState() {},
+      closeFilterMenu() {},
+      renderSessions() {},
+      fetchSessions() {
+        ctx.fetches++;
+      },
+      sessions: [{ id: 'in' }, { id: 'out' }],
+      inZenScope: (s) => s.id === 'in',
+      ...state,
+    });
+    vm.runInContext(['toggleZenMode', 'applyZen', 'setZenScope', 'leaveZenScopeFor'].map(fn).join('\n'), ctx);
+    return ctx;
+  };
+  const is = (ctx, zenMode, zenGroup = null, zenProject = null) =>
+    assert.deepEqual({ zenMode: ctx.zenMode, zenGroup: ctx.zenGroup, zenProject: ctx.zenProject }, { zenMode, zenGroup, zenProject });
+  const header = { kind: 'group', ref: 'g' };
+
+  it('opens session zen inside group zen and goes back to the group', () => {
+    const ctx = make({ selected: header });
+    ctx.toggleZenMode();
+    is(ctx, false, 'g');
+    ctx.selected = { kind: 'session', ref: 'in' };
+    ctx.toggleZenMode();
+    is(ctx, true, 'g');
+    ctx.fetches = 0;
+    ctx.toggleZenMode();
+    is(ctx, false, 'g');
+    assert.equal(ctx.fetches, 0, 'the scope did not change, so its page is still loaded');
+  });
+
+  it('leaves group zen with the cursor on its header, and nests with it on another group', () => {
+    const ctx = make({ zenGroup: 'g', selected: header });
+    ctx.toggleZenMode();
+    is(ctx, false);
+    const other = make({ zenGroup: 'g', selected: { kind: 'group', ref: 'h' } });
+    other.toggleZenMode();
+    is(other, true, 'g');
+    const unfocused = make({ zenGroup: 'g', selected: header, focusZone: 'board' });
+    unfocused.toggleZenMode();
+    is(unfocused, true, 'g');
+  });
+
+  it('nests in project zen too, and its header leaves it', () => {
+    const ctx = make({ zenProject: '/p' });
+    ctx.toggleZenMode();
+    is(ctx, true, null, '/p');
+    ctx.toggleZenMode();
+    is(ctx, false, null, '/p');
+    ctx.selected = { kind: 'project', ref: '/p' };
+    ctx.toggleZenMode();
+    is(ctx, false);
+  });
+
+  it('the button leaves every level at once', () => {
+    const ctx = make({ zenMode: true, zenGroup: 'g' });
+    ctx.toggleZenMode({ all: true });
+    is(ctx, false);
+    assert.equal(ctx.fetches, 1);
+    ctx.toggleZenMode({ all: true });
+    is(ctx, true);
+  });
+
+  it('session zen from the full list goes back to the full list', () => {
+    const ctx = make();
+    ctx.toggleZenMode();
+    is(ctx, true);
+    ctx.fetches = 0;
+    ctx.toggleZenMode();
+    is(ctx, false);
+    assert.equal(ctx.fetches, 0);
+  });
+
+  it('opening a session outside the scope drops the scope, keeps session zen and fetches the new page', () => {
+    const ctx = make({ zenMode: true, zenGroup: 'g' });
+    ctx.leaveZenScopeFor('in');
+    is(ctx, true, 'g');
+    ctx.leaveZenScopeFor('out');
+    is(ctx, true);
+    assert.equal(ctx.fetches, 1);
+    ctx.toggleZenMode();
+    is(ctx, false);
+  });
+
+  it('opening a session outside group zen leaves zen', () => {
+    const ctx = make({ zenGroup: 'g' });
+    ctx.leaveZenScopeFor('out');
+    is(ctx, false);
+    assert.equal(ctx.fetches, 1);
+  });
+});
