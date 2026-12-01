@@ -76,6 +76,29 @@ test('a viewer sits behind a proxy that injects the bridge, and stops once idle 
   assert.ok(servers.children[0].killed);
 });
 
+test('a stream the viewer drops is dropped for the page too, so its EventSource reconnects', { timeout: 2000 }, async (t) => {
+  const dir = 'C:/pads/drop';
+  const servers = [await fakeViewer(dir)];
+  servers.children = [];
+  t.after(() => {
+    servers[0].closeAllConnections();
+    servers[0].close();
+  });
+  const viewers = createViewers({ resolveBin: () => 'scratch', spawn: fakeSpawn(servers) });
+  t.after(() => viewers.stopAll());
+
+  const url = await viewers.serve(dir);
+  const events = await fetch(new URL('/events?t=x', url));
+  const ended = events.body.pipeTo(new WritableStream()).catch(() => {});
+  await new Promise((r) => setTimeout(r, 50));
+  assert.strictEqual(viewers.list()[0].streams, 1);
+
+  servers[0].closeAllConnections();
+  await ended;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.strictEqual(viewers.list()[0].streams, 0, 'a dropped stream no longer keeps the viewer alive');
+});
+
 test('the history keeps one row per pad, newest first, grouped by project with Other last', () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pads-')), 'history.json');
   const h = createHistory(file, 3);

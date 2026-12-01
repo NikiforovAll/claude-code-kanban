@@ -65,6 +65,11 @@ function createViewers({
     const up = http.request(
       { host: entry.upstream.hostname, port: entry.upstream.port, method: req.method, path: req.url, headers },
       (upRes) => {
+        // pipe() does not end res when the viewer drops the connection, so an EventSource would stay
+        // open on a dead stream and never reconnect.
+        upRes.on('close', () => {
+          if (!res.writableEnded) res.destroy();
+        });
         if (req.url.startsWith('/events')) {
           entry.streams++;
           res.on('close', () => {
