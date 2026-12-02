@@ -337,6 +337,25 @@ describe('listenLoopback', { skip: !netGuard?.createNetGuard }, () => {
     }
   });
 
+  it('keeps the Origin port of its own server when another binds with originPort false', async () => {
+    const own = netGuard.createNetGuard();
+    const servers = [];
+    const listen = (opts) => new Promise((resolve) => servers.push(own.listenLoopback(() => {}, 0, resolve, opts)));
+    const mine = await listen();
+    const other = await listen({ originPort: false });
+    const allowed = (port) => {
+      let ok = false;
+      own.originGuard({ method: 'POST', headers: { origin: `http://localhost:${port}` } }, { status: () => ({ type: () => ({ send() {} }) }) }, () => { ok = true; });
+      return ok;
+    };
+    try {
+      assert.equal(allowed(mine), true);
+      assert.equal(allowed(other), false);
+    } finally {
+      for (const s of servers) s.close();
+    }
+  });
+
   // A bind, not a connect: fresh loopback connects fail in bursts on some Windows machines.
   it('is ready once both families listen', async (t) => {
     const probe = await squat();
