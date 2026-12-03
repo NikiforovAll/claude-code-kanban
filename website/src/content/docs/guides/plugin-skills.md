@@ -57,6 +57,8 @@ The line has no `Description:` part when the card has no description. Each move 
 
 An idle session starts a turn at once. A busy session gets the prompt when its current turn ends, so a move to Pending does not stop a turn in progress. Moves you make in quick succession arrive as one prompt.
 
+Drag a card up or down in its column to change the order of the cards. A line shows where it lands. The order is stored with the task, and the session gets no command for it.
+
 When you send [review comments](/claude-code-kanban/guides/review-comments/) on a file or the plan, the session gets this command, and Claude reads the review file and does what the comments ask:
 
 ```text

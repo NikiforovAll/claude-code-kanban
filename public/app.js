@@ -5158,6 +5158,7 @@ function renderTaskCard(task) {
           data-hub-part="task-card"
           data-task-id="${escapeHtml(task.id)}"
           data-session-id="${escapeHtml(actualSessionId)}"
+          data-order="${escapeHtml(String(taskOrder(task)))}"
           onclick="showTaskDetail('${escAttrJs(task.id)}', '${escAttrJs(actualSessionId)}')"
           draggable="true"
           ondragstart="onCardDragStart(event)"
@@ -5194,6 +5195,7 @@ function renderKanban() {
   if (ownerFilter) {
     filtered = filtered.filter((t) => t.owner === ownerFilter);
   }
+  filtered = [...filtered].sort((x, y) => taskOrder(x) - taskOrder(y));
   const pending = filtered.filter((t) => t.status === 'pending');
   const inProgress = filtered.filter((t) => t.status === 'in_progress');
   const completed = filtered.filter((t) => t.status === 'completed');
@@ -5505,6 +5507,41 @@ function startAddTask(tile, e) {
 //#endregion
 
 //#region DRAG_DROP
+// A card's place in its column is metadata.order in its task file, written when the user
+// drags it. A card that was never dragged sits at its numeric id, the order the server sends.
+function taskOrder(task) {
+  const o = task.metadata?.order;
+  return typeof o === 'number' && Number.isFinite(o) ? o : parseInt(task.id, 10) || 0;
+}
+
+// The order for a card dropped between the cards at `prev` and `next` (null at a column end).
+// A card already between the two keeps its number, so a plain move to another column or a
+// drop back in place writes no order.
+function orderForSlot(order, prev, next) {
+  if ((prev === null || prev < order) && (next === null || order < next)) return order;
+  if (prev !== null && next !== null) return (prev + next) / 2;
+  if (prev !== null) return prev + 1;
+  if (next !== null) return next - 1;
+  return order;
+}
+
+// Where a drop at height y lands among the column's other cards.
+function dropSlot(column, y) {
+  const cards = [...column.querySelectorAll('.task-card:not(.dragging)')];
+  let i = cards.findIndex((c) => {
+    const r = c.getBoundingClientRect();
+    return y < r.top + r.height / 2;
+  });
+  if (i === -1) i = cards.length;
+  return { prev: cards[i - 1] || null, next: cards[i] || null };
+}
+
+function clearDropMarks() {
+  document.querySelectorAll('.task-card.drop-before, .task-card.drop-after').forEach((el) => {
+    el.classList.remove('drop-before', 'drop-after');
+  });
+}
+
 // biome-ignore lint/correctness/noUnusedVariables: used in HTML
 function onCardDragStart(e) {
   const card = e.target.closest('.task-card');
@@ -5526,6 +5563,7 @@ function onCardDragEnd(e) {
   if (card) card.classList.remove('dragging');
   // biome-ignore lint/suspicious/useIterableCallbackReturn: forEach side-effect
   document.querySelectorAll('.column-tasks.drag-over').forEach((el) => el.classList.remove('drag-over'));
+  clearDropMarks();
 }
 
 // biome-ignore lint/correctness/noUnusedVariables: used in HTML
@@ -5536,12 +5574,21 @@ function onColumnDragOver(e) {
   e.preventDefault();
   e.dataTransfer.dropEffect = 'move';
   e.currentTarget.classList.add('drag-over');
+  // A line on the neighbouring card shows where the dragged one will land.
+  const { prev, next } = dropSlot(e.currentTarget, e.clientY);
+  const mark = next || prev;
+  const cls = next ? 'drop-before' : 'drop-after';
+  if (!mark?.classList.contains(cls)) {
+    clearDropMarks();
+    if (mark) mark.classList.add(cls);
+  }
 }
 
 // biome-ignore lint/correctness/noUnusedVariables: used in HTML
 function onColumnDragLeave(e) {
   if (!e.currentTarget.contains(e.relatedTarget)) {
     e.currentTarget.classList.remove('drag-over');
+    clearDropMarks();
   }
 }
 
@@ -5550,7 +5597,9 @@ async function onColumnDrop(e) {
   if (sgDrag) return;
   e.preventDefault();
   e.currentTarget.classList.remove('drag-over');
+  clearDropMarks();
   const newStatus = e.currentTarget.dataset.status;
+  const { prev, next } = dropSlot(e.currentTarget, e.clientY);
   let data;
   try {
     data = JSON.parse(e.dataTransfer.getData('text/plain'));
@@ -5561,16 +5610,28 @@ async function onColumnDrop(e) {
   const task = currentTasks.find(
     (t) => t.id === taskId && (t._taskDir === sessionId || (t.sessionId || currentSessionId) === sessionId),
   );
-  if (!task || task.status === newStatus) return;
+  if (!task) return;
   const oldStatus = task.status;
+  const oldMetadata = task.metadata;
+  const oldOrder = taskOrder(task);
+  const at = (card) => (card ? Number(card.dataset.order) : null);
+  const newOrder = orderForSlot(oldOrder, at(prev), at(next));
+  if (task.status === newStatus && newOrder === oldOrder) return;
+  const body = {};
+  if (task.status !== newStatus) body.status = newStatus;
+  if (newOrder !== oldOrder) {
+    body.order = newOrder;
+    task.metadata = { ...task.metadata, order: newOrder };
+  }
   task.status = newStatus;
   renderKanban();
   try {
-    const res = await api(apiPath`/api/tasks/${sessionId}/${taskId}`, { method: 'PUT', body: { status: newStatus } });
+    const res = await api(apiPath`/api/tasks/${sessionId}/${taskId}`, { method: 'PUT', body });
     if (res.ok) return;
   } catch (_) {}
   if (task.status === newStatus) {
     task.status = oldStatus;
+    task.metadata = oldMetadata;
     renderKanban();
   }
 }
