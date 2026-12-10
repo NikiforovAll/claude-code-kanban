@@ -19594,6 +19594,7 @@ const newSpecs = new Map();
 const dispatchSpecs = new Map();
 const ns = {
   projects: [],
+  hidden: {},
   picked: [],
   matches: [],
   idx: -1,
@@ -19608,6 +19609,7 @@ const NS_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const NS_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 const NEW_SESSION_STAY_KEY = 'new-session-stay';
 const NEW_SESSION_EDIT_KEY = 'new-session-edit';
+const NEW_SESSION_HIDDEN_KEY = 'new-session-hidden-folders';
 
 const PLACEHOLDER_NAMES = { pick: 'Resume session', dispatch: 'Started session', new: 'New session' };
 const PLACEHOLDER_HINTS = {
@@ -19873,10 +19875,9 @@ function openNewSession(folder, resume = false, groupId = null) {
   input.focus();
   input.select();
   return loadProjects().then((list) => {
-    ns.projects = list
-      .filter((p) => !p.temp)
-      .sort((a, b) => (b.modifiedAt || '').localeCompare(a.modifiedAt || ''))
-      .map((p) => p.path);
+    const projects = list.filter((p) => !p.temp).sort((a, b) => (b.modifiedAt || '').localeCompare(a.modifiedAt || ''));
+    ns.projects = projects.map((p) => p.path);
+    ns.hidden = hiddenFolders(projects);
     if (!ns.folder) setNewSessionFolder(input.value, true);
     if (folderListOpen()) renderFolderList();
   });
@@ -19961,6 +19962,36 @@ function knownFolders() {
   return [...new Set([...ns.picked, ...ns.projects])];
 }
 
+// A removed folder comes back once a session runs in it after the removal.
+// Drops those from the stored map, so it does not grow.
+function hiddenFolders(projects) {
+  const map = store.readJson(NEW_SESSION_HIDDEN_KEY, {});
+  const modified = new Map(projects.map((p) => [p.path, p.modifiedAt || '']));
+  const kept = Object.fromEntries(
+    Object.entries(map).filter(([path, at]) => modified.has(path) && modified.get(path) <= at),
+  );
+  if (Object.keys(kept).length !== Object.keys(map).length) store.writeJson(NEW_SESSION_HIDDEN_KEY, kept);
+  return kept;
+}
+
+function setFolderHidden(path, hidden) {
+  if (hidden) ns.hidden[path] = new Date().toISOString();
+  else delete ns.hidden[path];
+  store.writeJson(NEW_SESSION_HIDDEN_KEY, ns.hidden);
+}
+
+function suggestedFolders() {
+  return knownFolders().filter((p) => !Object.hasOwn(ns.hidden, p));
+}
+
+function hideFolderOption(i) {
+  const path = ns.matches[i];
+  if (!path) return;
+  setFolderHidden(path, true);
+  ns.picked = ns.picked.filter((p) => p !== path);
+  renderFolderList();
+}
+
 // The field holds free text; a folder counts as chosen only when the text is a known project
 // or a folder the dialog returned, because those are the only ones the server accepts.
 // The sidebar's projects count too, so a prefilled folder is usable before /api/projects answers.
@@ -19994,14 +20025,14 @@ function renderFolderList() {
   const input = document.getElementById('ns-folder');
   const list = document.getElementById('ns-folder-list');
   const query = input.value.trim();
-  const all = knownFolders();
+  const all = suggestedFolders();
   ns.matches = (query && query !== ns.folder ? rankFolders(all, query) : all).slice(0, NS_MAX_MATCHES);
   if (!ns.matches.length) return closeFolderList();
   if (ns.idx >= ns.matches.length) ns.idx = ns.matches.length - 1;
   list.innerHTML = ns.matches
     .map(
       (p, i) =>
-        `<div class="ns-option${i === ns.idx ? ' active' : ''}" role="option" data-idx="${i}" aria-selected="${i === ns.idx}"><span class="ns-option-name">${escapeHtml(pathBasename(p))}</span><span class="ns-option-path">${escapeHtml(p)}</span></div>`,
+        `<div class="ns-option${i === ns.idx ? ' active' : ''}" role="option" data-idx="${i}" aria-selected="${i === ns.idx}"><span class="ns-option-name">${escapeHtml(pathBasename(p))}</span><span class="ns-option-path">${escapeHtml(p)}</span><button type="button" class="ns-option-remove" data-hide="${i}" tabindex="-1" title="Remove from suggestions (Shift+Delete)" aria-label="Remove from suggestions">×</button></div>`,
     )
     .join('');
   list.hidden = false;
@@ -20111,6 +20142,7 @@ async function browseNewSessionFolder() {
   const r = await newSessionPost('/api/terminal/pick-folder', start ? { start } : null, 'Folder dialog failed');
   if (r.path) {
     ns.picked = [r.path, ...ns.picked.filter((p) => p !== r.path)];
+    setFolderHidden(r.path, false);
     setNewSessionFolder(r.path);
   }
   btn.textContent = 'Browse…';
@@ -20301,6 +20333,8 @@ function initNewSession() {
   // mousedown, not click: the input's blur would close the list before a click lands.
   list.addEventListener('mousedown', (e) => {
     e.preventDefault();
+    const hide = e.target.closest('[data-hide]');
+    if (hide) return hideFolderOption(Number(hide.dataset.hide));
     const row = e.target.closest('.ns-option');
     if (row) pickFolderOption(Number(row.dataset.idx));
   });
@@ -20354,6 +20388,8 @@ function initNewSession() {
       else moveFolderHighlight(1);
     } else if (inFolder && matchKey(e, 'ArrowUp') && folderListOpen()) {
       moveFolderHighlight(-1);
+    } else if (inFolder && e.key === 'Delete' && e.shiftKey && folderListOpen() && ns.idx >= 0) {
+      hideFolderOption(ns.idx);
     } else if (inFolder && e.key === 'Enter' && folderListOpen() && ns.idx >= 0 && ns.matches[ns.idx] !== ns.folder) {
       pickFolderOption(ns.idx);
     } else if (e.target === prompt && e.key === 'Backspace' && !prompt.value && ns.images.length) {

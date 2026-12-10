@@ -135,9 +135,9 @@ const TERMINAL_TOKENS_DIR = path.join(CCK_DIR, 'terminal-tokens');
 const SESSION_CACHE_FILE = path.join(CCK_DIR, 'session-cache.json');
 // Every board on a config dir rewrites the whole file, so a test board points this elsewhere.
 const TERMINALS_FILE = process.env.CCK_TERMINALS_FILE ? path.resolve(process.env.CCK_TERMINALS_FILE) : path.join(CCK_DIR, 'terminals.json');
-// os.tmpdir() can be an 8.3 short path on Windows; transcripts record the long form.
-const TEMP_ROOT = (() => {
-  try { return realpathSync.native(os.tmpdir()); } catch { return os.tmpdir(); }
+// os.tmpdir() can be an 8.3 short path on Windows, and transcripts record either form.
+const TEMP_ROOTS = (() => {
+  try { return [...new Set([realpathSync.native(os.tmpdir()), os.tmpdir()])]; } catch { return [os.tmpdir()]; }
 })();
 // Harness-owned scratchpad root; the per-session dir under it is created lazily.
 // Used only for a transcript that does not record its scratchpad dir. Settings come first:
@@ -1723,8 +1723,10 @@ app.get('/api/sessions/known', (_req, res) => {
 });
 
 function isTempPath(p) {
-  const rel = path.relative(TEMP_ROOT, p);
-  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+  return TEMP_ROOTS.some((root) => {
+    const rel = path.relative(root, p);
+    return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+  });
 }
 
 // Project path → newest transcript mtime among its sessions (undefined when none has one).
