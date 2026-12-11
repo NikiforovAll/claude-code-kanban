@@ -32,7 +32,7 @@ describe('add-on store', () => {
     });
     assert.equal(g.addon.id, 'a2');
     assert.equal(g.addon.title, 'localhost:4200');
-    assert.deepEqual(open().list('s1'), { global: [g.addon], session: [s.addon], params: {} });
+    assert.deepEqual(open().list('s1'), { global: [g.addon], session: [s.addon], params: {}, order: [] });
     assert.deepEqual(open().list('s2').session, []);
     assert.deepEqual(addons.getGlobal('a2'), g.addon);
     assert.equal(addons.getGlobal('a1'), null);
@@ -75,7 +75,7 @@ describe('add-on store', () => {
     assert.equal(addons.remove(null, g.id).scope, 'global');
     assert.deepEqual(addons.list('s1').params, {});
     assert.equal(addons.remove('s1', s.id).scope, 's1');
-    assert.deepEqual(open().list('s1'), { global: [], session: [], params: {} });
+    assert.deepEqual(open().list('s1'), { global: [], session: [], params: {}, order: [] });
   });
 
   it('sets per-session params, and an empty value drops the override', () => {
@@ -159,5 +159,23 @@ describe('add-on store', () => {
     assert.equal(open().list(null).global.length, 1);
     assert.equal(addons.add('global', { key: 'other', url: 'http://localhost:4118/?cwd={cwd}' }).added, true);
     assert.throws(() => addons.add('global', { key: 'Bad Key', url: 'http://localhost:1/' }), code('bad_key'));
+  });
+
+  it('keeps a rail order per session, without duplicates or bad ids, and an empty order resets it', () => {
+    const { open } = memoryStore();
+    let writes = 0;
+    const addons = open(() => writes++);
+    const g = addons.add('global', { url: 'http://localhost:4200/' }).addon;
+    const s = addons.add('s1', { url: 'http://localhost:4100/' }).addon;
+    writes = 0;
+    assert.deepEqual(addons.setOrder('s1', ['p2', s.id, g.id, s.id, 7, '']).order, ['p2', s.id, g.id]);
+    assert.equal(writes, 1);
+    addons.setOrder('s1', ['p2', s.id, g.id]);
+    assert.equal(writes, 1);
+    assert.deepEqual(open().list('s1').order, ['p2', s.id, g.id]);
+    assert.deepEqual(open().list('s2').order, []);
+    assert.throws(() => addons.setOrder('s1', 'a1'), code('bad_order'));
+    addons.setOrder('s1', []);
+    assert.deepEqual(open().list('s1').order, []);
   });
 });

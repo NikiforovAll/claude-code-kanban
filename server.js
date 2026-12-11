@@ -4582,6 +4582,16 @@ app.post('/api/addons', (req, res) => {
   }
 });
 
+app.put('/api/addons/order', (req, res) => {
+  try {
+    const { session, order } = req.body || {};
+    if (typeof session !== 'string' || !session) throw previewError(400, 'session is required', 'bad_scope');
+    res.json(addons.setOrder(session, order));
+  } catch (error) {
+    paneRouteError(res, error, 'PUT /api/addons/order');
+  }
+});
+
 app.patch('/api/addons/:id', (req, res) => {
   try {
     const { session, params } = req.body || {};

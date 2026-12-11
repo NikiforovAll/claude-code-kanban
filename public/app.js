@@ -19048,7 +19048,25 @@ function dockItems(sid = dockSid) {
     }
   }
   for (const p of dockPanes(sid)) push(p);
-  return items;
+  const order = own?.order;
+  if (!order?.length) return items;
+  const rank = new Map(order.map((id, i) => [id, i]));
+  const at = (p) => rank.get(p.id) ?? order.length;
+  return items.sort((a, b) => at(a) - at(b));
+}
+
+// Saves the rail order for the session at once on this page, then on the server, whose
+// `addon:changed` refetch brings the other boards along.
+async function setDockOrder(order) {
+  const sid = dockSid;
+  if (!sid || dockAddonList?.sid !== sid) return;
+  dockAddonList = { ...dockAddonList, order };
+  renderDockRail();
+  const r = await paneRequest('PUT', apiPath`/api/addons/order`, { session: sid, order });
+  if (r.error) {
+    showToast(r.error, 'error');
+    fetchDockAddons(sid);
+  }
 }
 
 async function fetchDockAddons(sid) {
@@ -19412,8 +19430,64 @@ function resetDockWidth() {
   fitDockWidth();
 }
 
+// Dragging a rail icon moves it among the others; the drop saves the session's order. The card
+// stays first, as it is not an add-on.
+let dockRailDragged = false;
+const DOCK_RAIL_MOVABLE = '[data-rail]:not([data-rail="show"])';
+
+// The listeners sit on window, so a release outside the rail still ends the drag.
+function startDockRailDrag(e, rail) {
+  const btn = e.target.closest(DOCK_RAIL_MOVABLE);
+  if (!btn || e.button !== 0) return;
+  const startY = e.clientY;
+  const others = [...rail.querySelectorAll(DOCK_RAIL_MOVABLE)].filter((b) => b !== btn);
+  let dragging = false;
+  const move = (ev) => {
+    if (!dragging) {
+      if (Math.abs(ev.clientY - startY) < 4) return;
+      dragging = true;
+      btn.classList.add('dragging');
+    }
+    const before = others.find((b) => {
+      const r = b.getBoundingClientRect();
+      return ev.clientY < r.top + r.height / 2;
+    });
+    if (before) {
+      if (btn.nextElementSibling !== before) rail.insertBefore(btn, before);
+    } else if (rail.lastElementChild !== btn) rail.appendChild(btn);
+  };
+  const end = (ev) => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', end);
+    if (!dragging) return;
+    btn.classList.remove('dragging');
+    dockRailDragged = true;
+    setTimeout(() => {
+      dockRailDragged = false;
+    });
+    const order = [...rail.querySelectorAll(DOCK_RAIL_MOVABLE)].map((b) => b.dataset.rail);
+    dockRailHtml = '';
+    if (
+      ev.type !== 'pointercancel' &&
+      order.join() !==
+        dockItems()
+          .map((p) => p.id)
+          .join()
+    )
+      setDockOrder(order);
+    else renderDockRail();
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+}
+
 function initDockRail() {
-  document.getElementById('dock-rail').addEventListener('click', (e) => {
+  const rail = document.getElementById('dock-rail');
+  rail.addEventListener('pointerdown', (e) => startDockRailDrag(e, rail));
+  rail.addEventListener('click', (e) => {
+    if (dockRailDragged) return;
     const b = e.target.closest('[data-rail]');
     if (b) dockRailCommand(b.dataset.rail);
   });
