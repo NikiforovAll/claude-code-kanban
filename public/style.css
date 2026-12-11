@@ -10459,7 +10459,11 @@ select.form-input option:checked {
 }
 
 .ns-option-name {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 500;
   color: var(--text-primary);
 }

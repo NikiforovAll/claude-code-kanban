@@ -20032,7 +20032,7 @@ function renderFolderList() {
   list.innerHTML = ns.matches
     .map(
       (p, i) =>
-        `<div class="ns-option${i === ns.idx ? ' active' : ''}" role="option" data-idx="${i}" aria-selected="${i === ns.idx}"><span class="ns-option-name">${escapeHtml(pathBasename(p))}</span><span class="ns-option-path">${escapeHtml(p)}</span><button type="button" class="ns-option-remove" data-hide="${i}" tabindex="-1" title="Remove from suggestions (Shift+Delete)" aria-label="Remove from suggestions">×</button></div>`,
+        `<div class="ns-option${i === ns.idx ? ' active' : ''}" role="option" data-idx="${i}" aria-selected="${i === ns.idx}" title="${escapeHtml(p)}"><span class="ns-option-name">${escapeHtml(pathBasename(p))}</span><span class="ns-option-path">${escapeHtml(p)}</span><button type="button" class="ns-option-remove" data-hide="${i}" tabindex="-1" title="Remove from suggestions (Shift+Delete)" aria-label="Remove from suggestions">×</button></div>`,
     )
     .join('');
   list.hidden = false;
