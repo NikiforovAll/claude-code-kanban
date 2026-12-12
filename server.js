@@ -3811,6 +3811,11 @@ app.put('/api/tasks/:sessionId/:taskId', async (req, res) => {
     if (subject !== undefined) task.subject = subject;
     if (description !== undefined) task.description = description;
     if (req.body.status !== undefined) task.status = req.body.status;
+    // The board's drag-to-reorder keeps a card's place here. It is not a move, so it rings
+    // no doorbell.
+    if (typeof req.body.order === 'number' && Number.isFinite(req.body.order)) {
+      task.metadata = { ...task.metadata, order: req.body.order };
+    }
 
     await writeTaskFile(taskPath, task);
 

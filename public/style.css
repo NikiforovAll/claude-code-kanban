@@ -2474,6 +2474,13 @@ body.booting .boot-splash {
 .task-card.dragging {
   opacity: 0.4;
 }
+/* Line showing where the dragged card will land */
+.task-card.drop-before {
+  box-shadow: 0 -3px 0 0 var(--accent);
+}
+.task-card.drop-after {
+  box-shadow: 0 3px 0 0 var(--accent);
+}
 .column-tasks.drag-over {
   background: color-mix(in srgb, var(--accent) 8%, transparent);
   border-radius: 8px;
