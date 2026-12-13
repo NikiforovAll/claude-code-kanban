@@ -109,26 +109,27 @@ const COMMANDS = {
     verbs: {
       add: {
         summary: 'Add a URL to the dock rail; the user opens it from the rail',
-        usage: 'claude-code-kanban addon add <url> | --manifest <dir> [--title <text>] [--icon <glyph>] [--param <k=v> ...] [--global [--run <cmd> [--cwd <dir>]] [--offline]] [--session <id>] [--json]',
+        usage: 'claude-code-kanban addon add <url> | --manifest <dir> [--title <text>] [--icon <glyph>] [--param <k=v> ...] [--run <cmd> [--cwd <dir>]] [--global [--offline]] [--session <id>] [--json]',
         flags: {
           '<url>': 'An http(s) URL. {sessionId}, {cwd} and {project} are filled for each session, {<name>} from --param',
-          '--manifest <dir>': 'Add the add-on in <dir> from its addon.json (url, title, icon, run), as a global entry that runs in <dir>. Its id names the entry, so a repeat add updates it',
+          '--manifest <dir>': 'Add the add-on in <dir> from its addon.json (url, title, icon, run), run in <dir>. Its id names the entry, so a repeat add updates it',
           '--offline': 'With --global: write the board\'s addons.json directly, with no board running and no terminal token. A running board picks the change up',
           '--title <text>': 'Rail and header title (default: the host)',
           '--icon <glyph>': 'One or two characters on the rail button (default: the first letter of the title)',
           '--param <k=v>': 'A value for {k} in the URL; repeat for each. `addon set` changes it for one session',
           '--global': 'Show it on the rail of every session. Use only when the user asks for every session',
-          '--run <cmd>': 'With --global: the command that starts the page\'s server. The board runs it when the rail opens the page and its localhost port does not answer, with PORT set',
+          '--run <cmd>': 'The command that starts the page\'s server. The board runs it when the rail opens the page and its localhost port does not answer, with PORT, CCK_URL and CCK_ADDON_ID set',
           '--cwd <dir>': 'Absolute folder to run --run in (default: the board\'s folder)',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
           '--json': 'Output JSON (the add-on entry)',
         },
-        notes: 'Quote the URL so the shell keeps the braces. Each value is URL-encoded when filled. A placeholder with no value is refused. A session add-on goes when the session expires; a global one stays until `addon rm`. The same URL added again prints the entry it already has; with --run it takes the new command. --run needs the board\'s terminal, like `dispatch start`, unless --offline. The server stops with the board; its output goes to .cck/addons/<id>.log.',
+        notes: 'Quote the URL so the shell keeps the braces. Each value is URL-encoded when filled. A placeholder with no value is refused. A session add-on goes when the session expires; a global one stays until `addon rm`. The same URL added again in the same scope updates that entry with the --title, --icon, --param and --run it is given. --run needs the board\'s terminal, like `dispatch start`, unless --offline. The server stops with the board, on `addon rm`, and when a session add-on expires, unless another add-on starts it the same way (command, folder and port); its output goes to .cck/addons/<id>.log.',
         examples: [
           'claude-code-kanban addon add --manifest ~/.claude-hub/extensions/git-changes/examples/git-changes --offline',
           'claude-code-kanban addon add "http://localhost:4100/?cwd={cwd}" --title Changes',
           'claude-code-kanban addon add "http://localhost:4200/{sessionId}" --title Notes --global',
           'claude-code-kanban addon add "http://localhost:4117/?cwd={cwd}" --title Changes --global --run "node server.js" --cwd C:/tools/changes',
+          'claude-code-kanban addon add "http://localhost:4180/?session={sessionId}" --title Daily --run "node server.js" --cwd C:/tools/daily',
         ],
         run: runAddonAddCli,
       },
@@ -157,8 +158,8 @@ const COMMANDS = {
         usage: 'claude-code-kanban addon rm <id> | --key <key> [--offline] [--session <id>]',
         flags: {
           '<id>': 'The id `addon add` or `addon list` printed',
-          '--key <key>': 'The global add-on with this key, the id in its addon.json. No such add-on is not an error',
-          '--offline': 'Remove a global add-on from the board\'s addons.json directly, with no board running',
+          '--key <key>': 'The add-on with this key, the id in its addon.json: global, or in --session. No such add-on is not an error',
+          '--offline': 'Remove from the board\'s addons.json directly, with no board running. With --key, from every session too',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
         },
         examples: ['claude-code-kanban addon rm a3', 'claude-code-kanban addon rm --key git-changes --offline'],
@@ -948,17 +949,17 @@ async function runAddonAddCli(args, entry) {
     const dir = path.resolve(manifestDir);
     const m = readAddonManifest(entry, dir);
     if (!m) return 1;
-    spec = { url: m.url, run: m.run, cwd: m.run && dir, title: m.title, icon: m.icon, key: m.id, isGlobal: true };
+    spec = { url: m.url, run: m.run, cwd: m.run && dir, title: m.title, icon: m.icon, key: m.id };
   } else {
     const cwd = getArgValue(args, 'cwd');
-    spec = { url: urlArg, run: getArgValue(args, 'run'), cwd: cwd && path.resolve(cwd), isGlobal: args.includes('--global') };
+    spec = { url: urlArg, run: getArgValue(args, 'run'), cwd: cwd && path.resolve(cwd) };
   }
-  const { url, run, cwd, key, isGlobal } = spec;
+  const { url, run, cwd, key } = spec;
+  const isGlobal = args.includes('--global');
   const params = addonParams(entry, argValues(args, 'param'));
   if (!params) return 1;
   const offline = args.includes('--offline');
-  if (offline && !isGlobal) return usageError(entry, '--offline needs --global');
-  if (run && !isGlobal) return usageError(entry, '--run needs --global');
+  if (offline && !isGlobal) return usageError(entry, '--offline needs a global entry');
   if (cwd && !run) return usageError(entry, '--cwd needs --run');
   const needsToken = run && !offline;
   const token = needsToken ? readTerminalToken() : null;
@@ -974,7 +975,7 @@ async function runAddonAddCli(args, entry) {
       : await cliPostJson('/api/addons', { scope: resolved.id, ...fields }, 'Add-on add', token ? { 'x-terminal-token': token } : undefined);
     if (!out) return 1;
     if (args.includes('--json')) console.log(JSON.stringify(out.addon, null, 2));
-    else console.log(`${out.addon.id}  ${out.addon.title} (${isGlobal ? 'every session' : 'this session'})${out.added ? '' : ' (already there)'}`);
+    else console.log(`${out.addon.id}  ${out.addon.title} (${isGlobal ? 'every session' : 'this session'})${out.added ? '' : out.updated ? ' (updated)' : ' (already there)'}`);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }
@@ -1028,18 +1029,29 @@ async function runAddonRmCli(args, entry) {
   if (!resolved) return 1;
   try {
     const store = offline ? offlineAddons() : null;
-    const global = key && (store ? store.list(null) : await cliGetJson('/api/addons', 'Add-on list')).global;
-    const id = idArg ?? global.find((a) => a.key === key)?.id;
-    if (!id) {
-      console.log(`No add-on has the key ${key}`);
+    if (store) {
+      // Offline is how `ext` drops an extension's add-on, so the key goes from every scope.
+      const found = key
+        ? store.entries().filter((x) => x.addon.key === key)
+        : [store.find(idArg)].filter(Boolean);
+      if (!found.length) {
+        if (key) console.log(`No add-on has the key ${key}`);
+        else console.error(`No add-on ${idArg}`);
+        return key ? 0 : 1;
+      }
+      for (const { addon, scope } of found) {
+        store.remove(scope === 'global' ? null : scope, addon.id);
+        console.log(`Removed add-on ${addon.id}${scope === 'global' ? ' from every session' : ` from session ${scope.slice(0, 8)}`}`);
+      }
       return 0;
     }
-    if (store) {
-      if (!store.remove(null, id)) {
-        console.error(`No global add-on ${id}`);
-        return 1;
-      }
-      console.log(`Removed add-on ${id} from every session`);
+    let id = idArg;
+    if (key) {
+      const list = await cliGetJson(`/api/addons${sessionQuery(resolved)}`, 'Add-on list');
+      id = [...list.global, ...list.session].find((a) => a.key === key)?.id;
+    }
+    if (!id) {
+      console.log(`No add-on has the key ${key}`);
       return 0;
     }
     const out = await cliSendJson(

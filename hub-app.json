@@ -7,7 +7,7 @@
   "publishes": ["session.changed", "voice.context", "attention.changed"],
   "actions": {
     "handles": {
-      "session.open": { "params": { "session": "string" }, "mode": "message" },
+      "session.open": { "params": { "session": "string", "addon": "string?" }, "mode": "message" },
       "session.find": { "params": { "name": "string?" }, "mode": "message" },
       "session.paste": { "params": { "text": "string", "submit": "string?", "session": "string?" }, "mode": "message" },
       "session.approve": { "params": {}, "mode": "message" },
