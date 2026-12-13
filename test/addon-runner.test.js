@@ -40,7 +40,7 @@ describe('add-on runner', () => {
     assert.deepEqual(await second, { state: 'up' });
     runner.shutdown();
     assert.match(fs.readFileSync(path.join(logDir, 'a2.log'), 'utf8'), /port 4118/);
-    runner.stop('a2');
+    runner.retain([]);
     assert.equal(fs.existsSync(path.join(logDir, 'a2.log')), false);
   });
 
@@ -93,6 +93,35 @@ describe('add-on runner', () => {
     }
   });
 
+  it('shares one server between entries that start it the same way, and stops it once none does', async () => {
+    const logDir = tmpDir();
+    const runner = createAddonRunner({ logDir });
+    const run = `node -e "require('net').createServer().listen(+process.env.PORT, '127.0.0.1')"`;
+    const mine = { id: 'a6', url: 'http://127.0.0.1:4123/?session=s1', run };
+    const theirs = { id: 'a7', url: 'http://127.0.0.1:4123/?session=s2', run };
+    const gone = async (entry) => {
+      for (let i = 0; i < 30 && (await runner.status(entry)) !== 'stopped'; i++) await new Promise((r) => setTimeout(r, 100));
+      return runner.status(entry);
+    };
+    try {
+      const [a, b] = await Promise.all([runner.ensure(mine), runner.ensure(theirs)]);
+      assert.deepEqual([a, b], [{ state: 'up' }, { state: 'up' }]);
+      assert.equal(runner.owns(mine), true);
+      assert.equal(runner.owns(theirs), true);
+      runner.retain([theirs]);
+      assert.equal(await runner.status(theirs), 'running');
+      assert.equal(fs.existsSync(path.join(logDir, 'a6.log')), true);
+      runner.retain([{ ...mine, run: 'node other.js' }]);
+      assert.equal(await gone(theirs), 'stopped');
+      assert.equal(runner.owns(theirs), false);
+      assert.equal(fs.existsSync(path.join(logDir, 'a6.log')), true);
+      runner.retain([]);
+      assert.equal(fs.existsSync(path.join(logDir, 'a6.log')), false);
+    } finally {
+      runner.shutdown();
+    }
+  });
+
   it('fails with the exit code and the log when the command exits, and stops after 3 starts a minute', async () => {
     const logDir = tmpDir();
     const runner = createAddonRunner({ logDir, probe: async () => false });
@@ -104,5 +133,35 @@ describe('add-on runner', () => {
     await runner.ensure(entry);
     await runner.ensure(entry);
     assert.match((await runner.ensure(entry)).error, /3 times in a minute/);
+  });
+
+  it('deletes the logs no entry names, also those of an earlier board run', () => {
+    const logDir = tmpDir();
+    for (const id of ['a1', 'a2']) fs.writeFileSync(path.join(logDir, `${id}.log`), 'old');
+    fs.writeFileSync(path.join(logDir, 'notes.txt'), 'keep');
+    createAddonRunner({ logDir }).retain([{ id: 'a1', url: 'http://localhost:4130/', run: 'x' }]);
+    assert.deepEqual(fs.readdirSync(logDir).sort(), ['a1.log', 'notes.txt']);
+  });
+
+  it('takes an entry whose URL does not parse without throwing', async () => {
+    const runner = createAddonRunner({ logDir: tmpDir(), probe: async () => false });
+    const bad = { id: 'a9', url: 'http://localhost:bad/', run: 'node server.js' };
+    runner.retain([bad]);
+    assert.equal(runner.owns(bad), false);
+    assert.equal(await runner.status(bad), 'stopped');
+    assert.match((await runner.ensure(bad)).error, /Not a URL/);
+    assert.equal((await runner.restart(bad)).state, 'failed');
+  });
+
+  it('starts the server with the env it is given, and tells which entries share a server', async () => {
+    const logDir = tmpDir();
+    const runner = createAddonRunner({ logDir, probe: async () => false, env: (entry) => ({ ...process.env, CCK_ADDON_ID: entry.id }) });
+    const run = 'node -e "console.log(process.env.CCK_ADDON_ID, process.env.PORT); process.exit(3)"';
+    const entry = { id: 'a5', url: 'http://localhost:4131/', run };
+    await runner.ensure(entry);
+    assert.match(fs.readFileSync(path.join(logDir, 'a5.log'), 'utf8'), /a5 4131/);
+    assert.equal(runner.sameServer(entry, { ...entry, id: 'a6', url: 'http://localhost:4131/?s=2' }), true);
+    assert.equal(runner.sameServer(entry, { ...entry, id: 'a7', run: 'node other.js' }), false);
+    assert.equal(runner.sameServer({ id: 'a8', url: entry.url }, { id: 'a9', url: entry.url }), false);
   });
 });

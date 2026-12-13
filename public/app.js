@@ -10534,7 +10534,11 @@ async function handleSessionLaunchedEvent(t) {
   else openSessionFromOutside(id);
 }
 
-function openSessionFromOutside(id) {
+function openSessionFromOutside(id, addon) {
+  if (addon) {
+    pendingDockAddon = { sid: id, id: addon };
+    setTerminalMode(id, true);
+  }
   if (newSpecs.has(id)) openPlaceholder(id);
   else handleSessionOpenEvent({ id });
 }
@@ -11224,6 +11228,7 @@ function setupEventSource() {
     eventSource.onopen = () => {
       if (wasConnected) {
         console.warn('[SSE] Reconnected after drop — forcing full refresh');
+        dockAddonUp.clear();
         fetchSessions().catch(() => {});
         if (currentSessionId) fetchTasks(currentSessionId);
         refetchPaneLayout();
@@ -11368,13 +11373,17 @@ function setupEventSource() {
         applyPaneLayout(data.sessionId, data.layout);
       }
 
-      if (data.type === 'addon:changed' && dockSid) {
-        fetchDockAddons(dockSid);
+      if (data.type === 'addon:changed') {
+        dockAddonUp.clear();
+        if (dockSid) fetchDockAddons(dockSid);
       }
 
-      if (data.type === 'addon:restarted' && dockFrames.has(data.id)) {
-        dropDockView(data.id);
-        renderShow();
+      if (data.type === 'addon:restarted') {
+        const ids = Array.isArray(data.ids) ? data.ids : [data.id];
+        for (const id of ids) dockAddonUp.delete(id);
+        const open = ids.filter((id) => dockFrames.has(id));
+        for (const id of open) dropDockView(id);
+        if (open.length) renderShow();
       }
 
       if (data.type === 'pane:file-changed') {
@@ -14659,7 +14668,8 @@ let paneLayoutSid = null;
 
 // Target → whether the server's probe found it frameable, kept for the page's life; a reload asks again.
 const paneFraming = new Map();
-// Run add-ons whose port answered once while this page lives.
+// Run add-ons whose port answered once; cleared when the list changes, on a restart and on an SSE
+// reconnect, so a new frame asks the board to start a server that has since gone.
 const dockAddonUp = new Set();
 
 // Every origin above a pane's frame. Firefox has no ancestorOrigins, so under the hub there it
@@ -18417,6 +18427,8 @@ const dockFrames = new Map();
 const dockHideTimers = new Map();
 const DOCK_UNLOAD_MS = 60_000;
 let dockSid = null;
+// {sid, id}: the add-on that session.open asked to dock, once that session's rail lists it.
+let pendingDockAddon = null;
 // The add-ons from /api/addons for `sid`, refetched on `addon:changed`.
 let dockAddonList = null;
 let dockRailHtml = '';
@@ -19119,6 +19131,10 @@ function renderDockRail() {
     if (sid) fetchDockAddons(sid);
   }
   const addons = dockItems(sid);
+  if (pendingDockAddon?.sid === sid && addons.some((p) => p.id === pendingDockAddon.id)) {
+    setDockAddon(pendingDockAddon.id);
+    pendingDockAddon = null;
+  }
   for (const [id, view] of dockFrames) {
     if (!addons.some((p) => p.id === id && p.target === view.dataset.target)) dropDockView(id);
   }
@@ -20875,7 +20891,7 @@ hub.onStatus(pushTerminalClaims);
 // A hub before SDK 1.12 has no onKeys.
 hub.onKeys?.(pushTerminalClaims);
 hub.onSettings(applyHubSettings);
-hub.handle('session.open', (p) => p.session && openSessionFromOutside(p.session));
+hub.handle('session.open', (p) => p.session && openSessionFromOutside(p.session, p.addon));
 hub.handle('session.find', (p) => findSessionFromHub(p));
 hub.handle('session.paste', (p) => pasteFromHub(p));
 hub.handle('task.add', (p) => addTaskFromHub(p));

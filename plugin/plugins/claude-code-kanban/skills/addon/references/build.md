@@ -94,5 +94,5 @@ A pass does not prove the page follows the theme. The check reads one file, so i
 
 1. Start the server where the user can see and stop it, such as a tmux window, or ask the user to start it.
 2. Check that it answers 200: `curl -s -o /dev/null -w '%{http_code}' http://localhost:4100/`.
-3. Register it with `claude-code-kanban addon add "<url>" --title <t>`. When the user asked for every session, add `--global --run "<start command>" --cwd <server folder>`, so the board starts the server when the add-on opens. The server reads its port from `PORT`.
-4. Tell the user it is on the rail. For a session add-on, also give the command that starts the server again after a restart.
+3. Register it with `claude-code-kanban addon add "<url>" --title <t> --run "<start command>" --cwd <server folder>`, so the board starts the server when the add-on opens, also after a restart. Add `--global` when the user asked for every session. The server reads its port from `PORT`. It also gets `CCK_URL`, the board's address for the CLI, and `CCK_ADDON_ID`, but not the board's terminal token.
+4. Stop the server you started in step 1, so the board's run owns the port, then tell the user it is on the rail.

@@ -34,16 +34,22 @@ describe('add-on store', () => {
     assert.equal(g.addon.title, 'localhost:4200');
     assert.deepEqual(open().list('s1'), { global: [g.addon], session: [s.addon], params: {}, order: [] });
     assert.deepEqual(open().list('s2').session, []);
-    assert.deepEqual(addons.getGlobal('a2'), g.addon);
-    assert.equal(addons.getGlobal('a1'), null);
+    assert.deepEqual(addons.find('a2'), { addon: g.addon, scope: 'global' });
+    assert.deepEqual(addons.find('a1'), { addon: s.addon, scope: 's1' });
+    assert.equal(addons.find('a9'), null);
   });
 
-  it('returns the existing entry for the same URL in the same scope', () => {
+  it('updates the entry for the same URL in the same scope with the fields it is given', () => {
     const { open } = memoryStore();
     const addons = open();
     const a = addons.add('s1', { url: 'http://localhost:4100/' });
-    assert.deepEqual(addons.add('s1', { url: 'http://localhost:4100/', title: 'Other' }), { added: false, addon: a.addon });
-    assert.equal(addons.add('s2', { url: 'http://localhost:4100/' }).addon.id, 'a2');
+    assert.deepEqual(addons.add('s1', { url: 'http://localhost:4100/' }), { added: false, updated: false, addon: a.addon });
+    const b = addons.add('s1', { url: 'http://localhost:4100/', title: 'Other', icon: 'O' });
+    assert.deepEqual(b, { added: false, updated: true, addon: { ...a.addon, title: 'Other', icon: 'O' } });
+    assert.equal(addons.add('s1', { url: 'http://localhost:4100/' }).addon.title, 'Other');
+    addons.add('s1', { url: 'http://localhost:4101/?x={x}', params: { x: '1' } });
+    assert.deepEqual(addons.add('s1', { url: 'http://localhost:4101/?x={x}', params: { x: '2' } }).addon.params, { x: '2' });
+    assert.equal(addons.add('s2', { url: 'http://localhost:4100/' }).addon.id, 'a3');
   });
 
   it('refuses a bad URL, a placeholder with no value and a bad param', () => {
@@ -116,12 +122,11 @@ describe('add-on store', () => {
     );
   });
 
-  it('keeps a run command on a global localhost add-on only, and takes a new one on a repeat add', () => {
+  it('keeps a run command on a localhost add-on, and takes a new one on a repeat add', () => {
     const { open } = memoryStore();
     const addons = open();
     const url = 'http://localhost:4117/?cwd={cwd}';
     const cwd = process.cwd();
-    assert.throws(() => addons.add('s1', { url, run: 'node a.js' }), code('bad_run'));
     assert.throws(() => addons.add('global', { url: 'https://example.com/', run: 'node a.js' }), code('bad_run'));
     assert.throws(() => addons.add('global', { url, run: 'node a.js\nrm -rf x' }), code('bad_run'));
     assert.throws(() => addons.add('global', { url, run: 'node a.js', cwd: 'rel/dir' }), code('bad_run'));
@@ -136,6 +141,29 @@ describe('add-on store', () => {
     assert.equal(addons.add('global', { url }).addon.run, 'node b.js');
   });
 
+  it('keeps a run command on a session add-on, replaces it on a repeat add, and lists every entry to onChange', () => {
+    const { open } = memoryStore();
+    let seen = null;
+    const addons = open((all) => {
+      seen = all;
+    });
+    const url = 'http://localhost:4180/?session={sessionId}';
+    const cwd = process.cwd();
+    assert.throws(() => addons.add('s1', { url: 'https://example.com/', run: 'node a.js' }), code('bad_run'));
+    const first = addons.add('s1', { url, run: 'node a.js', cwd });
+    assert.equal(first.addon.run, 'node a.js');
+    assert.equal(first.addon.cwd, cwd);
+    const again = addons.add('s1', { url, run: 'node b.js', cwd });
+    assert.equal(again.added, false);
+    assert.equal(again.addon.id, first.addon.id);
+    assert.equal(open().list('s1').session[0].run, 'node b.js');
+    addons.add('global', { url: 'http://localhost:4200/' });
+    assert.deepEqual(seen.map((e) => e.id), ['a2', 'a1']);
+    assert.deepEqual(addons.find('a1').scope, 's1');
+    addons.remove('s1', 'a1');
+    assert.deepEqual(seen.map((e) => e.id), ['a2']);
+  });
+
   it('finds an entry by key, else adopts the same URL, and a repeat add replaces its fields and keeps its id', () => {
     const { open, clock } = memoryStore();
     const addons = open();
@@ -144,6 +172,7 @@ describe('add-on store', () => {
     const adopted = addons.add('global', { key: 'git-changes', url: 'http://localhost:4117/?cwd={cwd}', title: 'Changes', icon: '±', run: 'node server.js', cwd });
     assert.deepEqual(adopted, {
       added: false,
+      updated: true,
       addon: { id: old.addon.id, key: 'git-changes', url: 'http://localhost:4117/?cwd={cwd}', title: 'Changes', icon: '±', run: 'node server.js', cwd, params: {}, addedAt: clock.t },
     });
     let writes = 0;

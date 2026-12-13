@@ -60,7 +60,7 @@ const {
 const { inlineHtmlAssets, MIME_BY_EXT } = require('./lib/inline-assets');
 const { buildDecision, decisionFileName, isDecisionFile, approvalsFrom, boardRefusal } = require('./lib/approvals');
 const { getClaudeDir, getArgValue, storageNamespace, isDefaultClaudeDir } = require('./lib/claude-dir');
-const { readTerminalConfig } = require('./lib/terminal');
+const { readTerminalConfig, STRIP_ENV } = require('./lib/terminal');
 const { createTerminalClient } = require('./lib/terminal-client');
 const { kanbotOn, kanbotModel, createKanbot, findKanbotApps, readCostServer } = require('./lib/kanbot');
 const { AGENT_ID_RE } = require('./cli');
@@ -4550,12 +4550,23 @@ app.delete('/api/panes/:sessionId/:paneId', (req, res) => {
 // Web pages on the dock rail (lib/addons.js). The board fills each URL for its terminal's
 // session, so the routes carry the templates; every change sends one `addon:changed` and the
 // boards refetch.
-const addonRunner = createAddonRunner({ logDir: path.join(CCK_DIR, 'addons') });
+// Stripped as for terminals: the board's env holds the terminal token and the hub's own vars.
+// CCK_ADDON_ID is the entry that started it; entries that start it the same way share it.
+const addonRunner = createAddonRunner({
+  logDir: path.join(CCK_DIR, 'addons'),
+  env: (entry) => {
+    const env = { ...process.env };
+    for (const k of STRIP_ENV) delete env[k];
+    if (boardPort) env.CCK_URL = `http://127.0.0.1:${boardPort}`;
+    env.CCK_ADDON_ID = entry.id;
+    return env;
+  },
+});
 process.on('exit', addonRunner.shutdown);
 const addons = createAddonStore({
   ...stampedJsonFile(ADDONS_FILE, writeJsonAtomic),
-  onChange: (global) => {
-    addonRunner.retain(global);
+  onChange: (all) => {
+    addonRunner.retain(all);
     broadcast({ type: 'addon:changed' });
   },
   isOwnOrigin: (url) => isOwnOrigin(url, { boardPort, boardHosts, hubUrl: process.env.HUB_URL }),
@@ -4612,8 +4623,8 @@ app.delete('/api/addons/:id', (req, res) => {
 });
 
 app.post('/api/addons/:id/start', async (req, res) => {
-  const entry = addons.getGlobal(req.params.id);
-  if (!entry) return res.status(404).json({ error: `No global add-on ${req.params.id}`, code: 'no_addon' });
+  const entry = addons.find(req.params.id)?.addon;
+  if (!entry) return res.status(404).json({ error: `No add-on ${req.params.id}`, code: 'no_addon' });
   try {
     res.json(await addonRunner.ensure(entry));
   } catch (error) {
@@ -4621,16 +4632,18 @@ app.post('/api/addons/:id/start', async (req, res) => {
   }
 });
 
-// The hub's app launcher rows (`launcher.items` in hub-app.json): the global add-ons,
-// with Restart for the ones whose server the board runs.
+// The hub's app launcher rows (`launcher.items` in hub-app.json): the global add-ons, then the
+// session add-ons whose server this board runs, with Restart for the ones with a run command.
 const LAUNCHER_ITEMS = '/api/hub/launcher-items';
 app.get(LAUNCHER_ITEMS, async (_req, res) => {
+  const shown = addons.entries().filter(({ addon, scope }) => scope === 'global' || addonRunner.owns(addon));
   const items = await Promise.all(
-    addons.list(null).global.map(async (a) => {
+    shown.map(async ({ addon: a, scope }) => {
       let detail = a.url;
       try {
         detail = new URL(sampleUrl(a.url)).host;
       } catch {}
+      if (scope !== 'global') detail += ` · session ${scope.slice(0, 8)}`;
       return {
         id: a.id,
         name: a.title,
@@ -4639,6 +4652,7 @@ app.get(LAUNCHER_ITEMS, async (_req, res) => {
         state: a.run ? await addonRunner.status(a) : '',
         path: ADDONS_FILE,
         ops: a.run ? ['restart', 'remove'] : ['remove'],
+        ...(scope !== 'global' && { open: { action: 'session.open', params: { session: scope, addon: a.id } } }),
       };
     }),
   );
@@ -4646,12 +4660,13 @@ app.get(LAUNCHER_ITEMS, async (_req, res) => {
 });
 
 app.post(`${LAUNCHER_ITEMS}/:id/restart`, async (req, res) => {
-  const entry = addons.getGlobal(req.params.id);
-  if (!entry?.run) return res.status(404).json({ error: `No global add-on ${req.params.id} with a run command`, code: 'no_addon' });
+  const entry = addons.find(req.params.id)?.addon;
+  if (!entry?.run) return res.status(404).json({ error: `No add-on ${req.params.id} with a run command`, code: 'no_addon' });
   try {
     const result = await addonRunner.restart(entry);
     if (result.state === 'failed' || result.state === 'external') return res.status(409).json(result);
-    broadcast({ type: 'addon:restarted', id: entry.id });
+    const ids = addons.entries().map((x) => x.addon).filter((a) => addonRunner.sameServer(entry, a)).map((a) => a.id);
+    broadcast({ type: 'addon:restarted', id: entry.id, ids });
     res.json({ state: 'running', message: `Restarted ${entry.title}` });
   } catch (error) {
     res.status(500).json({ state: 'failed', error: error.message });
@@ -4659,8 +4674,9 @@ app.post(`${LAUNCHER_ITEMS}/:id/restart`, async (req, res) => {
 });
 
 app.post(`${LAUNCHER_ITEMS}/:id/remove`, (req, res) => {
-  const removed = addons.remove(null, req.params.id);
-  if (!removed) return res.status(404).json({ error: `No global add-on ${req.params.id}`, code: 'no_addon' });
+  const found = addons.find(req.params.id);
+  const removed = found && addons.remove(found.scope, req.params.id);
+  if (!removed) return res.status(404).json({ error: `No add-on ${req.params.id}`, code: 'no_addon' });
   res.json({ message: `Removed ${removed.addon.title}` });
 });
 // #endregion
