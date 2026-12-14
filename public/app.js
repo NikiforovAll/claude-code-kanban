@@ -20542,24 +20542,39 @@ function onCallstackLoc(e) {
 }
 document.addEventListener('click', onCallstackLoc, true);
 
+// Capture phase for the same reason as onCallstackFold.
+function onMdQuoteCopy(e) {
+  const btn = e.target.closest?.('.md-quote-copy');
+  if (!btn) return;
+  e.stopPropagation();
+  copyWithFeedback(btn.dataset.copy, btn);
+}
+document.addEventListener('click', onMdQuoteCopy, true);
+
 document.addEventListener('DOMContentLoaded', () => {
-  if (typeof marked !== 'undefined' && typeof hljs !== 'undefined') {
+  if (typeof marked !== 'undefined') {
     const renderer = new marked.Renderer();
-    renderer.code = ({ text, lang }) => {
-      if (lang === 'mermaid') {
-        return `<pre class="mermaid">${escapeHtml(text)}</pre>`;
-      }
-      if (treeHighlight.wantsTree(lang, text)) {
-        return treeHighlight.renderTree(text);
-      }
-      let highlighted;
-      if (lang && hljs.getLanguage(lang)) {
-        highlighted = hljs.highlight(text, { language: lang }).value;
-      } else {
-        highlighted = hljs.highlightAuto(text).value;
-      }
-      return `<pre><code class="hljs language-${escapeHtml(lang || '')}">${highlighted}</code></pre>`;
+    renderer.blockquote = function (token) {
+      const copy = `<button type="button" class="md-quote-copy" data-copy="${escapeHtml(token.text.trim())}" title="Copy quote" aria-label="Copy quote">${ICON_COPY}</button>`;
+      return `<blockquote class="md-quote">${copy}\n${this.parser.parse(token.tokens)}</blockquote>\n`;
     };
+    if (typeof hljs !== 'undefined') {
+      renderer.code = ({ text, lang }) => {
+        if (lang === 'mermaid') {
+          return `<pre class="mermaid">${escapeHtml(text)}</pre>`;
+        }
+        if (treeHighlight.wantsTree(lang, text)) {
+          return treeHighlight.renderTree(text);
+        }
+        let highlighted;
+        if (lang && hljs.getLanguage(lang)) {
+          highlighted = hljs.highlight(text, { language: lang }).value;
+        } else {
+          highlighted = hljs.highlightAuto(text).value;
+        }
+        return `<pre><code class="hljs language-${escapeHtml(lang || '')}">${highlighted}</code></pre>`;
+      };
+    }
     marked.use({ renderer });
   }
 

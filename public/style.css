@@ -6357,7 +6357,8 @@ body.show-resizing iframe {
 .agent-tab-panel.active {
   display: block;
 }
-.agent-tab-copy {
+.agent-tab-copy,
+.md-quote-copy {
   margin-left: auto;
   background: var(--bg-hover);
   border: 1px solid var(--border);
@@ -6371,14 +6372,29 @@ body.show-resizing iframe {
     color 0.15s;
   margin-bottom: -1px;
 }
-.agent-tab-copy:hover {
+.agent-tab-copy:hover,
+.md-quote-copy:hover {
   opacity: 1;
   color: var(--text-primary);
 }
-.agent-tab-copy svg {
+.agent-tab-copy svg,
+.md-quote-copy svg {
   width: 14px;
   height: 14px;
   display: block;
+}
+.md-quote {
+  position: relative;
+}
+.md-quote-copy {
+  position: absolute;
+  top: 0;
+  right: 0;
+  opacity: 0;
+}
+.md-quote:hover > .md-quote-copy,
+.md-quote-copy:focus-visible {
+  opacity: 1;
 }
 .toast {
   position: fixed;
