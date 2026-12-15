@@ -10443,7 +10443,8 @@ select.form-input option:checked {
   padding: 8px 12px;
 }
 
-.ns-folder-field {
+.ns-folder-field,
+.ns-group-field {
   position: relative;
 }
 
@@ -11864,24 +11865,70 @@ pre.mermaid[data-mermaid-error]::before {
   outline: none;
 }
 
+.sg-action.sg-sub,
 .sg-action.sg-new,
 .sg-action.sg-rename,
-.sg-action.sg-delete {
+.sg-action.sg-more {
   display: flex;
   align-items: center;
 }
 
-.sg-action.sg-new,
-:not(.sg-new) + .sg-action.sg-rename {
+.sg-action.sg-sub {
   margin-left: auto;
+}
+
+.sg-section-add {
+  margin-left: auto;
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 1;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.sg-section-add:hover {
+  color: var(--accent);
+  background: var(--bg-hover);
+}
+
+.sg-new-row {
+  margin: 2px 2px 6px;
+  padding: 5px 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  border: 1px dashed transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.sg-new-row:hover {
+  color: var(--accent);
+  border-color: var(--border);
+}
+
+.sg-new-row-drop,
+.sessions-list.sg-dragging-active .sg-new-row-idle {
+  display: none;
+}
+
+.sessions-list.sg-dragging-active .sg-new-row-drop {
+  display: inline;
+}
+
+.sessions-list.sg-dragging-active .sg-new-row {
+  border-color: var(--accent);
+  color: var(--text-primary);
+  text-align: center;
 }
 
 .session-group-sessions {
   display: block;
-  margin-left: 6px;
+  margin-left: 8px;
 }
 
 .session-group-sessions .session-group-sessions {
+  margin-left: 16px;
   padding-left: 6px;
   border-left: 1px solid var(--border);
 }
@@ -11918,6 +11965,72 @@ pre.mermaid[data-mermaid-error]::before {
   text-align: center;
 }
 
+/* A top-level group header stays in view while what it holds scrolls. */
+:where(.sg-section-body) > .session-group-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--sidebar-bg, var(--bg-surface));
+}
+
+.sg-drop-blocked {
+  outline: 1px dashed var(--danger);
+  outline-offset: -1px;
+  cursor: not-allowed;
+}
+
+.sg-section-body .session-group-header.kb-selected {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.sg-picker .ns-option:hover:not(.active),
+#ns-group-list .ns-option:hover:not(.active) {
+  background: none;
+}
+
+.sg-pick-create {
+  flex-wrap: wrap;
+}
+
+.sg-pick-create .ns-option-name,
+.sg-pick-create .ns-option-path {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.session-group-header.sg-flash {
+  animation: sg-flash 1.2s ease-out;
+}
+
+@keyframes sg-flash {
+  from {
+    background: color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  to {
+    background: var(--sidebar-bg, var(--bg-surface));
+  }
+}
+
+.sg-menu-item[disabled] {
+  color: var(--text-muted);
+  cursor: default;
+  background: none;
+}
+
+.sg-menu-here {
+  font-size: 10px;
+}
+
+.sessions-list.sg-dragging-active .sg-section-add::before {
+  content: 'drop here: new group ';
+  font-size: 10px;
+  color: var(--accent);
+}
+
+.sessions-list.sg-dragging-active.sg-dragging-group .sg-section-add::before {
+  content: 'drop here: top level ';
+}
+
 .project-group-header.sg-nested {
   margin-top: 4px;
   padding-top: 4px;
@@ -11938,7 +12051,10 @@ pre.mermaid[data-mermaid-error]::before {
 
 /* Centered in the 6px gap between cards (.session-item margin-bottom). */
 .session-item.sg-insert-before::after,
-.session-item.sg-insert-after::after {
+.session-item.sg-insert-after::after,
+.session-group-header.sg-insert-before::after,
+.session-group-header.sg-insert-after::after,
+.session-group-sessions.sg-insert-after::after {
   content: '';
   position: absolute;
   left: 4px;
@@ -11951,6 +12067,22 @@ pre.mermaid[data-mermaid-error]::before {
 
 .session-item.sg-insert-before::after {
   top: -5px;
+}
+
+/* A dragged group lands before a group's header, or after its header or open body. */
+.session-group-header.sg-insert-before,
+.session-group-header.sg-insert-after,
+.session-group-sessions.sg-insert-after {
+  position: relative;
+}
+
+.session-group-header.sg-insert-before::after {
+  top: -2px;
+}
+
+.session-group-header.sg-insert-after::after,
+.session-group-sessions.sg-insert-after::after {
+  bottom: -2px;
 }
 
 /* A drop on the top edge of a child group's header goes to its parent group. */
@@ -11979,7 +12111,7 @@ pre.mermaid[data-mermaid-error]::before {
   display: none;
 }
 
-.sessions-list.sg-dragging-active .sg-ungroup-zone {
+.sessions-list.sg-dragging-active:not(.sg-dragging-group) .sg-ungroup-zone {
   border: 1px dashed var(--accent);
   border-radius: 4px;
   color: var(--text-primary);
@@ -12038,6 +12170,45 @@ pre.mermaid[data-mermaid-error]::before {
 
 .sg-menu-remove {
   color: var(--text-secondary);
+}
+
+.sg-menu-item {
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sg-menu {
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
+
+.sg-picker {
+  width: 280px;
+  max-width: 280px;
+  overflow: visible;
+}
+
+.sg-picker-input {
+  margin: 0 4px 4px;
+  width: auto;
+  font-size: 12px;
+}
+
+.sg-picker-list {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.sg-picker-none {
+  padding: 6px 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.sg-pick-create .ns-option-name {
+  color: var(--accent-text);
 }
 
 .pane-menu {

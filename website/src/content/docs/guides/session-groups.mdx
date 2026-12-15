@@ -8,7 +8,7 @@ import Lightbox from '../../../kit/Lightbox.astro';
 
 By default, the sidebar puts each session under its project. A group lets you keep related work together when it spans more than one folder. For example, you can keep a backend repo and a frontend repo together when you change both for the same feature.
 
-A group can hold whole projects and single sessions. Groups show in a **Groups** section above the **Projects** section. In the **All sessions** view, the section below the groups is called **Sessions**.
+A group can hold whole projects, single sessions and other groups. Groups show in a **Groups** section above the **Projects** section. In the **All sessions** view, the section below the groups is called **Sessions**. The Groups section also shows when the Active view has no session.
 
 <Shot themed="08-groups" alt="Sidebar with a Groups section that holds two projects and a single session, above the Projects section" />
 
@@ -16,31 +16,61 @@ A group can hold whole projects and single sessions. Groups show in a **Groups**
 
 Use one of these methods:
 
-- Drag a session or a project onto another session or project that is not in a group. Claude Code Kanban makes a new group that holds both.
+- Select **+** on the **Groups** label. When you have no groups, select the **+ New group** row at the top of the list.
+- Drag a session or a project onto the **Groups** label, or onto the **+ New group** row. The new group holds that item.
+- Drag a session or a project onto another session or project that is not in a group. The new group holds both.
 - Right-click a session card or a project header and choose **+ New group…**. On a touch screen, press and hold for about half a second to open the same menu. With the keyboard, move the sidebar cursor to the item and press <kbd>Shift+F10</kbd> or the <kbd>Menu</kbd> key.
+- With the keyboard, move the sidebar cursor to the **Groups** label, press <kbd>Shift+F10</kbd> and choose **New group**.
 
-The name field of the new group opens in place. Type a name and press <kbd>Enter</kbd>.
+The name field of the new group opens in place. Type a name and press <kbd>Enter</kbd>. Press <kbd>Esc</kbd> to remove an empty group you just made.
 
-The same menu also lists your other groups, so you can move an item to one of them. If the item is already in a group, the menu has a **Remove from** entry for that group.
+Two groups at the same level cannot have the same name. Capital letters make no difference.
+
+## Put a group in a group
+
+A group can hold other groups, up to 8 levels deep.
+
+- To make a subgroup, select the **New subgroup** button on the group header, or choose **New subgroup** in the group menu.
+- To move a group into another, drag its header onto the middle of the other header. A red outline shows a target that already has a group with the same name; the drop is refused and a message gives the reason. As an alternative, choose a target below **Move group into** in the group menu. **Top level** moves the group out of its parent.
+- To change the order, drag a header to the top or bottom edge of another header. A line shows where the group goes. As an alternative, choose **Move up** or **Move down** in the group menu.
+- To move a group to the top level by drag, drop it on the **Groups** label.
+
+## Move an item to a group
+
+Drag a session or a project onto a group header. As an alternative, right-click the item and choose a group. A message names the group the item went to, and the list scrolls to that group.
+
+When you have more than 12 groups, the menu shows **Find a group…** in place of the list. It opens a field that filters the groups as you type. The words can match any part of a group's path, for example `pay ops` for the group **Ops** in **Payments**. In a move of a group, a target that already has a group with the same name shows "has a group with this name". When no group has the typed path, the last row makes it. A path such as `Clients/Acme` makes **Acme** in **Clients**, and makes **Clients** when it does not exist.
+
+If the item is already in a group, the menu has a **Remove from** entry for that group. You can also drag the item onto the **Projects** or **Sessions** section label.
+
+The sidebar search finds a group by its name. A group that the search names stays in the list, also when it holds no session, and the search opens its collapsed parents.
 
 ## Manage a group
 
 The group header has these controls:
 
+- **New subgroup** makes a group in this group.
 - **New session** (the + button) opens the New session dialog for the group. See [Start a session in a group](#start-a-session-in-a-group). The button shows when the embedded terminal is on.
 - **Scratchpad** opens a note for the group. See [Session log and details](/claude-code-kanban/guides/session-details/).
-- **Rename** (pencil icon) opens the name field in place.
-- **Delete** (trash icon, or <kbd>Ctrl</kbd>+<kbd>D</kbd> with the sidebar cursor on the group header) removes the group after you confirm. Its sessions and projects go back to **Projects**.
+- **Rename** (pencil icon) opens the name field in place. You can also double-click the name, or press <kbd>F2</kbd> with the sidebar cursor on the group header.
+- **More** (the ⋯ button) opens the group menu. Right-click the header, or press <kbd>Shift+F10</kbd> with the sidebar cursor on it, to open the same menu.
 
-To change the order of groups, drag a group header onto another group header.
+The group menu has **New subgroup**, **Rename**, **New session here**, **Move up**, **Move down**, **Move group into** and **Delete group**.
 
-To take an item out of a group, drag it onto the **Projects** or **Sessions** section label.
+**Delete group** (or <kbd>Ctrl</kbd>+<kbd>D</kbd> with the sidebar cursor on the group header) removes the group after you confirm. Its sessions and projects go back to the list below the groups, and its subgroups move up one level. The message that follows has an **Undo** button.
 
-A group with no items shows the hint "Drop a session or a project here". When a filter is on, an empty group does not show.
+The menu of the **Groups** label has **New group**, **Collapse all** and **Expand all**.
+
+A group with no items shows only its header, with the count 0. When a filter is on, an empty group does not show.
+
+While you scroll, the header of the top-level group you are in stays at the top of the list.
 
 ## Start a session in a group
 
-The New session dialog has a **Group** field when you have one group or more. It starts at **No group**. Select a group there to start the session in it.
+The New session dialog has a **Group** field. Leave it empty to start the session in no group.
+
+- Type part of a name or a path to filter your groups, then select one. <kbd>Up</kbd> and <kbd>Down</kbd> move through the list, and <kbd>Enter</kbd> selects.
+- Type a name or a path that no group has, for example `Clients/Acme`. The line below the field tells you which group the board makes. The board makes it when the session starts.
 
 Select **+** on the group header to open the dialog with that group selected and the folder of the group's most recent session. When the group has no sessions, the folder is the group's first project.
 

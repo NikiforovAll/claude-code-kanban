@@ -900,10 +900,12 @@
             <div id="ns-images" class="ns-images" hidden></div>
           </div>
         </div>
-        <div id="ns-group-row" class="ns-row ns-extra" hidden>
+        <div id="ns-group-row" class="ns-row ns-extra">
           <label class="ns-label" for="ns-group">Group</label>
-          <div class="ns-field">
-            <select id="ns-group" class="form-input"></select>
+          <div class="ns-field ns-group-field">
+            <input type="text" id="ns-group" class="form-input" placeholder="None. Type to find a group or name a new one" maxlength="400" autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="ns-group-list">
+            <div id="ns-group-list" class="ns-dropdown" role="listbox" hidden></div>
+            <div id="ns-group-hint" class="ns-hint" hidden></div>
           </div>
         </div>
         <div class="ns-row ns-extra">

@@ -4652,12 +4652,12 @@ function renderSessions() {
   };
 
   // `ungroup` marks the label as the drop target for pulling an item out of a named group.
-  const sectionHtml = (key, text, ungroup, body, empty = false) => {
+  const sectionHtml = (key, text, ungroup, body, empty = false, extra = '') => {
     const collapsed = collapsedProjectGroups.has(key);
     const escPath = escapeHtml(key);
     const title = ungroup ? 'Click to collapse — drop here to remove from a group' : 'Click to collapse';
     const emptyCls = empty ? ' sg-section-empty' : '';
-    return `<div class="sg-section-label sg-section-toggle${ungroup ? ' sg-ungroup-zone' : ''}${collapsed ? ' collapsed' : ''}${emptyCls}" data-group-path="${escPath}" title="${escapeHtml(title)}">${groupChevronSvg(10)}<span>${text}</span></div>
+    return `<div class="sg-section-label sg-section-toggle${ungroup ? ' sg-ungroup-zone' : ''}${collapsed ? ' collapsed' : ''}${emptyCls}" data-group-path="${escPath}" title="${escapeHtml(title)}">${groupChevronSvg(10)}<span>${text}</span>${extra}</div>
       <div class="sg-section-body${collapsed ? ' collapsed' : ''}${emptyCls}" data-group-path="${escPath}">${body}</div>`;
   };
 
@@ -4712,7 +4712,12 @@ function renderSessions() {
     return;
   }
 
-  if (filteredSessions.length === 0 && !zenScope) {
+  // Groups the search names stay in the list with no session in them, as do their parents.
+  const sgNamed = searchQuery && !zenScope ? sgSearchGroupIds(searchQuery) : null;
+  const sgStillListed = sessionGroups.length > 0 && (sgListFiltered() ? sgNamed?.size > 0 : true);
+  sgSearchOpen = sgNamed && new Set(sessionGroups.filter((g) => sgNamed.has(g.id) && g.parent).map((g) => g.parent));
+
+  if (filteredSessions.length === 0 && !zenScope && !sgStillListed) {
     let emptyMsg = 'No sessions found';
     let emptyHint = 'Tasks appear when you use Claude Code';
 
@@ -4850,19 +4855,18 @@ function renderSessions() {
 
   // flat = the "All sessions" view, which has no project sub-blocks.
   const sgSectionHtml = (flat) => {
-    if (sessionGroups.length === 0) return '';
     let out = '';
     for (const group of sgChildren.get(null) || []) out += sgGroupHtml(group, flat);
-    if (!out) return '';
-    return sectionHtml(SECTION_GROUPS, 'Groups', false, out);
+    if (out) return sectionHtml(SECTION_GROUPS, 'Groups', false, out, false, SG_ADD_HTML);
+    return sgFiltering || sessionGroups.length ? '' : SG_NEW_ROW_HTML;
   };
 
   const sgGroupHtml = (group, flat) => {
     const bucket = sgBuckets.get(group.id) || [];
     const subtree = sgSubtreeOf(group);
-    if (subtree.length === 0 && sgFiltering) return '';
+    if (subtree.length === 0 && sgFiltering && !sgNamed?.has(group.id)) return '';
     if (!groupPinned) bucket.sort(pinSort);
-    const collapsed = collapsedProjectGroups.has(sgKey(group.id));
+    const collapsed = sgCollapsed(group.id);
     // Placed sessions follow the order the user dragged them into; a session that is here through
     // its project takes the project's slot.
     const slot = new Map(group.members.map((m, i) => [`${m.type}:${m.ref}`, i]));
@@ -4904,7 +4908,6 @@ function renderSessions() {
     }
     let childHtml = '';
     for (const child of sgChildren.get(group.id) || []) childHtml += sgGroupHtml(child, flat);
-    if (!body && !childHtml) body = '<div class="sg-empty">Drop a session or a project here</div>';
     return `${sgHeaderHtml(group, countHtml(subtree))}<div class="session-group-sessions${collapsed ? ' collapsed' : ''}" data-group-id="${escapeHtml(group.id)}">${body}${childHtml}</div>`;
   };
 
@@ -5749,10 +5752,33 @@ function sgSubtreeIds(rootId) {
   return ids;
 }
 
+// The group, then its parents up to the top.
+function sgAncestors(group) {
+  const chain = [];
+  for (let g = group; g && chain.length < SG_MAX_DEPTH; g = sgGroupById(g.parent)) chain.push(g);
+  return chain;
+}
+
 function sgPathOf(group) {
-  const names = [];
-  for (let g = group; g && names.length < SG_MAX_DEPTH; g = sgGroupById(g.parent)) names.unshift(g.name);
-  return names.join('/');
+  return sgAncestors(group)
+    .map((g) => g.name)
+    .reverse()
+    .join('/');
+}
+
+// Groups the sidebar search holds open: each has a group below it that the search names.
+let sgSearchOpen = null;
+
+function sgCollapsed(id) {
+  return collapsedProjectGroups.has(sgKey(id)) && !sgSearchOpen?.has(id);
+}
+
+function sgSearchGroupIds(query) {
+  const ids = new Set();
+  for (const group of sessionGroups) {
+    if (fuzzyMatch(sgPathOf(group), query)) for (const g of sgAncestors(group)) ids.add(g.id);
+  }
+  return ids;
 }
 
 function sgGroupOf(type, ref) {
@@ -5911,16 +5937,133 @@ function sgDefaultFolder(group) {
   return sessionProjectKey(recent) || group.members.find((m) => m.type === 'project')?.ref || null;
 }
 
-function sgCreateGroup(name) {
+// `first` puts the group above its siblings, where the user's click was.
+function sgCreateGroup(name, parent = null, first = false) {
+  const into = parent && sgCanNest(null, parent) ? parent : null;
+  const base = (name || '').trim();
+  let title = base;
+  for (let n = sgSiblings(into).length + 1; !title || sgSiblingNamed(title, into); n++)
+    title = `${base || 'Group'} ${n}`;
   const group = {
     id: `g_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-    name: (name || '').trim() || `Group ${sessionGroups.length + 1}`,
-    parent: null,
+    name: title,
+    parent: into,
     members: [],
   };
-  sessionGroups.push(group);
+  if (first) sessionGroups.unshift(group);
+  else sessionGroups.push(group);
+  sgReveal(group);
   persistSessionGroups();
   return group;
+}
+
+// Opens what hides the group; with `self`, the group too, so what landed in it shows.
+function sgReveal(group, self = false) {
+  let changed = collapsedProjectGroups.delete(SECTION_GROUPS);
+  for (const g of sgAncestors(self ? group : sgGroupById(group.parent))) {
+    changed = collapsedProjectGroups.delete(sgKey(g.id)) || changed;
+  }
+  if (changed) persistCollapsedGroups();
+}
+
+function sgAfterMove(groupId, text) {
+  renderSessions();
+  sgFlashGroup(groupId);
+  showToast(text);
+}
+
+function sgLevelsBelow(id) {
+  let levels = 0;
+  for (const g of sessionGroups) if (g.parent === id) levels = Math.max(levels, 1 + sgLevelsBelow(g.id));
+  return levels;
+}
+
+// Whether group `id` (null: a new group) may sit in `parent`, by the server's rules (wouldCycle in
+// lib/user-groups.js): no cycle, and no group more than SG_MAX_DEPTH levels deep.
+function sgCanNest(id, parent) {
+  if (parent == null) return true;
+  if (!sgGroupById(parent) || (id && sgSubtreeIds(id).has(parent))) return false;
+  return sgAncestors(sgGroupById(parent)).length + (id ? sgLevelsBelow(id) : 0) < SG_MAX_DEPTH;
+}
+
+const sgSameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+function sgSiblings(parent) {
+  return sessionGroups.filter((g) => (g.parent ?? null) === (parent ?? null));
+}
+
+function sgSiblingNamed(name, parent, except = null) {
+  return sgSiblings(parent).find((g) => g.id !== except && sgSameName(g.name, name));
+}
+
+// The steps of a typed path such as "Clients / Acme", or why it is not one.
+function sgParsePath(text) {
+  const steps = text.split('/').map((step) => step.trim());
+  if (steps.some((step) => !step)) return { error: 'a path needs a name between each “/”.' };
+  if (steps.length > SG_MAX_DEPTH) return { error: `a path has at most ${SG_MAX_DEPTH} steps.` };
+  return { steps };
+}
+
+// Why group `id` cannot go into `parent`, or '' when it can.
+function sgMoveProblem(id, parent) {
+  const group = sgGroupById(id);
+  if (!group) return 'That group is gone';
+  if (!sgCanNest(id, parent)) {
+    return parent && sgSubtreeIds(id).has(parent)
+      ? 'A group cannot go into itself'
+      : `Groups nest at most ${SG_MAX_DEPTH} deep`;
+  }
+  const where = parent ? `“${sgGroupById(parent).name}”` : 'The top level';
+  return sgSiblingNamed(group.name, parent, id) ? `${where} already has a group named “${group.name}”` : '';
+}
+
+function sgFindPath(path) {
+  return sessionGroups.find((g) => sgSameName(sgPathOf(g), path)) || null;
+}
+
+// The group a typed path names, as the CLI reads it: each step is a child of the step before.
+// Missing steps are made. Null when a step is empty or the path is too deep.
+function sgEnsurePath(path) {
+  const { steps } = sgParsePath(path);
+  if (!steps) return null;
+  let parent = null;
+  for (const step of steps) {
+    const at = parent?.id ?? null;
+    parent = sgSiblingNamed(step, at) || sgCreateGroup(step.slice(0, 120), at);
+  }
+  return parent;
+}
+
+// Groups in the order the sidebar draws them, each with its depth.
+function sgTreeRows(exclude = new Set()) {
+  const ids = new Set(sessionGroups.map((g) => g.id));
+  const rows = [];
+  const walk = (parent, depth) => {
+    for (const g of sessionGroups) {
+      const p = g.parent && ids.has(g.parent) ? g.parent : null;
+      if (p !== parent || exclude.has(g.id) || depth >= SG_MAX_DEPTH) continue;
+      rows.push({ group: g, depth });
+      walk(g.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return rows;
+}
+
+// Puts a group in `parent` (null: the top level), next to the sibling `near` or after its siblings.
+// Returns why it did not, or '' when it did.
+function sgMoveGroup(id, { parent = null, near = null, after = false } = {}) {
+  const problem = sgMoveProblem(id, parent);
+  if (problem || near === id) return problem;
+  const group = sgGroupById(id);
+  sessionGroups = sessionGroups.filter((g) => g !== group);
+  group.parent = parent;
+  const at = near ? sessionGroups.findIndex((g) => g.id === near) : -1;
+  if (at < 0) sessionGroups.push(group);
+  else sessionGroups.splice(after ? at + 1 : at, 0, group);
+  sgReveal(group);
+  persistSessionGroups();
+  return '';
 }
 
 function sgDeleteGroup(id) {
@@ -5932,15 +6075,28 @@ function sgDeleteGroup(id) {
 }
 
 async function sgConfirmDelete(group) {
+  const kids = sessionGroups.filter((g) => g.parent === group.id).length;
+  const up = group.parent ? `into “${sgGroupById(group.parent)?.name}”` : 'to the top level';
+  const kidsNote = kids ? ` Its ${kids === 1 ? 'subgroup moves' : `${kids} subgroups move`} ${up}.` : '';
   const ok = await confirmModal({
     title: 'Delete this group?',
-    message: 'Its sessions and projects go back to Projects.',
+    message: `Its sessions and projects go back to the list below Groups.${kidsNote}`,
     chip: group.name,
     okLabel: 'Delete group',
   });
   if (ok) {
+    const before = JSON.stringify(sessionGroups);
     sgDeleteGroup(group.id);
     renderSessions();
+    showToast(`Deleted group “${group.name}”`, null, {
+      label: 'Undo',
+      onClick: () => {
+        sessionGroups = JSON.parse(before);
+        persistSessionGroups();
+        renderSessions();
+        sgFlashGroup(group.id);
+      },
+    });
   }
   return ok;
 }
@@ -5954,15 +6110,6 @@ function sgReorderMember(groupId, drag, target) {
   if (from < 0 || to < 0 || from === to) return;
   const [member] = group.members.splice(from, 1);
   group.members.splice(to, 0, member);
-  persistSessionGroups();
-}
-
-function sgReorderGroup(dragId, targetId) {
-  const from = sessionGroups.findIndex((g) => g.id === dragId);
-  const to = sessionGroups.findIndex((g) => g.id === targetId);
-  if (from < 0 || to < 0 || from === to) return;
-  const [g] = sessionGroups.splice(from, 1);
-  sessionGroups.splice(to, 0, g);
   persistSessionGroups();
 }
 
@@ -5992,18 +6139,55 @@ function headerPadBtnHtml(key, label) {
   return `<span class="header-pad-btn${has ? ' has-pad' : ''}" onclick="event.stopPropagation(); showScratchpad('${escAttrJs(key)}')" title="${has ? 'Open' : 'New'} scratchpad for ${escapeHtml(label)} (N)">${PAD_SVG}</span>`;
 }
 
+const SG_GROUPS_LABEL = `.sg-section-toggle[data-group-path="${SECTION_GROUPS}"], .sg-new-row`;
+const SG_ADD_HTML = '<span class="sg-section-add" role="button" title="New group">+</span>';
+const SG_NEW_ROW_HTML =
+  '<div class="sg-new-row" role="button" title="Groups hold sessions, projects and other groups"><span class="sg-new-row-idle">+ New group</span><span class="sg-new-row-drop">Drop here to start a group</span></div>';
+const SUBGROUP_SVG =
+  '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>';
+
+// The empty group whose first name field is open: Escape there takes the group away again.
+let sgFreshId = null;
+
+function sgNewGroup(parent = null) {
+  const group = sgCreateGroup('', parent, true);
+  sgFreshId = group.id;
+  sgBeginRename(group.id);
+}
+
+function sgFoldAll(collapse) {
+  for (const g of sessionGroups) {
+    if (collapse) collapsedProjectGroups.add(sgKey(g.id));
+    else collapsedProjectGroups.delete(sgKey(g.id));
+  }
+  collapsedProjectGroups.delete(SECTION_GROUPS);
+  persistCollapsedGroups();
+  renderSessions();
+}
+
+// Scrolls to a group and marks it for a moment, so a move shows where the item went.
+function sgFlashGroup(id) {
+  const header = sessionsList.querySelector(`.session-group-header[data-group-id="${CSS.escape(id)}"]`);
+  if (!header) return;
+  header.scrollIntoView({ block: 'nearest' });
+  header.classList.add('sg-flash');
+}
+
 function sgHeaderHtml(group, countHtml) {
-  const collapsed = collapsedProjectGroups.has(sgKey(group.id));
+  const collapsed = sgCollapsed(group.id);
   const editing = sgEditingId === group.id;
   const nameHtml = editing
     ? `<input class="sg-name-input" type="text" value="${escapeHtml(group.name)}" aria-label="Group name" spellcheck="false">`
     : `<span class="group-name">${escapeHtml(group.name)}</span>`;
-  const hint = group.transient ? 'goes when its sessions leave the Active view' : 'drop sessions or projects here';
+  const hint = group.transient
+    ? 'goes when its sessions leave the Active view'
+    : 'drop sessions, projects or groups here; right-click for more';
   const attrs = `class="session-group-header${group.transient ? ' sg-transient' : ''}${collapsed ? ' collapsed' : ''}${group.id === zenGroup ? ' sg-zen' : ''}" draggable="${editing ? 'false' : 'true'}" data-group-id="${escapeHtml(group.id)}" title="${escapeHtml(group.name)} — ${hint}"`;
   const actions = `${group.transient ? '<span class="sg-action sg-keep" title="Keep this group after its sessions end">Keep</span>' : ''}
+          <span class="sg-action sg-sub" title="New subgroup in ${escapeHtml(group.name)}">${SUBGROUP_SVG}</span>
           ${terminalAvailable() ? `<span class="sg-action sg-new" title="New session in ${escapeHtml(group.name)}">${PLUS_SVG}</span>` : ''}
-          <span class="sg-action sg-rename" title="Rename group"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></span>
-          <span class="sg-action sg-delete" title="Delete group (members return to Projects)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg></span>
+          <span class="sg-action sg-rename" title="Rename group (F2)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></span>
+          <span class="sg-action sg-more" title="Move, delete and more (or right-click)"><svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></span>
           ${headerPadBtnHtml(_groupScratchpadKey(group.id), group.name)}`;
   return `
         <div ${attrs} data-group-path="${escapeHtml(sgKey(group.id))}">
@@ -6027,15 +6211,28 @@ function sgBeginRename(id) {
   sgEditingId = id;
   renderSessions();
   const input = sessionsList.querySelector('.sg-name-input');
-  if (input) input.select();
-  else sgEditingId = null;
+  if (!input) {
+    sgEditingId = null;
+    return;
+  }
+  input.scrollIntoView({ block: 'nearest' });
+  input.select();
 }
 
 function sgCommitRename(input, save) {
   const group = sgGroupById(sgEditingId);
   const value = input.value.trim();
+  if (save && group && value && sgSiblingNamed(value, group.parent, group.id)) {
+    showToast(`This level already has a group named “${value}”`, 'error');
+    input.select();
+    return;
+  }
   sgEditingId = null;
-  if (save && group && value && value !== group.name) {
+  const fresh = group?.id === sgFreshId;
+  sgFreshId = null;
+  if (!save && fresh && !group.members.length) {
+    sgDeleteGroup(group.id);
+  } else if (save && group && value && value !== group.name) {
     group.name = value;
     sgKeep(group);
     persistSessionGroups();
@@ -6048,7 +6245,7 @@ function sgCommitRename(input, save) {
 // At most one zone is lit, so the reference is enough - dragover fires many times a second.
 let sgLitZone = null;
 let sgDragEl = null;
-const SG_LIT_CLASSES = ['sg-drop-over', 'sg-insert-before', 'sg-insert-after', 'sg-insert-parent'];
+const SG_LIT_CLASSES = ['sg-drop-over', 'sg-insert-before', 'sg-insert-after', 'sg-insert-parent', 'sg-drop-blocked'];
 const SG_LIT_SELECTOR = SG_LIT_CLASSES.map((c) => `.${c}`).join(', ');
 
 function sgClearDropTargets() {
@@ -6105,7 +6302,38 @@ function sgParentEdgeHit(target, e, hit) {
   return up ? { ...up, zone: header, cls: 'sg-insert-parent' } : null;
 }
 
+// A dragged group goes into another group on the middle of its header, next to it on an edge,
+// and to the top level on the Groups label.
+function sgGroupDragHit(target, e) {
+  const id = sgDrag.ref;
+  const group = sgGroupById(id);
+  if (!group) return null;
+  const label = target.closest(SG_GROUPS_LABEL);
+  if (label) return group.parent ? { zone: label, groupMove: { parent: null } } : null;
+  const header = target.closest('.session-group-header[data-group-id]');
+  const to = header && sgGroupById(header.dataset.groupId);
+  if (!to || sgSubtreeIds(id).has(to.id)) return null;
+  const rect = header.getBoundingClientRect();
+  const y = (e.clientY - rect.top) / rect.height;
+  const canInto = group.parent !== to.id && sgCanNest(id, to.id);
+  const edge = canInto ? 0.3 : 0.5;
+  if (sgCanNest(id, to.parent) && (y < edge || y >= 1 - edge)) {
+    const after = y >= 0.5;
+    // Below an open group means below its whole body, so the line is drawn there.
+    const body = after && !header.classList.contains('collapsed') ? getGroupSessionsContainer(header) : null;
+    return {
+      zone: body || header,
+      cls: after ? 'sg-insert-after' : 'sg-insert-before',
+      groupMove: { parent: to.parent, near: to.id, after },
+    };
+  }
+  if (!canInto) return null;
+  // A drop the move rules refuse still lands, so its toast gives the reason.
+  return { zone: header, cls: sgMoveProblem(id, to.id) ? 'sg-drop-blocked' : undefined, groupMove: { parent: to.id } };
+}
+
 function sgDropZone(target, e) {
+  if (sgDrag?.kind === 'group') return sgGroupDragHit(target, e);
   const hit = sgGroupDropZone(target);
   const edge = sgParentEdgeHit(target, e, hit);
   if (edge) return edge;
@@ -6154,10 +6382,12 @@ function sgDragPayload(el) {
 }
 
 // Resolve the element under the pointer to a legal drop zone for the in-flight drag.
-// Returns {zone} to ungroup, {zone, groupId} to assign, or {zone, pairWith}/{zone, pairSession}
-// to stack two ungrouped items into a brand-new group.
+// Returns {zone} to ungroup, {zone, groupId} to assign, {zone, pairWith}/{zone, pairSession}
+// to stack two ungrouped items into a brand-new group, or {zone, newGroup} to start a group.
 function sgGroupDropZone(target) {
-  if (!sgDrag) return null;
+  if (!sgDrag || sgDrag.kind === 'group') return null;
+  const label = target.closest(SG_GROUPS_LABEL);
+  if (label) return { zone: label, newGroup: true };
   const base =
     '.sg-ungroup-zone, .session-group-header, .session-group-sessions, .project-group-header, .project-group-sessions';
   // A dragged project pairs with the project block it lands in, not with the card under the
@@ -6165,12 +6395,6 @@ function sgGroupDropZone(target) {
   const zone = target.closest(sgDrag.kind === 'session' ? `.session-item, ${base}` : base);
   if (!zone) return null;
   const dragGroup = sgGroupOf(sgDrag.kind, sgDrag.ref);
-  if (sgDrag.kind === 'group') {
-    // A group only reorders against another group header.
-    return zone.classList.contains('session-group-header') && zone.dataset.groupId !== sgDrag.ref
-      ? { zone, groupId: zone.dataset.groupId }
-      : null;
-  }
   const dragSession = sgDrag.kind === 'session' ? sessions.find((x) => x.id === sgDrag.ref) : null;
   const anchored = !!dragSession && childAnchors.has(dragSession.id);
   if (zone.classList.contains('sg-ungroup-zone'))
@@ -6243,6 +6467,7 @@ function sgOnDragStart(e) {
   sgDragEl = el;
   el.classList.add('sg-dragging');
   sessionsList.classList.add('sg-dragging-active');
+  sessionsList.classList.toggle('sg-dragging-group', payload.kind === 'group');
   e.dataTransfer.effectAllowed = 'move';
   try {
     e.dataTransfer.setData('text/plain', JSON.stringify(payload));
@@ -6268,6 +6493,13 @@ function sgOnDrop(e) {
   e.preventDefault();
   e.stopPropagation();
   const drag = sgDrag;
+  if (hit.groupMove) {
+    const problem = sgMoveGroup(drag.ref, hit.groupMove);
+    sgFinishDrag();
+    if (problem) showToast(problem, 'error');
+    else sgFlashGroup(drag.ref);
+    return;
+  }
   if (hit.insert) {
     sgInsertSession(drag.ref, hit.insert);
     sgFinishDrag();
@@ -6283,6 +6515,13 @@ function sgOnDrop(e) {
   if (drag.kind === 'session') setNestChild(drag.ref, false);
   if (hit.unnest) {
     sgFinishDrag();
+    return;
+  }
+  if (hit.newGroup) {
+    const group = sgCreateGroup(drag.kind === 'project' ? pathBasename(drag.ref) : '', null, true);
+    sgAssign(group.id, drag.kind, drag.ref);
+    sgFinishDrag();
+    sgBeginRename(group.id);
     return;
   }
   if (hit.pairWith || hit.pairSession) {
@@ -6303,7 +6542,6 @@ function sgOnDrop(e) {
   }
   if (hit.groupId) {
     if (hit.reorder) sgReorderMember(hit.groupId, drag, hit.reorder);
-    else if (drag.kind === 'group') sgReorderGroup(drag.ref, hit.groupId);
     else {
       sgAssign(hit.groupId, drag.kind, drag.ref, {
         under: hit.under,
@@ -6311,7 +6549,7 @@ function sgOnDrop(e) {
         parent: hit.parent,
       });
       // A drop shows where the card landed; a move from the context menu leaves the group as it was.
-      if (collapsedProjectGroups.delete(sgKey(hit.groupId))) persistCollapsedGroups();
+      sgReveal(sgGroupById(hit.groupId), true);
     }
   } else {
     sgDetach(drag.kind, drag.ref);
@@ -6324,7 +6562,7 @@ function sgFinishDrag() {
   sgDrag = null;
   sgDragEl = null;
   sgClearDropTargets();
-  sessionsList.classList.remove('sg-dragging-active');
+  sessionsList.classList.remove('sg-dragging-active', 'sg-dragging-group');
   // biome-ignore lint/suspicious/useIterableCallbackReturn: forEach side-effect
   document.querySelectorAll('.sg-dragging').forEach((el) => el.classList.remove('sg-dragging'));
   renderSessions();
@@ -6349,6 +6587,10 @@ function initSessionGroupsDnd() {
   sessionsList.addEventListener('drop', sgOnDrop);
   sessionsList.addEventListener('dragend', sgOnDragEnd);
   sessionsList.addEventListener('contextmenu', sgOnContextMenu);
+  sessionsList.addEventListener('dblclick', (e) => {
+    const header = e.target.closest('.session-group-header .group-name')?.closest('.session-group-header');
+    if (header) sgBeginRename(header.dataset.groupId);
+  });
   // The Menu key fires contextmenu at the focused element, which by then is our menu.
   document.addEventListener('contextmenu', (e) => {
     if (e.target.closest?.('.sg-menu, .pane-menu')) e.preventDefault();
@@ -6429,35 +6671,110 @@ function placeMenu(menu, x, y) {
 function sgMenuKeydown(e) {
   const menu = document.getElementById('sg-menu');
   if (!menu || e.ctrlKey || e.altKey || e.metaKey) return;
-  menuKeydown(e, [...menu.querySelectorAll('.sg-menu-item')], sgCloseMenu);
+  menuKeydown(e, [...menu.querySelectorAll('.sg-menu-item:not([disabled])')], sgCloseMenu);
 }
+
+const SG_MENU_TARGETS = '.session-item, .project-group-header, .session-group-header';
 
 function sgOpenMenuForKbSelection() {
   const el = sessionsList.querySelector('.kb-selected');
-  if (!el?.matches('.session-item, .project-group-header')) return false;
+  if (!el) return false;
+  const rect = el.getBoundingClientRect();
+  if (el.matches(SG_GROUPS_LABEL)) {
+    sgOpenMenu(rect.left + 16, rect.bottom, 'section', '');
+    return true;
+  }
+  if (!el.matches(SG_MENU_TARGETS)) return false;
   const payload = sgDragPayload(el);
   if (!payload?.ref) return false;
-  const rect = el.getBoundingClientRect();
   sgOpenMenu(rect.left + 16, rect.bottom, payload.kind, payload.ref);
   return true;
 }
 
-function sgOpenMenu(x, y, kind, ref) {
-  sgCloseMenu();
-  closePaneMenu();
-  const current = sgGroupOf(kind, ref);
-  const label = kind === 'project' ? 'project' : 'session';
-  const rows = sessionGroups
-    .filter((g) => g.id !== current?.id)
-    .map(
-      (g) =>
-        `<button class="sg-menu-item" role="menuitem" data-sg-move="${escapeHtml(g.id)}">${escapeHtml(sgPathOf(g))}</button>`,
+// A long list of groups is a picker with a filter, not a menu that runs off the screen.
+const SG_MENU_MAX_ROWS = 12;
+const sgMenuItem = (attrs, text) => `<button class="sg-menu-item" role="menuitem" ${attrs}>${text}</button>`;
+
+// The groups a move can go to, drawn as the tree the sidebar shows.
+const SG_HERE = ' <span class="sg-menu-here">· it is here</span>';
+
+function sgMoveRowsHtml(rows, here = null) {
+  if (rows.length > SG_MENU_MAX_ROWS) return sgMenuItem('data-sg-action="find"', 'Find a group…');
+  return rows
+    .map(({ group, depth }) =>
+      sgMenuItem(
+        `data-sg-move="${escapeHtml(group.id)}" style="padding-left: ${8 + depth * 12}px" title="${escapeHtml(sgPathOf(group))}"${group.id === here ? ' disabled' : ''}`,
+        escapeHtml(group.name) + (group.id === here ? SG_HERE : ''),
+      ),
     )
     .join('');
+}
+
+function sgSectionMenuHtml() {
+  return `
+        <div class="sg-menu-label" aria-hidden="true">Groups</div>
+        ${sgMenuItem('data-sg-action="add"', 'New group')}
+        ${sgMenuItem('data-sg-action="collapse"', 'Collapse all')}
+        ${sgMenuItem('data-sg-action="expand"', 'Expand all')}`;
+}
+
+function sgGroupMenuHtml(group) {
+  const targets = sgTreeRows(sgSubtreeIds(group.id)).filter((r) => sgCanNest(group.id, r.group.id));
+  const siblings = sgSiblings(group.parent);
+  const at = siblings.indexOf(group);
+  const moves = targets.length
+    ? `<div class="sg-menu-label" aria-hidden="true">Move group into</div>
+        ${sgMenuItem(`data-sg-move="__top__"${group.parent ? '' : ' disabled'}`, `Top level${group.parent ? '' : SG_HERE}`)}
+        ${sgMoveRowsHtml(targets, group.parent)}`
+    : '';
+  return `
+        <div class="sg-menu-label" aria-hidden="true">Group</div>
+        ${sgMenuItem('data-sg-action="sub"', 'New subgroup')}
+        ${sgMenuItem('data-sg-action="rename" title="F2"', 'Rename')}
+        ${terminalAvailable() ? sgMenuItem('data-sg-action="new"', 'New session here') : ''}
+        ${group.transient ? sgMenuItem('data-sg-action="keep" title="Keep this group after its sessions end"', 'Keep') : ''}
+        ${at > 0 ? sgMenuItem('data-sg-action="up"', 'Move up') : ''}
+        ${at < siblings.length - 1 ? sgMenuItem('data-sg-action="down"', 'Move down') : ''}
+        ${moves}
+        <button class="sg-menu-item sg-menu-remove" role="menuitem" data-sg-action="delete" title="Ctrl+D">Delete group</button>`;
+}
+
+function sgOpenMenu(x, y, kind, ref) {
+  sgCloseMenu();
+  sgClosePicker();
+  closePaneMenu();
   const menu = document.createElement('div');
   menu.id = 'sg-menu';
   menu.className = 'sg-menu';
   menu.setAttribute('role', 'menu');
+  menu.dataset.sgKind = kind;
+  menu.dataset.sgRef = ref;
+  if (kind === 'section') {
+    menu.setAttribute('aria-label', 'Groups');
+    menu.innerHTML = sgSectionMenuHtml();
+  } else if (kind === 'group') {
+    const group = sgGroupById(ref);
+    if (!group) return;
+    menu.setAttribute('aria-label', 'Group actions');
+    menu.innerHTML = sgGroupMenuHtml(group);
+  } else {
+    sgFillItemMenu(menu, kind, ref);
+  }
+  placeMenu(menu, x, y);
+  document.addEventListener('keydown', sgMenuKeydown, true);
+  // Not the first item when that one starts a process (Fork): a stray Enter must be harmless.
+  const safe = '.sg-menu-item:not([disabled])';
+  const first =
+    kind === 'session' || kind === 'project'
+      ? menu.querySelector(`${safe}[data-sg-move], ${safe}[data-sg-action="find"]`)
+      : null;
+  (first || menu.querySelector(safe))?.focus();
+}
+
+function sgFillItemMenu(menu, kind, ref) {
+  const current = sgGroupOf(kind, ref);
+  const label = kind === 'project' ? 'project' : 'session';
+  const rows = sgMoveRowsHtml(sgTreeRows().filter((r) => r.group.id !== current?.id));
   const canFork = kind === 'session' && !!forkableSession(ref);
   const canEnd = kind === 'session' && runningTerminals.has(ref);
   const canShell = kind === 'session' && terminalAvailable() && !!getSessionBaseDir(ref);
@@ -6479,22 +6796,65 @@ function sgOpenMenu(x, y, kind, ref) {
       ? '<button class="sg-menu-item" role="menuitem" data-sg-action="end" title="Alt+Shift+`">End terminal</button>'
       : '');
   menu.setAttribute('aria-label', actions ? 'Session actions' : `Move ${label} to group`);
-  menu.dataset.sgKind = kind;
-  menu.dataset.sgRef = ref;
   menu.innerHTML = `
         ${actions ? `<div class="sg-menu-label" aria-hidden="true">Session</div>${actions}` : ''}
         <div class="sg-menu-label" aria-hidden="true">Move ${label} to group</div>
         ${rows}
         <button class="sg-menu-item" role="menuitem" data-sg-move="__new__">+ New group…</button>
         ${current ? `<button class="sg-menu-item sg-menu-remove" role="menuitem" data-sg-move="__none__">Remove from “${escapeHtml(current.name)}”</button>` : ''}`;
-  placeMenu(menu, x, y);
-  document.addEventListener('keydown', sgMenuKeydown, true);
-  menu.querySelector('.sg-menu-item')?.focus();
+}
+
+function sgGroupMenuPick(id, { sgAction: action, sgMove: move }, at) {
+  const group = sgGroupById(id);
+  if (!group) return;
+  if (action === 'new') return openNewSession(sgDefaultFolder(group), false, id);
+  if (action === 'sub') return sgNewGroup(id);
+  if (action === 'rename') return sgBeginRename(id);
+  if (action === 'delete') return sgConfirmDelete(group);
+  const into = (parent) => {
+    const problem = sgMoveGroup(id, { parent });
+    if (problem) return showToast(problem, 'error');
+    sgAfterMove(id, `Moved “${group.name}” to ${parent ? sgPathOf(sgGroupById(parent)) : 'the top level'}`);
+  };
+  if (action === 'up' || action === 'down') {
+    const siblings = sgSiblings(group.parent);
+    const near = siblings[siblings.indexOf(group) + (action === 'up' ? -1 : 1)];
+    if (near) sgMoveGroup(id, { parent: group.parent, near: near.id, after: action === 'down' });
+    renderSessions();
+    return sgFlashGroup(id);
+  }
+  if (action === 'find') {
+    return sgOpenPicker({
+      ...at,
+      label: `Move “${group.name}” into`,
+      exclude: sgSubtreeIds(id),
+      problemOf: (target) => sgMoveProblem(id, target),
+      onPick: (g) => into(g.id),
+    });
+  }
+  if (action === 'keep') {
+    sgKeep(group);
+    persistSessionGroups();
+    return renderSessions();
+  }
+  if (move) into(move === '__top__' ? null : move);
+}
+
+function sgMoveItem(kind, ref, groupId) {
+  if (kind === 'session') setNestChild(ref, false);
+  sgAssign(groupId, kind, ref);
+  const group = sgGroupById(groupId);
+  sgReveal(group, true);
+  sgAfterMove(groupId, `Moved to ${sgPathOf(group)}`);
 }
 
 function sgOnContextMenu(e) {
-  const el = e.target.closest('.session-item, .project-group-header');
-  if (!el) return;
+  if (e.target.closest(SG_GROUPS_LABEL)) {
+    e.preventDefault();
+    return sgOpenMenu(e.clientX, e.clientY, 'section', '');
+  }
+  const el = e.target.closest(SG_MENU_TARGETS);
+  if (!el || e.target.closest('.sg-name-input')) return;
   const payload = sgDragPayload(el);
   if (!payload?.ref) return;
   e.preventDefault();
@@ -6507,7 +6867,7 @@ function sgCancelLongPress() {
 }
 
 function sgOnTouchStart(e) {
-  const el = e.target.closest('.session-item, .project-group-header');
+  const el = e.target.closest(SG_MENU_TARGETS);
   if (!el || e.target.closest(SG_ACTION_SELECTOR)) return;
   const payload = sgDragPayload(el);
   if (!payload?.ref) return;
@@ -6522,14 +6882,32 @@ function sgOnTouchStart(e) {
 document.addEventListener('click', (e) => {
   const item = e.target.closest('.sg-menu-item');
   if (!item) {
-    if (!e.target.closest('.sg-menu')) sgCloseMenu(true);
+    if (!e.target.closest('.sg-menu')) {
+      sgCloseMenu(true);
+      sgClosePicker(true);
+    }
     return;
   }
   e.stopPropagation();
   const menu = item.closest('.sg-menu');
   const { sgKind, sgRef } = menu.dataset;
   const move = item.dataset.sgMove;
+  const rect = menu.getBoundingClientRect();
+  const at = { x: rect.left, y: rect.top, returnTo: menuReturnFocus };
   sgCloseMenu();
+  if (sgKind === 'section') {
+    const action = item.dataset.sgAction;
+    return action === 'add' ? sgNewGroup() : sgFoldAll(action === 'collapse');
+  }
+  if (sgKind === 'group') return sgGroupMenuPick(sgRef, item.dataset, at);
+  if (item.dataset.sgAction === 'find') {
+    return sgOpenPicker({
+      ...at,
+      label: `Move ${sgKind} to group`,
+      exclude: new Set([sgGroupOf(sgKind, sgRef)?.id]),
+      onPick: (g) => sgMoveItem(sgKind, sgRef, g.id),
+    });
+  }
   if (item.dataset.sgAction === 'fork') return forkSession(sgRef);
   if (item.dataset.sgAction === 'end') return closeTerminalSession(sgRef);
   if (item.dataset.sgAction === 'shell') return openShellForSession(sgRef);
@@ -6539,8 +6917,10 @@ document.addEventListener('click', (e) => {
   }
   if (sgKind === 'session') setNestChild(sgRef, false);
   if (move === '__none__') {
+    const from = sgGroupOf(sgKind, sgRef);
     sgDetach(sgKind, sgRef);
     persistSessionGroups();
+    if (from) showToast(`Removed from “${from.name}”`);
   } else if (move === '__new__') {
     // Name it in place rather than through a modal prompt.
     const group = sgCreateGroup(sgKind === 'project' ? sgRef.split(/[/\\]/).pop() : '');
@@ -6548,10 +6928,153 @@ document.addEventListener('click', (e) => {
     sgBeginRename(group.id);
     return;
   } else {
-    sgAssign(move, sgKind, sgRef);
+    return sgMoveItem(sgKind, sgRef, move);
   }
   renderSessions();
 });
+//#endregion
+
+//#region SESSION_GROUPS_PICKER
+// Rows for typed text: the groups whose path matches, best first, then a row that makes the typed
+// path when no group has it. With no text, every group as the tree the sidebar shows.
+const SG_PICKER_MAX_ROWS = 50;
+
+function sgPickerRows(query, { exclude = new Set() } = {}) {
+  const q = query.trim();
+  const all = sgTreeRows(exclude).map(({ group, depth }) => ({
+    id: group.id,
+    name: group.name,
+    path: sgPathOf(group),
+    depth,
+  }));
+  if (!q) return all.slice(0, SG_PICKER_MAX_ROWS);
+  const lower = q.toLowerCase();
+  const rank = ({ name, path }) => {
+    const n = name.toLowerCase();
+    if (n === lower || path.toLowerCase() === lower) return 0;
+    if (n.startsWith(lower)) return 1;
+    return path.toLowerCase().includes(lower) ? 2 : 3;
+  };
+  const words = lower.split(/\s+/);
+  const rows = all
+    .filter((r) => fuzzyMatch(r.path, q) || words.every((word) => fuzzyMatch(r.path, word)))
+    .map((r) => ({ ...r, depth: 0, within: r.path.slice(0, -r.name.length - 1), rank: rank(r) }))
+    .sort((a, b) => a.rank - b.rank)
+    .slice(0, SG_PICKER_MAX_ROWS);
+  const path = sgParsePath(q).steps?.join('/');
+  if (path && !all.some((r) => sgSameName(r.path, path))) rows.push({ create: path });
+  return rows;
+}
+
+function sgPickerRowsHtml(rows, idx) {
+  return rows
+    .map((r, i) => {
+      const attrs = `class="ns-option${i === idx ? ' active' : ''}${r.create ? ' sg-pick-create' : ''}" role="option" data-idx="${i}" aria-selected="${i === idx}"`;
+      if (r.create) {
+        const steps = r.create.split('/');
+        const leaf = steps.pop();
+        const where = steps.length ? `new group in ${steps.join('/')}` : 'new top-level group';
+        return `<div ${attrs}><span class="ns-option-name">Create “${escapeHtml(leaf)}”</span><span class="ns-option-path">${escapeHtml(where)}</span></div>`;
+      }
+      const note = r.problem ? 'has a group with this name' : r.within ? `in ${r.within}` : '';
+      const within = note ? `<span class="ns-option-path">${escapeHtml(note)}</span>` : '';
+      return `<div ${attrs} style="padding-left: ${8 + r.depth * 12}px" title="${escapeHtml(r.path)}"><span class="ns-option-name">${escapeHtml(r.name)}</span>${within}</div>`;
+    })
+    .join('');
+}
+
+function sgHighlightRow(list, idx) {
+  for (const row of list.querySelectorAll('.ns-option')) {
+    const on = Number(row.dataset.idx) === idx;
+    row.classList.toggle('active', on);
+    row.setAttribute('aria-selected', on);
+    if (on) row.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+// mousedown, not click: the input's blur would close the list before a click lands.
+function sgBindRowList(list, onHover, onPick) {
+  list.addEventListener('mousemove', (e) => {
+    const row = e.target.closest('.ns-option:not(.active)');
+    if (row) onHover(Number(row.dataset.idx));
+  });
+  list.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const row = e.target.closest('.ns-option');
+    if (row) onPick(Number(row.dataset.idx));
+  });
+}
+
+let sgPicker = null;
+
+function sgClosePicker(restore) {
+  if (!sgPicker) return;
+  sgPicker.el.remove();
+  sgPicker = null;
+  takeMenuFocus(restore);
+}
+
+function sgRenderPicker() {
+  const { el, exclude, problemOf } = sgPicker;
+  sgPicker.rows = sgPickerRows(el.querySelector('input').value, { exclude });
+  if (problemOf) for (const row of sgPicker.rows) if (row.id) row.problem = problemOf(row.id);
+  sgPicker.idx = Math.min(sgPicker.idx, sgPicker.rows.length - 1);
+  el.querySelector('.sg-picker-list').innerHTML =
+    sgPickerRowsHtml(sgPicker.rows, sgPicker.idx) || '<div class="sg-picker-none">Type a name to make a group</div>';
+}
+
+function sgPickerChoose(i) {
+  const row = sgPicker?.rows[i];
+  if (!row) return;
+  const { onPick } = sgPicker;
+  sgClosePicker(true);
+  const group = row.create ? sgEnsurePath(row.create) : sgGroupById(row.id);
+  if (group) onPick(group);
+}
+
+// A filter field over the groups, for a move when a menu would be too long. Typing a path that
+// no group has offers to make it.
+function sgOpenPicker({ x, y, label, exclude, onPick, problemOf, returnTo }) {
+  sgCloseMenu();
+  sgClosePicker();
+  const el = document.createElement('div');
+  el.id = 'sg-picker';
+  el.className = 'sg-menu sg-picker';
+  el.innerHTML = `<div class="sg-menu-label">${escapeHtml(label)}</div>
+    <input class="form-input sg-picker-input" type="text" placeholder="Find a group, or type a new name" role="combobox" aria-expanded="true" aria-controls="sg-picker-list" aria-label="${escapeHtml(label)}" autocomplete="off" spellcheck="false">
+    <div id="sg-picker-list" class="sg-picker-list" role="listbox"></div>`;
+  sgPicker = { el, exclude, onPick, problemOf, rows: [], idx: 0 };
+  sgRenderPicker();
+  placeMenu(el, x, y);
+  if (returnTo) menuReturnFocus = returnTo;
+  const input = el.querySelector('input');
+  input.addEventListener('input', () => {
+    sgPicker.idx = 0;
+    sgRenderPicker();
+  });
+  // The sidebar's single-key shortcuts must not read what is typed here.
+  el.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    const n = sgPicker.rows.length;
+    const step = matchKey(e, 'ArrowDown') ? 1 : matchKey(e, 'ArrowUp') ? -1 : 0;
+    if (step) {
+      if (n) sgPicker.idx = (sgPicker.idx + step + n) % n;
+      sgHighlightRow(el, sgPicker.idx);
+    } else if (e.key === 'Enter') sgPickerChoose(sgPicker.idx);
+    else if (e.key === 'Escape' || e.key === 'Tab') sgClosePicker(true);
+    else return;
+    e.preventDefault();
+  });
+  sgBindRowList(
+    el.querySelector('.sg-picker-list'),
+    (i) => {
+      sgPicker.idx = i;
+      sgHighlightRow(el, i);
+    },
+    sgPickerChoose,
+  );
+  input.focus();
+}
 //#endregion
 //#endregion
 
@@ -7375,7 +7898,12 @@ const SHORTCUT_TABS = [
           { keys: ['.'], label: 'Pin / unpin' },
           { keys: ['>'], label: 'Toggle sticky' },
           { keys: ['Ctrl', 'Shift', '.'], combo: true, label: 'Toggle sticky (from the terminal)' },
-          { keys: ['Shift', 'F10'], combo: true, label: 'Session menu: move to group, fork (or Menu key)' },
+          {
+            keys: ['Shift', 'F10'],
+            combo: true,
+            label: 'Session or group menu: move, nest, fork; on the Groups label: new group (or Menu key)',
+          },
+          { keys: ['F2'], label: 'Rename the selected group' },
           { keys: ['Ctrl', 'D'], combo: true, label: 'Dismiss session, or delete the group under the cursor' },
           { keys: ['Ctrl', 'Shift', 'L'], combo: true, label: 'Toggle session log' },
           { keys: ['Ctrl', 'Shift', 'M'], combo: true, label: 'Open last message' },
@@ -9052,6 +9580,11 @@ document.addEventListener('keydown', (e) => {
     const cursorKey = _scratchpadKeyOf(focusZone === 'sidebar' ? sessionsList.querySelector('.kb-selected') : null);
     if (cursorKey) showScratchpad(cursorKey);
     else toggleScratchpad();
+    return;
+  }
+  if (e.key === 'F2' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && kbSelectedGroup()) {
+    e.preventDefault();
+    sgBeginRename(kbSelectedGroup().id);
     return;
   }
   if (ClaudeHub.comboOf(e) === 'ctrl+d') {
@@ -12921,6 +13454,12 @@ document.addEventListener('click', (e) => {
     return;
   }
 
+  if (e.target.closest('.sg-section-add, .sg-new-row')) {
+    e.stopPropagation();
+    sgNewGroup();
+    return;
+  }
+
   const sgHeader = e.target.closest('.session-group-header');
   if (sgHeader) {
     if (e.target.closest('.sg-name-input')) return;
@@ -12938,8 +13477,14 @@ document.addEventListener('click', (e) => {
       sgBeginRename(groupId);
       return;
     }
-    if (e.target.closest('.sg-delete')) {
-      sgConfirmDelete(group);
+    if (e.target.closest('.sg-sub')) {
+      sgNewGroup(groupId);
+      return;
+    }
+    const more = e.target.closest('.sg-more');
+    if (more) {
+      const rect = more.getBoundingClientRect();
+      sgOpenMenu(rect.left, rect.bottom + 2, 'group', groupId);
       return;
     }
     if (e.target.closest('.sg-new')) {
@@ -19693,6 +20238,9 @@ const ns = {
   resume: false,
   images: [],
   extraArgs: [],
+  groupId: null,
+  groupRows: [],
+  groupIdx: -1,
 };
 // Must match ATTACHMENT_TYPES and the upload limit in server.js.
 const NS_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
@@ -19926,19 +20474,96 @@ function showSessionTerminal(sessionId) {
   else fetchTasks(sessionId);
 }
 
+// `ns.groupId` is the group picked from the list or passed in. It holds while the field still shows
+// that group's path, because two groups can have one path.
 function setNewSessionGroup(groupId) {
-  const select = document.getElementById('ns-group');
-  select.innerHTML = `<option value="">No group</option>${sessionGroups
-    .map((g) => `<option value="${escapeHtml(g.id)}">${escapeHtml(sgPathOf(g))}</option>`)
-    .join('')}`;
-  select.value = groupId ?? '';
-  document.getElementById('ns-group-row').hidden = !sessionGroups.length;
+  const group = groupId ? sgGroupById(groupId) : null;
+  ns.groupId = group?.id ?? null;
+  document.getElementById('ns-group').value = group ? sgPathOf(group) : '';
+  closeGroupList();
+}
+
+// What the Group field names: a group that exists, a path to make, or nothing.
+function newSessionGroupTarget() {
+  const text = document.getElementById('ns-group').value.trim();
+  if (ns.resume || !text) return null;
+  const picked = ns.groupId ? sgGroupById(ns.groupId) : null;
+  if (picked && sgSameName(sgPathOf(picked), text)) return { group: picked };
+  const named = sessionGroups.filter((g) => sgSameName(g.name, text));
+  const hit = sgFindPath(text) || (named.length === 1 ? named[0] : null);
+  if (hit) return { group: hit };
+  const { steps, error } = sgParsePath(text);
+  return steps ? { create: steps.join('/') } : { error: `Group: ${error}` };
 }
 
 // Before the placeholder's first merge, so that merge reveals the group and not the project.
 function joinNewSessionGroup(id) {
-  const groupId = document.getElementById('ns-group').value;
-  if (groupId) sgAssign(groupId, 'session', id, { project: newSpecs.get(id).cwd });
+  const target = newSessionGroupTarget();
+  const group = target?.group || (target?.create ? sgEnsurePath(target.create) : null);
+  if (group) sgAssign(group.id, 'session', id, { project: newSpecs.get(id).cwd });
+}
+
+function renderGroupList() {
+  const input = document.getElementById('ns-group');
+  const list = document.getElementById('ns-group-list');
+  const picked = ns.groupId ? sgGroupById(ns.groupId) : null;
+  const text = picked && sgSameName(sgPathOf(picked), input.value) ? '' : input.value;
+  ns.groupRows = sgPickerRows(text);
+  if (!ns.groupRows.length) return closeGroupList();
+  ns.groupIdx = text
+    ? Math.min(ns.groupIdx, ns.groupRows.length - 1)
+    : ns.groupRows.findIndex((r) => r.id === picked?.id);
+  list.innerHTML = sgPickerRowsHtml(ns.groupRows, ns.groupIdx);
+  list.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
+  list.querySelector('.active')?.scrollIntoView({ block: 'nearest' });
+  renderGroupHint();
+}
+
+// The field's text names a group to make only while no listed match is highlighted.
+function renderGroupHint(target = newSessionGroupTarget()) {
+  const hint = document.getElementById('ns-group-hint');
+  const path = target?.create;
+  const match = groupListOpen() && ns.groupRows[ns.groupIdx];
+  const steps = path ? path.split('/') : [];
+  const made = steps.filter((_, i) => !sgFindPath(steps.slice(0, i + 1).join('/'))).map((step) => `“${step}”`);
+  const leaf = steps.pop();
+  hint.hidden = !path;
+  hint.textContent = !path
+    ? ''
+    : match && !match.create
+      ? `Enter picks “${match.path}”. No group has the path “${path}” yet.`
+      : made.length > 1
+        ? `Makes the groups ${made.join(' and ')} when the session starts`
+        : `Makes the group “${leaf}” ${steps.length ? `in “${steps.join('/')}”` : 'at the top level'} when the session starts`;
+}
+
+function closeGroupList() {
+  document.getElementById('ns-group-list').hidden = true;
+  document.getElementById('ns-group').setAttribute('aria-expanded', 'false');
+  ns.groupIdx = -1;
+  renderGroupHint();
+}
+
+function groupListOpen() {
+  return !document.getElementById('ns-group-list').hidden;
+}
+
+function moveGroupHighlight(step) {
+  const n = ns.groupRows.length;
+  if (!n) return;
+  ns.groupIdx = (ns.groupIdx + step + n) % n;
+  sgHighlightRow(document.getElementById('ns-group-list'), ns.groupIdx);
+  renderGroupHint();
+}
+
+function pickGroupOption(i) {
+  const row = ns.groupRows[i];
+  if (!row) return;
+  ns.groupId = row.id ?? null;
+  document.getElementById('ns-group').value = row.create ?? row.path;
+  closeGroupList();
+  renderNewSessionForm();
 }
 
 function openNewSession(folder, resume = false, groupId = null) {
@@ -20196,7 +20821,9 @@ function renderNewSessionForm() {
   document.getElementById('ns-stay').disabled = v.edit;
   document.getElementById('ns-args-row').hidden = !v.extraArgs.length;
   document.getElementById('ns-args').textContent = v.extraArgs.join(' ');
-  const problem = newSessionProblem(v);
+  const group = newSessionGroupTarget();
+  renderGroupHint(group);
+  const problem = newSessionProblem(v) || group?.error || '';
   setNewSessionError(problem);
   const start = document.getElementById('ns-start');
   start.disabled = !v.cwd || !!problem || ns.busy;
@@ -20247,7 +20874,7 @@ function fieldAfterFolder() {
 
 async function startNewSession() {
   const v = newSessionValues();
-  if (!v.cwd || newSessionProblem(v) || ns.busy) return;
+  if (!v.cwd || newSessionProblem(v) || newSessionGroupTarget()?.error || ns.busy) return;
   const id = crypto.randomUUID();
   if (!ns.resume && ns.images.length) {
     setNewSessionBusy(true);
@@ -20428,6 +21055,17 @@ function initNewSession() {
     const row = e.target.closest('.ns-option');
     if (row) pickFolderOption(Number(row.dataset.idx));
   });
+  const groupInput = document.getElementById('ns-group');
+  groupInput.addEventListener('input', () => {
+    ns.groupIdx = 0;
+    renderGroupList();
+    renderNewSessionForm();
+  });
+  groupInput.addEventListener('click', () => {
+    if (!groupListOpen()) renderGroupList();
+  });
+  groupInput.addEventListener('blur', closeGroupList);
+  sgBindRowList(document.getElementById('ns-group-list'), (i) => moveGroupHighlight(i - ns.groupIdx), pickGroupOption);
   document.getElementById('ns-wt').addEventListener('change', (e) => {
     renderNewSessionForm();
     if (e.target.checked) document.getElementById('ns-wt-name').focus();
@@ -20469,10 +21107,19 @@ function initNewSession() {
   // Bound on the dialog: the global handler returns early on INPUT and TEXTAREA targets.
   modal.addEventListener('keydown', (e) => {
     const inFolder = e.target === input;
+    const inGroup = e.target === groupInput;
     if (e.key === 'Escape') {
       if (closeImagePreview()) prompt.focus();
       else if (folderListOpen()) closeFolderList();
+      else if (groupListOpen()) closeGroupList();
       else closeNewSession();
+    } else if (inGroup && matchKey(e, 'ArrowDown')) {
+      if (!groupListOpen()) renderGroupList();
+      else moveGroupHighlight(1);
+    } else if (inGroup && matchKey(e, 'ArrowUp') && groupListOpen()) {
+      moveGroupHighlight(-1);
+    } else if (inGroup && e.key === 'Enter' && groupListOpen() && ns.groupIdx >= 0) {
+      pickGroupOption(ns.groupIdx);
     } else if (inFolder && matchKey(e, 'ArrowDown')) {
       if (!folderListOpen()) renderFolderList();
       else moveFolderHighlight(1);

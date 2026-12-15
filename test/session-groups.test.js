@@ -329,3 +329,126 @@ describe('nested zen', () => {
     assert.equal(ctx.fetches, 1);
   });
 });
+
+describe('group tree', () => {
+  const body = (name) => new RegExp(`^function ${name}\\(.*\\) \\{\\n[\\s\\S]*?^\\}`, 'm').exec(src)[0];
+  const names = [
+    'sgGroupById',
+    'sgSubtreeIds',
+    'sgPathOf',
+    'sgCreateGroup',
+    'sgReveal',
+    'sgLevelsBelow',
+    'sgCanNest',
+    'sgFindPath',
+    'sgEnsurePath',
+    'sgTreeRows',
+    'sgMoveGroup',
+    'sgAncestors',
+    'sgSiblings',
+    'sgParsePath',
+    'sgSiblingNamed',
+    'sgMoveProblem',
+    'sgSearchGroupIds',
+    'sgPickerRows',
+    'fuzzyMatch',
+  ];
+  const tree = (groups) => {
+    const ctx = vm.createContext({ saves: 0 });
+    vm.runInContext(
+      `let sessionGroups = ${JSON.stringify(groups.map((g) => ({ members: [], parent: null, ...g })))};
+      const SG_MAX_DEPTH = 8;
+      const SG_PICKER_MAX_ROWS = 50;
+      const SECTION_GROUPS = '__section_groups__';
+      const collapsedProjectGroups = new Set(['__section_groups__', 'sg:a']);
+      const sgKey = (id) => 'sg:' + id;
+      const persistCollapsedGroups = () => {};
+      const persistSessionGroups = () => saves++;
+      const sgSameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+      ${names.map(body).join('\n')}
+      const paths = () => sgTreeRows().map((r) => sgPathOf(r.group));
+      const picks = (q, opts) => sgPickerRows(q, opts).map((r) => r.create ? '+' + r.create : r.path);
+      const collapsed = () => [...collapsedProjectGroups];`,
+      ctx,
+    );
+    return (code) => vm.runInContext(code, ctx);
+  };
+  const chain = (n) => Array.from({ length: n }, (_, i) => ({ id: `c${i}`, name: `c${i}`, parent: i ? `c${i - 1}` : null }));
+  const base = [
+    { id: 'a', name: 'Backend' },
+    { id: 'b', name: 'Billing', parent: 'a' },
+    { id: 'f', name: 'Frontend' },
+  ];
+
+  it('lists the groups as the sidebar draws them', () => {
+    assert.deepEqual([...tree(base)('paths()')], ['Backend', 'Backend/Billing', 'Frontend']);
+  });
+
+  it('nests a group and uncollapses where it lands', () => {
+    const run = tree(base);
+    assert.equal(run(`sgMoveGroup('f', { parent: 'b' })`), '');
+    assert.deepEqual([...run('paths()')], ['Backend', 'Backend/Billing', 'Backend/Billing/Frontend']);
+    assert.deepEqual([...run('collapsed()')], []);
+  });
+
+  it('moves a group to the top level beside a sibling', () => {
+    const run = tree(base);
+    run(`sgMoveGroup('b', { parent: null, near: 'a' })`);
+    assert.deepEqual([...run('paths()')], ['Billing', 'Backend', 'Frontend']);
+    run(`sgMoveGroup('b', { parent: null, near: 'f', after: true })`);
+    assert.deepEqual([...run('paths()')], ['Backend', 'Frontend', 'Billing']);
+  });
+
+  it('refuses a cycle and a tree deeper than the server allows', () => {
+    const run = tree(base);
+    assert.match(run(`sgMoveGroup('a', { parent: 'b' })`), /into itself/);
+    assert.match(run(`sgMoveGroup('a', { parent: 'a' })`), /into itself/);
+    assert.equal(run('saves'), 0);
+    const deep = tree([...chain(8), { id: 'x', name: 'x' }, { id: 'y', name: 'y', parent: 'x' }]);
+    assert.equal(deep(`sgCanNest('x', 'c7')`), false);
+    assert.equal(deep(`sgCanNest('x', 'c6')`), false);
+    assert.equal(deep(`sgCanNest('y', 'c6')`), true);
+    assert.equal(deep(`sgCanNest(null, 'c7')`), false);
+  });
+
+  it('keeps sibling names unique on a move and on a new group', () => {
+    const run = tree([...base, { id: 'b2', name: 'billing', parent: 'f' }]);
+    assert.match(run(`sgMoveProblem('b2', 'a')`), /already has a group named/);
+    assert.match(run(`sgMoveGroup('b2', { parent: 'a' })`), /already has/);
+    assert.equal(run(`sgMoveProblem('b2', null)`), '');
+    assert.match(run(`sgMoveProblem('a', 'b')`), /into itself/);
+    assert.equal(run(`sgCreateGroup('Billing', 'a').name`), 'Billing 2');
+    assert.equal(run(`sgCreateGroup('').name`), 'Group 3');
+  });
+
+  it('finds the groups a search names, with their parents', () => {
+    const run = tree(base);
+    assert.deepEqual([...run(`[...sgSearchGroupIds('billing')]`)].sort(), ['a', 'b']);
+    assert.deepEqual([...run(`[...sgSearchGroupIds('zzz')]`)], []);
+  });
+
+  it('makes the missing steps of a typed path and reuses the rest', () => {
+    const run = tree(base);
+    assert.equal(run(`sgEnsurePath(' backend / billing ').id`), 'b');
+    assert.equal(run('saves'), 0);
+    run(`sgEnsurePath('Backend/Clients/Acme')`);
+    assert.deepEqual([...run('paths()')], [
+      'Backend',
+      'Backend/Billing',
+      'Backend/Clients',
+      'Backend/Clients/Acme',
+      'Frontend',
+    ]);
+    assert.equal(run(`sgEnsurePath('a//b')`), null);
+  });
+
+  it('offers the matches first, then a row that makes the typed path', () => {
+    const run = tree([...base, { id: 'o', name: 'Ops', parent: 'f' }]);
+    assert.deepEqual([...run(`picks('')`)], ['Backend', 'Backend/Billing', 'Frontend', 'Frontend/Ops']);
+    assert.deepEqual([...run(`picks('front ops')`)], ['Frontend/Ops', '+front ops']);
+    assert.deepEqual([...run(`picks('bil')`)], ['Backend/Billing', '+bil']);
+    assert.deepEqual([...run(`picks('backend/billing')`)], ['Backend/Billing']);
+    assert.deepEqual([...run(`picks('a//b')`)], []);
+    assert.deepEqual([...run(`picks('', { exclude: new Set(['a', 'b']) })`)], ['Frontend', 'Frontend/Ops']);
+  });
+});
