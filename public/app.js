@@ -4803,6 +4803,7 @@ function renderSessions() {
     return `
             <div class="project-group-header${isCollapsed ? ' collapsed' : ''}${nestedCls}${projectPath === zenProject ? ' sg-zen' : ''}" draggable="true" data-group-path="${escapedPath}" data-project-path="${escapedPath}">
               ${groupChevronSvg()}
+              ${nested ? FOLDER_SVG : ''}
               <span class="group-name">${escapeHtml(folderName)}</span>
               ${terminalAvailable() ? `<span class="project-new-btn" data-project-path="${escapedPath}" title="New session in ${escapeHtml(folderName)}">${PLUS_SVG}</span>` : ''}
               ${headerPadBtnHtml(_projectScratchpadKey(projectPath), folderName)}
@@ -5966,10 +5967,26 @@ function sgReveal(group, self = false) {
   if (changed) persistCollapsedGroups();
 }
 
-function sgAfterMove(groupId, text) {
+const sgMovedText = (group) =>
+  `Moved “${group.name}” to ${group.parent ? sgPathOf(sgGroupById(group.parent)) : 'the top level'}`;
+
+const sgSnapshot = () => JSON.stringify(sessionGroups);
+
+// A toast button that puts the groups back as `before`, a snapshot, had them.
+const sgUndo = (before, flashId) => ({
+  label: 'Undo',
+  onClick: () => {
+    sessionGroups = JSON.parse(before);
+    persistSessionGroups();
+    renderSessions();
+    if (flashId) sgFlashGroup(flashId);
+  },
+});
+
+function sgAfterMove(groupId, text, before) {
   renderSessions();
   sgFlashGroup(groupId);
-  showToast(text);
+  showToast(text, null, sgUndo(before));
 }
 
 function sgLevelsBelow(id) {
@@ -6069,7 +6086,12 @@ function sgMoveGroup(id, { parent = null, near = null, after = false } = {}) {
 function sgDeleteGroup(id) {
   const parent = sgGroupById(id)?.parent ?? null;
   sessionGroups = sessionGroups.filter((g) => g.id !== id);
-  for (const g of sessionGroups) if (g.parent === id) g.parent = parent;
+  for (const g of sessionGroups) {
+    if (g.parent !== id) continue;
+    const base = g.name;
+    for (let n = 2; sgSiblingNamed(g.name, parent); n++) g.name = `${base} ${n}`;
+    g.parent = parent;
+  }
   if (collapsedProjectGroups.delete(sgKey(id))) persistCollapsedGroups();
   persistSessionGroups();
 }
@@ -6085,18 +6107,10 @@ async function sgConfirmDelete(group) {
     okLabel: 'Delete group',
   });
   if (ok) {
-    const before = JSON.stringify(sessionGroups);
+    const before = sgSnapshot();
     sgDeleteGroup(group.id);
     renderSessions();
-    showToast(`Deleted group “${group.name}”`, null, {
-      label: 'Undo',
-      onClick: () => {
-        sessionGroups = JSON.parse(before);
-        persistSessionGroups();
-        renderSessions();
-        sgFlashGroup(group.id);
-      },
-    });
+    showToast(`Deleted group “${group.name}”`, null, sgUndo(before, group.id));
   }
   return ok;
 }
@@ -6494,10 +6508,15 @@ function sgOnDrop(e) {
   e.stopPropagation();
   const drag = sgDrag;
   if (hit.groupMove) {
+    const before = sgSnapshot();
+    const group = sgGroupById(drag.ref);
+    const from = group?.parent ?? null;
     const problem = sgMoveGroup(drag.ref, hit.groupMove);
     sgFinishDrag();
-    if (problem) showToast(problem, 'error');
-    else sgFlashGroup(drag.ref);
+    if (problem) return showToast(problem, 'error');
+    sgFlashGroup(drag.ref);
+    // A reorder among siblings is undone by the same drag; a new parent may be off screen.
+    if (group.parent !== from) showToast(sgMovedText(group), null, sgUndo(before, drag.ref));
     return;
   }
   if (hit.insert) {
@@ -6540,9 +6559,13 @@ function sgOnDrop(e) {
     sgBeginRename(group.id);
     return;
   }
+  const before = sgSnapshot();
+  const from = sgGroupOf(drag.kind, drag.ref);
+  let moved = '';
   if (hit.groupId) {
     if (hit.reorder) sgReorderMember(hit.groupId, drag, hit.reorder);
     else {
+      if (from?.id !== hit.groupId) moved = `Moved to ${sgPathOf(sgGroupById(hit.groupId))}`;
       sgAssign(hit.groupId, drag.kind, drag.ref, {
         under: hit.under,
         loose: hit.loose,
@@ -6554,8 +6577,10 @@ function sgOnDrop(e) {
   } else {
     sgDetach(drag.kind, drag.ref);
     persistSessionGroups();
+    if (from) moved = `Removed from “${from.name}”`;
   }
   sgFinishDrag();
+  if (moved) showToast(moved, null, sgUndo(before));
 }
 
 function sgFinishDrag() {
@@ -6812,9 +6837,10 @@ function sgGroupMenuPick(id, { sgAction: action, sgMove: move }, at) {
   if (action === 'rename') return sgBeginRename(id);
   if (action === 'delete') return sgConfirmDelete(group);
   const into = (parent) => {
+    const before = sgSnapshot();
     const problem = sgMoveGroup(id, { parent });
     if (problem) return showToast(problem, 'error');
-    sgAfterMove(id, `Moved “${group.name}” to ${parent ? sgPathOf(sgGroupById(parent)) : 'the top level'}`);
+    sgAfterMove(id, sgMovedText(group), before);
   };
   if (action === 'up' || action === 'down') {
     const siblings = sgSiblings(group.parent);
@@ -6841,11 +6867,12 @@ function sgGroupMenuPick(id, { sgAction: action, sgMove: move }, at) {
 }
 
 function sgMoveItem(kind, ref, groupId) {
+  const before = sgSnapshot();
   if (kind === 'session') setNestChild(ref, false);
   sgAssign(groupId, kind, ref);
   const group = sgGroupById(groupId);
   sgReveal(group, true);
-  sgAfterMove(groupId, `Moved to ${sgPathOf(group)}`);
+  sgAfterMove(groupId, `Moved to ${sgPathOf(group)}`, before);
 }
 
 function sgOnContextMenu(e) {
@@ -6918,9 +6945,10 @@ document.addEventListener('click', (e) => {
   if (sgKind === 'session') setNestChild(sgRef, false);
   if (move === '__none__') {
     const from = sgGroupOf(sgKind, sgRef);
+    const before = sgSnapshot();
     sgDetach(sgKind, sgRef);
     persistSessionGroups();
-    if (from) showToast(`Removed from “${from.name}”`);
+    if (from) showToast(`Removed from “${from.name}”`, null, sgUndo(before));
   } else if (move === '__new__') {
     // Name it in place rather than through a modal prompt.
     const group = sgCreateGroup(sgKind === 'project' ? sgRef.split(/[/\\]/).pop() : '');
@@ -20223,6 +20251,8 @@ const NEW_WORKTREE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const NS_MAX_MATCHES = 8;
 const PLUS_SVG =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+const FOLDER_SVG =
+  '<svg class="sg-project-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><title>Project</title><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
 const newSpecs = new Map();
 // Sessions another session started (`dispatch start`), shown where they will stay until
 // their transcript appears. Kept apart from newSpecs: their prompt is already sent.

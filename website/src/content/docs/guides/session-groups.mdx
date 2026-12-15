@@ -24,7 +24,7 @@ Use one of these methods:
 
 The name field of the new group opens in place. Type a name and press <kbd>Enter</kbd>. Press <kbd>Esc</kbd> to remove an empty group you just made.
 
-Two groups at the same level cannot have the same name. Capital letters make no difference.
+Two groups at the same level cannot have the same name. Capital letters make no difference. The CLI follows the same rule.
 
 ## Put a group in a group
 
@@ -35,9 +35,13 @@ A group can hold other groups, up to 8 levels deep.
 - To change the order, drag a header to the top or bottom edge of another header. A line shows where the group goes. As an alternative, choose **Move up** or **Move down** in the group menu.
 - To move a group to the top level by drag, drop it on the **Groups** label.
 
+The message after a move to another parent has an **Undo** button.
+
 ## Move an item to a group
 
-Drag a session or a project onto a group header. As an alternative, right-click the item and choose a group. A message names the group the item went to, and the list scrolls to that group.
+Drag a session or a project onto a group header. As an alternative, right-click the item and choose a group. A message names the group the item went to, and the list scrolls to that group. The message has an **Undo** button that puts the item back.
+
+Inside a group, a project shows a folder icon before its name, so you can tell it from a subgroup. A group shows its projects first, then its own sessions, then its subgroups.
 
 When you have more than 12 groups, the menu shows **Find a group…** in place of the list. It opens a field that filters the groups as you type. The words can match any part of a group's path, for example `pay ops` for the group **Ops** in **Payments**. In a move of a group, a target that already has a group with the same name shows "has a group with this name". When no group has the typed path, the last row makes it. A path such as `Clients/Acme` makes **Acme** in **Clients**, and makes **Clients** when it does not exist.
 

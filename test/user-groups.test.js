@@ -251,7 +251,7 @@ describe('user groups', () => {
   it('refuses an unknown or ambiguous group name unless asked to create it', () => {
     const s = harness().store();
     s.create({ id: 'a', name: 'Dup' });
-    s.create({ id: 'b', name: 'dup' });
+    s.create({ id: 'b', name: 'dup', parent: 'a' });
     assert.equal(status(() => s.groupSession('s1', { group: 'Dup' })), 400);
     assert.equal(status(() => s.groupSession('s1', { group: 'Nope' })), 404);
     assert.equal(status(() => s.groupSession('s1', { group: ' ' })), 400);
@@ -259,6 +259,39 @@ describe('user groups', () => {
     const made = s.groupSession('s1', { group: 'Nope', create: true });
     assert.deepEqual([made.created, made.name, made.rev], [true, 'Nope', 3]);
     assert.deepEqual(made.groups.at(-1).members, [{ type: 'session', ref: 's1' }]);
+  });
+
+  it('keeps the names in one parent unique, ignoring case', () => {
+    const s = harness().store();
+    s.create({ id: 'a', name: 'Ops' });
+    s.create({ id: 'b', name: 'Web' });
+    s.create({ id: 'c', name: 'ops', parent: 'b' });
+    assert.equal(status(() => s.create({ name: 'OPS' })), 400);
+    assert.equal(status(() => s.rename('Web', 'ops')), 400);
+    assert.equal(status(() => s.update('c', { parent: null })), 400);
+    assert.equal(status(() => s.update('a', { parent: 'b' })), 400);
+    assert.equal(s.state().rev, 3, 'a refused change saves nothing');
+    s.rename('Web', 'web');
+    s.update('a', { name: 'OPS' });
+    s.create({ id: 'g' });
+    s.create({ id: 'h', name: 'Group 5' });
+    assert.deepEqual(
+      s.state().groups.map((g) => g.name),
+      ['OPS', 'web', 'ops', 'Group 4', 'Group 5'],
+    );
+    s.create({ id: 'i' });
+    assert.equal(s.state().groups.at(-1).name, 'Group 6');
+    s.update('h', { name: 'Group 7' });
+    s.create({ id: 'j' });
+    assert.equal(s.state().groups.at(-1).name, 'Group 7 2');
+    const peer = s.groupSession('s2', { peer: { ref: 's1', name: 'web' }, create: true });
+    assert.equal(peer.name, 'web 2');
+    s.remove('b');
+    assert.deepEqual(
+      s.state().groups.filter((g) => !g.parent).map((g) => g.name).slice(0, 2),
+      ['OPS', 'ops 2'],
+      'a lifted child takes a free name',
+    );
   });
 
   it('finds a group by path from the top, and makes the missing steps', () => {

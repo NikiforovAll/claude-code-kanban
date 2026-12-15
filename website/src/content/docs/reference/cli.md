@@ -350,7 +350,7 @@ A temporary group, made by `dispatch start --group` or `group create --transient
 claude-code-kanban group create <name|path> [--transient] [--json]
 ```
 
-Makes a group. A path, such as `auth-refactor/swarm-1`, also makes the parents that are missing. The command fails when the group exists. `--transient` makes the new groups temporary: the board removes them when its Active view shows none of their sessions. `--json` prints `{group, name, path, rev}`.
+Makes a group. A path, such as `auth-refactor/swarm-1`, also makes the parents that are missing. The command fails when the group exists. Two groups in the same parent cannot have the same name; capital letters make no difference. `--transient` makes the new groups temporary: the board removes them when its Active view shows none of their sessions. `--json` prints `{group, name, path, rev}`.
 
 ## group rename
 
@@ -358,7 +358,7 @@ Makes a group. A path, such as `auth-refactor/swarm-1`, also makes the parents t
 claude-code-kanban group rename <group> <new name> [--json]
 ```
 
-Renames a group. It keeps its place, its parent and its members. A temporary group becomes a group that stays. `<group>` is a name, a path or an id, as for `session group`. `--json` prints `{group, name, path, rev}`.
+Renames a group. It keeps its place, its parent and its members. The command fails when its parent already has a group with the new name. A temporary group becomes a group that stays. `<group>` is a name, a path or an id, as for `session group`. `--json` prints `{group, name, path, rev}`.
 
 ## group rm
 
