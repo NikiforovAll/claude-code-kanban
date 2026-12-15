@@ -60,9 +60,9 @@ Ready parts in the template's CSS. [blocks.html](blocks.html) shows the markup o
 | Lineup | `.lineup > div > b + span + small` | Every option as a tile: index, name, 2-word verdict |
 | Stat tiles | `.kpis > .kpi > span + b + small` | 1 to 4 headline numbers |
 | Section | `section > p.eyebrow + h2` | CSS numbers the eyebrow |
-| Cards | `.cards > .card > h3 + p.verdict + p + pre + ul` | Trade-offs; `li.pro`, `li.con` |
-| Table | `.table > table`; `td.num`, `td.c`, `tr[data-tone]` | A matrix |
-| Heatmap | `td.yes`, `td.part`, `td.no` | Tinted cells: `yes` the good outcome, `no` the bad, whatever word the cell holds |
+| Cards | `.cards > .card > h3 + p.verdict + p + pre + ul` | Trade-offs; `li.pro`, `li.con`. 2 to 6 cards fill even rows; a `span.tag` in the `h3` sits top right |
+| Table | `.table > table`; `td.num`, `td.c` with the same class on the column's `th`; `tr[data-tone]` marks a row; `tr.total` for a sum row | A matrix |
+| Heatmap | `td.yes`, `td.part`, `td.no` | Verdict cells, a dot and colored word: `yes` the good outcome, `no` the bad. Only for good or bad; never to mark a value that changed |
 | Figure | `figure > svg + figcaption` | A diagram or a chart |
 | Points | `ul.points > li > b + text` | Findings, each led by its claim |
 | Callout | `div.callout` | A warning |
