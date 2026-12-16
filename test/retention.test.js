@@ -133,6 +133,40 @@ describe('createDispatchedStore', () => {
     const { s } = store({ saved: before.writes.at(-1) });
     assert.deepEqual(s.running(() => true).map((r) => [r.session, r.name, r.worktree]), [['s-1', 'one', 'wt']]);
   });
+
+  it('lists the stopped dispatches newest first, filtered and capped, with the full count', () => {
+    const { s, clock } = store();
+    const root = path.resolve('/work/api');
+    s.record('s-1', { parent: 'p-1', cwd: root, name: 'api-worker', group: 'G1' });
+    clock.t += 1000;
+    s.record('s-2', { parent: 'p-1', cwd: path.join(root, 'sub'), name: 'api-tests' });
+    clock.t += 1000;
+    s.record('s-3', { parent: 'p-2', cwd: path.resolve('/work/apiary'), name: 'other' });
+    clock.t += 1000;
+    s.record('s-4', { parent: 'p-1', cwd: root, name: 'live' });
+    const stopped = (q) => s.stopped((id) => id === 's-4', q);
+    assert.deepEqual(stopped().stopped.map((r) => r.session), ['s-3', 's-2', 's-1']);
+    assert.deepEqual(stopped({ parent: 'p-1' }).stopped.map((r) => r.session), ['s-2', 's-1']);
+    assert.deepEqual(stopped({ cwd: root }).stopped.map((r) => r.session), ['s-2', 's-1']);
+    assert.deepEqual(stopped({ name: 'API-W' }).stopped.map((r) => r.session), ['s-1']);
+    assert.deepEqual(stopped({ group: 'g1' }).stopped.map((r) => r.session), ['s-1']);
+    assert.deepEqual(stopped({ since: clock.t - 1500 }).stopped.map((r) => r.session), ['s-3']);
+    const capped = stopped({ limit: 1 });
+    assert.deepEqual([capped.stopped.map((r) => r.session), capped.total], [['s-3'], 3]);
+  });
+
+  it('gives a resumed session to its new starter and takes it out of the old nesting', () => {
+    const { s, clock } = store();
+    s.record('s-1', { parent: 'p-1', child: true, name: 'one', taskList: 'list-1' });
+    clock.t += 5000;
+    s.adopt('s-1', { parent: 'p-2' });
+    assert.deepEqual(s.get('s-1'), { parent: 'p-2', child: false, at: clock.t, name: 'one', group: null, cwd: null, worktree: null, taskList: 'list-1' });
+    s.setChild('s-1', true);
+    s.adopt('s-1', { parent: 'p-2' });
+    assert.equal(s.get('s-1').child, true);
+    s.adopt('s-9', { parent: 'p-2', cwd: '/a', name: 'plain' });
+    assert.deepEqual([s.get('s-9').parent, s.get('s-9').child, s.get('s-9').name], ['p-2', false, 'plain']);
+  });
 });
 
 describe('pruneSessionDirs', () => {

@@ -1,6 +1,6 @@
 ---
 name: dispatch
-description: Dispatch tasks to new Claude Code sessions in the kanban board's terminal. Use when the user asks to dispatch or delegate a task to another session.
+description: Dispatch tasks to new Claude Code sessions in the kanban board's terminal, or continue one that stopped. Use when the user asks to dispatch or delegate a task to another session, or to resume a stopped session with a follow-up.
 argument-hint: '<task> [--handoff] [--child | --group <name>] [--model haiku|sonnet|opus|fable] [--worktree [name]] [-- <claude args>]'
 ---
 
@@ -22,7 +22,9 @@ End every spec with the reply line, because you usually need the result to conti
 When you are done, or cannot finish, send the result to <your peer name> with the SendMessage tool, then stop.
 ```
 
-A resumed session gets a new peer name, and the reply line still names the old one. After this session resumes, send each worker in `dispatch list` your new name with `SendMessage`.
+A resumed session gets a new peer name, and the reply line still names the old one. After this session resumes, send each worker in `dispatch list` your new name with `SendMessage`. A worker that `dispatch resume` continues keeps the name from its `--name`.
+
+A follow-up to a stopped worker (`dispatch resume --spec`) ends with the same reply line.
 
 `--handoff` is a skill argument that drops the reply line: the session owns the task, and the user follows it on the board. Keep it out of the `dispatch start` command.
 

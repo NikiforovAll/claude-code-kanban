@@ -20,7 +20,7 @@ This session id is `${CLAUDE_SESSION_ID}`. `--session` defaults to it through `$
 | `group` | `list` the sidebar groups, by name and id · `create <name>` · `rename <group> <name>` · `rm <group>` · `prune` the empty ones |
 | `task` | `list` for a session, a project or the whole board |
 | `project` | `list` |
-| `dispatch` | `start`, `list`, `end` — run `/claude-code-kanban:dispatch` instead |
+| `dispatch` | `start`, `resume`, `list`, `end` — run `/claude-code-kanban:dispatch` instead |
 | `addon` | `add`, `list`, `set`, `rm` a page on the dock rail — run `/claude-code-kanban:addon` instead |
 | `terminal` | `list` every terminal in cck, read-only |
 

@@ -1194,3 +1194,122 @@ describe('terminal endpoint when disabled', { skip: !ptyAvailable }, () => {
     assert.equal(await handshakeStatus(port, { origin: `http://localhost:${port}` }), 403);
   });
 });
+
+describe('dispatch resume', { concurrency: true }, () => {
+  const A = 'bbbbbbbb-0000-0000-0000-000000000001';
+
+  function service({ live = [], cwd = os.tmpdir(), resumeWaitMs = 400, elsewhere = false } = {}) {
+    const pty = fakePty();
+    const t = createTerminalService({
+      config: { enabled: true, restore: false, shell: 'bash', maxSessions: 30, scrollback: 100 },
+      net: { EXPOSED: false },
+      pty,
+      token: TOKEN,
+      claudeDir: os.tmpdir(),
+      which: (n) => n,
+      isLiveElsewhere: () => elsewhere,
+      resolveCwd: () => cwd,
+      isAllowedFolder: () => true,
+      liveSessions: () => live,
+      isPidAlive: () => true,
+      exitPollMs: 20,
+      promptQuietMs: QUIET_MS,
+      resumeWaitMs,
+      resumePollMs: 10,
+    });
+    return { t, pty, live };
+  }
+
+  const claudeUp = (live, pid = 4242) => live.push({ sessionId: A, pid, startedAt: Date.now() });
+
+  it('runs claude --resume under the session id and answers once claude runs it', async () => {
+    const { t, pty, live } = service();
+    const pending = t.startResume(A);
+    await until(() => pty.spawned.length === 1);
+    assert.match(pty.spawned[0].args.join(' '), new RegExp(`claude --resume ${A}`));
+    claudeUp(live);
+    const r = await pending;
+    assert.equal(r.id, A);
+    assert.equal(r.cwd, os.tmpdir());
+    assert.equal(t.isRunning(A), true);
+    t.shutdown();
+  });
+
+  it('types the prompt only after claude shows in the registry', async () => {
+    const { t, pty, live } = service({ resumeWaitMs: 1500 });
+    const pending = t.startResume(A, { prompt: 'continue with step 2' });
+    await until(() => pty.spawned.length === 1);
+    const p = pty.spawned[0];
+    p.emit('\x1b[?2004h$ ');
+    await wait(PAST_QUIET_MS);
+    assert.deepEqual(p.written, []);
+    claudeUp(live);
+    await pending;
+    await until(() => p.written.length > 0);
+    assert.equal(p.written[0], '\x1b[200~continue with step 2\x1b[201~');
+    t.shutdown();
+  });
+
+  it('ends the terminal and answers 502 with the last screen line when claude does not come up', async () => {
+    const { t, pty } = service({ resumeWaitMs: 100 });
+    const pending = t.startResume(A, { prompt: 'never typed' });
+    await until(() => pty.spawned.length === 1);
+    const p = pty.spawned[0];
+    p.emit('\x1b[?2004hNo conversation found with session ID\r\n');
+    const r = await pending;
+    assert.equal(r.status, 502);
+    assert.match(r.error, /No conversation found/);
+    await until(() => !t.isRunning(A));
+    assert.equal(t.isRunning(A), false);
+    assert.deepEqual(p.written, []);
+    t.shutdown();
+  });
+
+  it('refuses a session that runs in cck, and one that runs outside it', async () => {
+    const { t, pty, live } = service();
+    const first = t.startResume(A);
+    await until(() => pty.spawned.length === 1);
+    claudeUp(live);
+    await first;
+    const again = await t.startResume(A);
+    assert.equal(again.status, 409);
+    assert.match(again.error, /SendMessage/);
+    t.shutdown();
+
+    const outside = service({ elsewhere: true });
+    const r = await outside.t.startResume(A);
+    assert.equal(r.status, 409);
+    assert.match(r.error, /outside cck/);
+    assert.equal(outside.pty.spawned.length, 0);
+    outside.t.shutdown();
+  });
+
+  it('ends a terminal whose claude exited to its shell, then resumes in a new one', async () => {
+    const { t, pty, live } = service();
+    const first = t.startResume(A);
+    await until(() => pty.spawned.length === 1);
+    claudeUp(live);
+    await first;
+    live.length = 0;
+    await until(() => t.list()[0]?.claudeExited);
+    const second = t.startResume(A);
+    await until(() => pty.spawned.length === 2);
+    claudeUp(live, 4343);
+    assert.equal((await second).id, A);
+    assert.equal(t.claudePids()[A], 4343);
+    t.shutdown();
+  });
+
+  it('refuses an unknown session, a folder that is gone and a bad id', async () => {
+    const unknown = service({ cwd: null });
+    assert.equal((await unknown.t.startResume(A)).status, 404);
+    const gone = service({ cwd: path.join(os.tmpdir(), 'cck-no-such-folder-1f3a') });
+    const r = await gone.t.startResume(A);
+    assert.equal(r.status, 409);
+    assert.match(r.error, /is gone/);
+    assert.equal((await gone.t.startResume('nope')).status, 400);
+    assert.equal(gone.pty.spawned.length + unknown.pty.spawned.length, 0);
+    unknown.t.shutdown();
+    gone.t.shutdown();
+  });
+});

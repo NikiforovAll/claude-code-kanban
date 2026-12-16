@@ -3613,7 +3613,7 @@ app.post('/api/dispatch', terminalRoute(async (req, res) => {
   if (child && group) return res.status(400).json({ error: 'pass child or group, not both' });
   const started = await terminal.startNew({ cwd, name, model, worktree, taskList, prompt: spec.trim(), extraArgs: claudeArgs });
   if (started.error) return res.status(started.status).json({ error: started.error });
-  dispatched.record(started.id, { parent, child: child === true, cwd: started.cwd, name, group, worktree });
+  dispatched.record(started.id, { parent, child: child === true, cwd: started.cwd, name, group, worktree, taskList });
   // Joined before dispatch-update, so the board places the session from its first frame. The
   // starter stays where it is: moving it would jump it under the user.
   let joined = null;
@@ -3647,10 +3647,44 @@ app.post('/api/dispatch/:id/child', (req, res) => {
   res.json({ session: req.params.id, child });
 });
 
+// `claude --resume <id>` in the terminal for a session that is not running, with the spec, when
+// there is one, as its next prompt. The caller becomes the session's starter.
+app.post('/api/dispatch/:id/resume', terminalRoute(async (req, res) => {
+  if (!terminal.authorized(req.get('x-terminal-token'))) return res.status(401).json({ error: 'invalid terminal token' });
+  const id = req.params.id;
+  if (!isUUID(id)) return res.status(400).json({ error: 'invalid session id' });
+  const { spec, parent } = req.body || {};
+  if (spec != null && typeof spec !== 'string') return res.status(400).json({ error: 'spec must be text' });
+  if (parent != null && !(typeof parent === 'string' && isUUID(parent))) return res.status(400).json({ error: 'invalid parent' });
+  if (id === kanbot.ptyId || kanbot.isOwnSession(id) || panes.shellPane(id)) {
+    return res.status(400).json({ error: 'not a session that can resume' });
+  }
+  const marker = dispatched.get(id);
+  const name = marker?.name || loadSessionMetadata()[id]?.customTitle || null;
+  const started = await terminal.startResume(id, { prompt: spec, taskList: marker?.taskList });
+  if (started.error) return res.status(started.status).json({ error: started.error });
+  dispatched.adopt(id, { parent, cwd: started.cwd, name });
+  broadcast({ type: 'dispatch-update' });
+  res.status(201).json({ session: id, name, cwd: started.cwd, resumed: true, prompted: started.prompted });
+}));
+
+const STOPPED_LIMIT = 10;
+const STOPPED_LIMIT_MAX = 500;
+
 app.get('/api/dispatch', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const parent = typeof req.query.parent === 'string' && req.query.parent ? req.query.parent : null;
-  res.json({ running: dispatched.running(terminal.isRunning, { parent }) });
+  if (req.query.stopped == null) return res.json({ running: dispatched.running(terminal.isRunning, { parent }) });
+  const since = Number(req.query.since);
+  const limit = Number(req.query.limit);
+  res.json(dispatched.stopped(terminal.isRunning, {
+    parent,
+    cwd: req.query.cwd,
+    group: req.query.group,
+    name: req.query.name,
+    since: Number.isFinite(since) && since > 0 ? since : null,
+    limit: Number.isInteger(limit) && limit > 0 ? Math.min(limit, STOPPED_LIMIT_MAX) : STOPPED_LIMIT,
+  }));
 });
 // #endregion
 

@@ -31,6 +31,7 @@ Claude Code deletes transcripts on the same schedule, so cck never keeps state f
 
 - **Known transcripts** come from `scanTranscripts()`: the `.jsonl` names under `projects/*/`, read with async directory listings, with no stat and no parse. It does not use the session metadata cache, because that cache only updates when a board asks for sessions, so it can miss new transcripts while no board is open. When the list is empty (no `projects/` dir, or a failed read), the transcript check is skipped, so a bad read cannot delete everything; the age check still runs.
 - **Grace period:** a started session writes its transcript a moment after cck records it, and a review folder exists a moment before its file. Entries younger than one hour are never dropped.
+- **Resume:** `dispatch resume` sets a marker's `at` to now, so a resumed session's marker ages from the resume, and it writes a marker for a session that had none. Both stay under the same cap and sweep.
 - **Cap:** for users who keep transcripts forever, `dispatched.json` and `forks.json` each keep only the newest 500 entries and `context-status/` the newest 2000 files by mtime (`MAX_CONTEXT_STATUS`). Past 2000 sessions in the retention window, the oldest idle ones lose their context status before their transcript goes.
 
 ## Groups

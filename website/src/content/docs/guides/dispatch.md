@@ -108,6 +108,17 @@ claude-code-kanban session view <session-id>
 
 `dispatch list` shows the sessions the current session started that still run in the board's terminal. Add `--all` to show every one on this board. A session that crashes sends nothing, so look here when a message is late. `session view` prints the path of the session's transcript, so Claude can read what the session did.
 
+## Continue a stopped session
+
+A session that ended keeps its transcript, so Claude can continue it with a follow-up and does not need to start over:
+
+```bash
+claude-code-kanban dispatch list --stopped --cwd .
+claude-code-kanban dispatch resume --name fix-login-redirect --spec-file follow-up.md
+```
+
+`dispatch list --stopped` shows the sessions the current session started that no longer run: the newest 10 of the last 7 days, which `--cwd`, `--group`, `--name`, `--since` and `--limit` narrow or widen. `dispatch resume` brings one back under the same id, name and card with its whole conversation, and sends the follow-up as its next message. Without `--spec` the session comes back idle, for you to drive. The session keeps its model; the permission mode is your default, because the board starts it with `claude --resume <id>` alone. A session that still runs is refused: send to it with `SendMessage`.
+
 The card of a started session shows a send icon. Its tooltip names the session that started it, and a click reveals that session.
 
 ## Dispatch from Claude

@@ -3,7 +3,7 @@ const path = require('node:path');
 const { getClaudeDir, displayPath } = require('./lib/claude-dir');
 const { linkUrl } = require('./public/link-url');
 const { sessionProjectKey } = require('./public/project-match');
-const { MODELS } = require('./lib/terminal');
+const { MODELS, UUID_RE } = require('./lib/terminal');
 
 const MODEL_HELP = [...MODELS].join(', ').replace(/, (\w+)$/, ' or $1');
 // Help is auto-generated from this table — keep flags/usage in sync with `run` behavior.
@@ -423,13 +423,34 @@ const COMMANDS = {
         ],
         run: runDispatchStartCli,
       },
-      list: {
-        summary: 'List sessions this session started that still run in cck\'s terminal',
-        usage: 'claude-code-kanban dispatch list [--all] [--json]',
+      resume: {
+        summary: 'Continue a session that is not running, under the same id, name and card',
+        usage: 'claude-code-kanban dispatch resume (<session id or prefix> | --name <n>) [--spec <text> | --spec-file <path>] [--json]',
         flags: {
-          '--all': 'Every dispatch on this board',
+          '<session id or prefix>': 'A full id of any session on the board, or a prefix of one from `dispatch list --stopped --all`',
+          '--name <n>': 'The name of a session from `dispatch list --stopped --all`',
+          '--spec <text>': 'The follow-up; sent as the session\'s next message. Without it the session comes back idle',
+          '--spec-file <path>': 'Read the follow-up from a file',
           '--json': 'Output JSON',
         },
+        notes: 'Runs `claude --resume <id>` alone in cck\'s terminal: the session keeps its context, model and name, and the permission mode is the user\'s default again. This session becomes its starter. Refused when the session runs (use SendMessage), runs outside cck, or its folder is gone. Waits up to 15 s for claude to start. Needs the terminal token, like dispatch start.',
+        examples: ['claude-code-kanban dispatch resume --name api-worker --spec-file follow-up.md'],
+        run: runDispatchResumeCli,
+      },
+      list: {
+        summary: 'List sessions this session started: the ones that run in cck\'s terminal, or with --stopped the ones that do not',
+        usage: 'claude-code-kanban dispatch list [--stopped [--cwd <dir>] [--group <g>] [--name <text>] [--since <age>] [--limit <n>]] [--all] [--json]',
+        flags: {
+          '--stopped': 'The ones with no running terminal, newest first: what `dispatch resume` can continue',
+          '--cwd <dir>': 'With --stopped: only sessions in this folder or under it',
+          '--group <g>': 'With --stopped: only sessions dispatched with this --group',
+          '--name <text>': 'With --stopped: only names that contain the text',
+          '--since <age>': 'With --stopped: started or resumed in the last 12h, 7d, 2w (default: 7d)',
+          '--limit <n>': 'With --stopped: at most this many (default: 10)',
+          '--all': 'Every starter\'s dispatches on this board',
+          '--json': 'Output JSON',
+        },
+        examples: ['claude-code-kanban dispatch list --stopped --cwd .'],
         run: runDispatchListCli,
       },
       end: {
@@ -1823,8 +1844,93 @@ async function fetchDispatches(all) {
 
 const dispatchLine = (r) => `${r.session}${r.name ? `  ${r.name}` : ''}${r.group ? `  [${r.group}]` : ''}`;
 
+const AGE_UNITS_MS = { h: 3600e3, d: 24 * 3600e3, w: 7 * 24 * 3600e3 };
+
+async function fetchStopped(args) {
+  const entry = COMMANDS.dispatch.verbs.list;
+  const age = getArgValue(args, 'since') || '7d';
+  const m = /^(\d+)([hdw])$/.exec(age);
+  if (!m) return usageError(entry, `--since takes an age such as 12h, 7d or 2w, not "${age}"`);
+  const parsed = parseLimit(args, { fallback: null });
+  if (!parsed.ok) return usageError(entry, parsed.error);
+  const q = new URLSearchParams({ stopped: '1', since: String(Date.now() - m[1] * AGE_UNITS_MS[m[2]]) });
+  if (parsed.limit) q.set('limit', String(parsed.limit));
+  if (!args.includes('--all') && process.env.CLAUDE_CODE_SESSION_ID) q.set('parent', process.env.CLAUDE_CODE_SESSION_ID);
+  const cwd = getArgValue(args, 'cwd');
+  if (cwd) q.set('cwd', canonicalDir(cwd));
+  for (const f of ['group', 'name']) {
+    const v = getArgValue(args, f);
+    if (v) q.set(f, v);
+  }
+  return { ...(await cliGetJson(`/api/dispatch?${q}`, 'Dispatch list')), age };
+}
+
+// The one row an id prefix or a name selects; else it prints why not and returns null.
+function pickDispatch(rows, { id, name }, { kind, line, hint }) {
+  const matches = rows.filter(r => name ? r.name === name : r.session.startsWith(id));
+  if (matches.length === 1) return matches[0];
+  if (!matches.length) console.error(`No ${kind} dispatch matches "${name || id}". ${hint}`);
+  else {
+    console.error(`"${name || id}" matches ${matches.length} dispatches:`);
+    for (const r of matches) console.error(`  ${line(r)}`);
+  }
+  return null;
+}
+
+const stoppedLine = (r) => `${dispatchLine(r)}  ${r.cwd || '-'}  ${formatAge(Date.now() - r.startedAt)} ago`;
+
+async function runDispatchStoppedCli(args) {
+  const out = await fetchStopped(args);
+  if (typeof out === 'number') return out;
+  const { stopped, total, age } = out;
+  if (args.includes('--json')) {
+    console.log(JSON.stringify({ stopped, total }, null, 2));
+    return 0;
+  }
+  if (!stopped.length) console.log(`No stopped dispatches in the last ${age}. Widen with --since, or --all for every starter.`);
+  for (const r of stopped) console.log(stoppedLine(r));
+  if (total > stopped.length) console.log(`${total - stopped.length} more match: narrow with --cwd, --group or --name, or raise --limit.`);
+  return 0;
+}
+
+async function runDispatchResumeCli(args) {
+  const entry = COMMANDS.dispatch.verbs.resume;
+  const name = getArgValue(args, 'name');
+  const id = positionals(args, ['--name', '--spec', '--spec-file'])[0];
+  if (!id && !name) {
+    printLeafHelp(entry);
+    return 1;
+  }
+  if (id && name) return usageError(entry, 'Give one of <session id or prefix> or --name.');
+  let spec;
+  try { spec = textArg(args, 'spec'); } catch (e) { console.error(e.message); return 1; }
+  const token = readTerminalToken();
+  if (!token) return 1;
+  try {
+    let session = id;
+    if (name || !UUID_RE.test(id)) {
+      const q = new URLSearchParams({ stopped: '1', limit: '500' });
+      if (name) q.set('name', name);
+      const { stopped } = await cliGetJson(`/api/dispatch?${q}`, 'Dispatch resume');
+      const match = pickDispatch(stopped, { id, name }, {
+        kind: 'stopped', line: stoppedLine,
+        hint: 'Run "claude-code-kanban dispatch list --stopped --all", or pass a full session id.',
+      });
+      if (!match) return 1;
+      session = match.session;
+    }
+    const body = { spec: spec || undefined, parent: process.env.CLAUDE_CODE_SESSION_ID || null };
+    const out = await cliPostJson(`/api/dispatch/${session}/resume`, body, 'Dispatch resume', { 'x-terminal-token': token });
+    if (!out) return 1;
+    if (args.includes('--json')) console.log(JSON.stringify(out, null, 2));
+    else console.log(`Resumed session ${out.session}${out.name ? ` (${out.name})` : ''} in ${out.cwd}${out.prompted ? '' : '; it is idle, no message was sent'}`);
+    return 0;
+  } catch (e) { reportCliError(e); return 1; }
+}
+
 async function runDispatchListCli(args) {
   try {
+    if (args.includes('--stopped')) return await runDispatchStoppedCli(args);
     const rows = await fetchDispatches(args.includes('--all'));
     if (args.includes('--json')) console.log(JSON.stringify(rows, null, 2));
     else if (!rows.length) console.log('No dispatches.');
@@ -1845,17 +1951,11 @@ async function runDispatchEndCli(args) {
   const token = readTerminalToken();
   if (!token) return 1;
   try {
-    const matches = (await fetchDispatches(false)).filter(r => name ? r.name === name : r.session.startsWith(id));
-    if (!matches.length) {
-      console.error(`No running dispatch matches "${name || id}". Run "claude-code-kanban dispatch list".`);
-      return 1;
-    }
-    if (matches.length > 1) {
-      console.error(`"${name || id}" matches ${matches.length} dispatches:`);
-      for (const r of matches) console.error(`  ${dispatchLine(r)}`);
-      return 1;
-    }
-    const { session } = matches[0];
+    const match = pickDispatch(await fetchDispatches(false), { id, name }, {
+      kind: 'running', line: dispatchLine, hint: 'Run "claude-code-kanban dispatch list".',
+    });
+    if (!match) return 1;
+    const { session } = match;
     if (!await cliSendJson('DELETE', `/api/terminals/${session}`, undefined, 'Dispatch end', { 'x-terminal-token': token })) return 1;
     if (args.includes('--json')) console.log(JSON.stringify({ session }, null, 2));
     else console.log(`Ended session ${session}`);

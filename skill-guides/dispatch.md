@@ -30,9 +30,27 @@ claude-code-kanban dispatch start --cwd <dir> --spec-file <spec.md> --name <name
 
 A message from the session arrives here as a new turn. Reply with `SendMessage` to its name.
 
+A session that ended is not gone: see [Continue a stopped session](#continue-a-stopped-session).
+
 A crashed session sends nothing. To learn when one ends, `SendMessage` it with `notify_when_idle: true`, or look:
 
 ```bash
 claude-code-kanban dispatch list --json            # still running in cck's terminal
 claude-code-kanban session view <session-id>       # its transcript path; read the last lines
 ```
+
+## Continue a stopped session
+
+When a session you need is not running (it ended, crashed, or the user closed its terminal), continue it. Do not start a new one: a new session has none of its context.
+
+```bash
+claude-code-kanban dispatch list --stopped --cwd <dir>                                 # find it
+claude-code-kanban dispatch resume (<session id> | --name <name>) --spec-file <follow-up.md> --json
+```
+
+- The session comes back under the same id, name and card, with its whole conversation. You become its starter, so it is in your `dispatch list`.
+- The follow-up is its next message. It already has the first spec, so write only what is new, and end with the reply line.
+- Without `--spec` it comes back idle, for the user to drive or for a later `SendMessage`.
+- `dispatch list --stopped` shows your own stopped sessions of the last 7 days, 10 at most, newest first. Narrow it with `--cwd`, `--group` or `--name`; `--all` adds other starters' sessions. A full session id resumes any session on the board, dispatched or not.
+- It runs `claude --resume <id>` alone. The model stays; the permission mode and the other args after `--` of the first run do not apply again.
+- Refused, with the reason: the session still runs (use `SendMessage`), it runs outside cck, or its folder is gone. For a folder that is gone, start a new dispatch and give it the transcript path from `session view`.

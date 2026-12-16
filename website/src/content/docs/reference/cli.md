@@ -469,6 +469,39 @@ Lists the sessions that the current session started and that still run in the bo
 
 A session leaves the list when its terminal ends. The board saves the list, so after a server restart it lists again the sessions that the board resumes.
 
+`--stopped` lists the other half: the dispatched sessions with no running terminal, newest first, one per line with id, name, group, folder and age. These are the sessions `dispatch resume` can continue by name or prefix.
+
+| Flag | Meaning |
+|---|---|
+| `--cwd <dir>` | Only sessions in this folder or under it |
+| `--group <g>` | Only sessions dispatched with this `--group` |
+| `--name <text>` | Only names that contain the text |
+| `--since <age>` | Started or resumed in the last `12h`, `7d`, `2w`. Default `7d` |
+| `--limit <n>` | At most this many. Default 10 |
+
+The filters apply with `--all` too. When more sessions match than the limit, a last line gives the count. `--json` prints `{stopped, total}`.
+
+### dispatch resume
+
+```bash
+claude-code-kanban dispatch resume (<session id or prefix> | --name <n>) [--spec <text> | --spec-file <path>] [--json]
+```
+
+Continues a session that is not running. The board runs `claude --resume <id>` in its terminal, in the session's project folder, so the session keeps its id, name, card and conversation. The spec, when given, is the session's next message; without it the session comes back idle. The session that ran the command becomes the parent.
+
+A full id resumes any session on the board. A prefix or `--name` is looked up among the stopped dispatches of every starter; when none or more than one matches, the command prints the matches and exits with 1.
+
+The session starts with no extra `claude` args: it keeps its model, and the permission mode is the user's default. The command waits up to 15 seconds for Claude Code to start, and reads the terminal token the same way as `dispatch start`.
+
+Errors:
+
+- `409 the session is running in cck` when its terminal still runs Claude Code. Send to it with `SendMessage`.
+- `409 the session runs outside cck` when it runs in another terminal.
+- `409 folder <path> is gone` when its project folder no longer exists.
+- `404 no such session on this board` for an id with no transcript.
+- `400 not a session that can resume` for a shell pane or Kanbot.
+- `502 claude did not resume the session: <last screen line>` when Claude Code did not start in time; the terminal is ended.
+
 ### dispatch end
 
 ```bash
@@ -510,7 +543,7 @@ Prints a guide that ships with this version. The only guide now is `dispatch`, w
 | `CCK_URL` | Full base URL that subcommands connect to. Wins over `PORT` and `server.json`. |
 | `PORT` | The server port, and the port that subcommands connect to. |
 | `CLAUDE_CONFIG_DIR`, `CLAUDE_DIR` | Config dir, when `--dir` is not given. |
-| `CLAUDE_CODE_SESSION_ID` | Set by Claude Code. Default for `--session` in `doc` and `pane`, after `PREVIEW_SESSION` (see [doc](#doc)). `dispatch start` records it as the parent. `dispatch list`, `dispatch end` and `terminal list` use it to find your dispatches. |
+| `CLAUDE_CODE_SESSION_ID` | Set by Claude Code. Default for `--session` in `doc` and `pane`, after `PREVIEW_SESSION` (see [doc](#doc)). `dispatch start` records it as the parent. `dispatch resume` records it the same way. `dispatch list`, `dispatch end` and `terminal list` use it to find your dispatches. |
 | `PREVIEW_SESSION` | First default for `--session` in `doc` and `pane`. |
 
 For server and terminal settings, see [Configuration](/claude-code-kanban/reference/configuration/).
