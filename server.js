@@ -3663,7 +3663,8 @@ app.post('/api/dispatch/:id/resume', terminalRoute(async (req, res) => {
   const name = marker?.name || loadSessionMetadata()[id]?.customTitle || null;
   const started = await terminal.startResume(id, { prompt: spec, taskList: marker?.taskList });
   if (started.error) return res.status(started.status).json({ error: started.error });
-  dispatched.adopt(id, { parent, cwd: started.cwd, name });
+  // A board fork keeps its place under its origin, which only the forks store holds.
+  if (dispatched.get(id) || !forks.get(id)) dispatched.adopt(id, { parent, cwd: started.cwd, name });
   broadcast({ type: 'dispatch-update' });
   res.status(201).json({ session: id, name, cwd: started.cwd, resumed: true, prompted: started.prompted });
 }));
@@ -3677,7 +3678,7 @@ app.get('/api/dispatch', (req, res) => {
   if (req.query.stopped == null) return res.json({ running: dispatched.running(terminal.isRunning, { parent }) });
   const since = Number(req.query.since);
   const limit = Number(req.query.limit);
-  res.json(dispatched.stopped(terminal.isRunning, {
+  res.json(dispatched.stopped(terminal.runsClaude, {
     parent,
     cwd: req.query.cwd,
     group: req.query.group,

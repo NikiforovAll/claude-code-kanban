@@ -1198,20 +1198,20 @@ describe('terminal endpoint when disabled', { skip: !ptyAvailable }, () => {
 describe('dispatch resume', { concurrency: true }, () => {
   const A = 'bbbbbbbb-0000-0000-0000-000000000001';
 
-  function service({ live = [], cwd = os.tmpdir(), resumeWaitMs = 400, elsewhere = false } = {}) {
+  function service({ live = [], cwd = os.tmpdir(), resumeWaitMs = 400, elsewhere = false, dead = new Set(), maxSessions = 30 } = {}) {
     const pty = fakePty();
     const t = createTerminalService({
-      config: { enabled: true, restore: false, shell: 'bash', maxSessions: 30, scrollback: 100 },
+      config: { enabled: true, restore: false, shell: 'bash', maxSessions, scrollback: 100 },
       net: { EXPOSED: false },
       pty,
       token: TOKEN,
       claudeDir: os.tmpdir(),
       which: (n) => n,
-      isLiveElsewhere: () => elsewhere,
+      isLiveElsewhere: () => (typeof elsewhere === 'function' ? elsewhere() : elsewhere),
       resolveCwd: () => cwd,
       isAllowedFolder: () => true,
       liveSessions: () => live,
-      isPidAlive: () => true,
+      isPidAlive: (pid) => !dead.has(pid),
       exitPollMs: 20,
       promptQuietMs: QUIET_MS,
       resumeWaitMs,
@@ -1297,6 +1297,85 @@ describe('dispatch resume', { concurrency: true }, () => {
     claudeUp(live, 4343);
     assert.equal((await second).id, A);
     assert.equal(t.claudePids()[A], 4343);
+    t.shutdown();
+  });
+
+  it('leaves the old terminal when the resume is refused', async () => {
+    let outside = false;
+    const { t, pty, live } = service({ elsewhere: () => outside, maxSessions: 1 });
+    const first = t.startResume(A);
+    await until(() => pty.spawned.length === 1);
+    claudeUp(live);
+    await first;
+    live.length = 0;
+    await until(() => t.list()[0]?.claudeExited);
+    outside = true;
+    assert.equal((await t.startResume(A)).status, 409);
+    outside = false;
+    assert.equal((await t.startResume(A)).status, 429);
+    assert.equal(t.isRunning(A), true);
+    assert.equal(pty.spawned.length, 1);
+    t.shutdown();
+  });
+
+  it('leaves a terminal that started for the session while the resume waited', async () => {
+    let open;
+    const gate = new Promise((r) => { open = r; });
+    let first = true;
+    const pty = fakePty();
+    const live = [];
+    const t = createTerminalService({
+      config: { enabled: true, restore: false, shell: 'bash', maxSessions: 30, scrollback: 100 },
+      net: { EXPOSED: false }, pty, token: TOKEN, claudeDir: os.tmpdir(), which: (n) => n,
+      isLiveElsewhere: () => false, isAllowedFolder: () => true, liveSessions: () => live, isPidAlive: () => true,
+      resolveCwd: async () => {
+        const held = first;
+        first = false;
+        if (held) await gate;
+        return os.tmpdir();
+      },
+      exitPollMs: 20, promptQuietMs: QUIET_MS, resumeWaitMs: 400, resumePollMs: 10,
+    });
+    const slow = t.startResume(A);
+    const quick = t.startResume(A);
+    await until(() => pty.spawned.length === 1);
+    claudeUp(live);
+    assert.equal((await quick).id, A);
+    open();
+    assert.equal((await slow).status, 409);
+    assert.equal(pty.spawned.length, 1);
+    assert.equal(t.isRunning(A), true);
+    t.shutdown();
+  });
+
+  it('types the prompt when the resumed conversation says trust', async () => {
+    const { t, pty, live } = service();
+    const pending = t.startResume(A, { prompt: 'go on' });
+    await until(() => pty.spawned.length === 1);
+    const p = pty.spawned[0];
+    claudeUp(live);
+    await pending;
+    p.emit('I trust this approach.\r\n\x1b[?2004h> ');
+    await until(() => p.written.length > 0);
+    assert.equal(p.written[0], '\x1b[200~go on\x1b[201~');
+    t.shutdown();
+  });
+
+  it('does not type the prompt into the shell when claude died behind a dialog', async () => {
+    const dead = new Set();
+    const { t, pty, live } = service({ dead });
+    const pending = t.startResume(A, { prompt: 'rm -rf build' });
+    await until(() => pty.spawned.length === 1);
+    const p = pty.spawned[0];
+    claudeUp(live);
+    await pending;
+    p.emit('\x1b[?2004hEnter to confirm');
+    await wait(PAST_QUIET_MS);
+    dead.add(4242);
+    p.emit('\x1b[2J\x1b[H$ ');
+    await until(() => t.list()[0]?.claudeExited);
+    await wait(PAST_QUIET_MS);
+    assert.deepEqual(p.written, []);
     t.shutdown();
   });
 
