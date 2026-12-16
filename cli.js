@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { getClaudeDir, displayPath } = require('./lib/claude-dir');
 const { linkUrl } = require('./public/link-url');
-const { sessionProjectKey } = require('./public/project-match');
+const { buildSessionMap, findGroupNode, findRows, flatRows, projectCounts, sessionStatus, sessionTitle } = require('./lib/session-map');
 const { MODELS, UUID_RE } = require('./lib/terminal');
 
 const MODEL_HELP = [...MODELS].join(', ').replace(/, (\w+)$/, ' or $1');
@@ -170,6 +170,24 @@ const COMMANDS = {
   session: {
     summary: 'List, search, open, inspect and group Claude Code sessions',
     verbs: {
+      map: {
+        summary: 'The sidebar\'s tree: groups, sessions, status, branch. Start here.',
+        usage: 'claude-code-kanban session map [--group <name|path|id>] [--find <text>] [--all] [--tasks] [--json]',
+        flags: {
+          '--group <name|path|id>': 'Only that group and its subgroups',
+          '--find <text>': 'Only sessions whose id starts with the text, or whose name, peer name, branch or slot contains it. Looks at the Active view, then at every session when that has no match; --all looks at every session at once. Prints 10 matches at most; --json has all',
+          '--all': 'Also sessions the Active view hides, empty groups and members with no transcript',
+          '--tasks': 'Add the open tasks of each session, one line each',
+          '--json': 'Output JSON ({groups: [{id, name, path, active, total, members, groups}], ungrouped}); with --find, {matches}, each with its group path',
+        },
+        notes: 'One line a session: id, status, reach, name, branch, slot (the last part of its folder), open/total tasks, pin, (you). `>` marks a session nested under the one above. Reach says what to do: live = SendMessage to the name; stopped = `dispatch resume <id>`; unnamed = ask the user; starting = wait. A group line counts active/all sessions in its subtree. --find with one match prints the action line and exits 0; no match or several exit 1, as does a --group that names no group or several. The branch is the current branch of the folder the session runs in, not of a folder it works in through git -C. A ticket key is found through the branch name; give the number alone (--find 3438) to match names too. Sessions the user dismissed on the board still show.',
+        examples: [
+          'claude-code-kanban session map',
+          'claude-code-kanban session map --group presales-cloud',
+          'claude-code-kanban session map --find PROJ-3438',
+        ],
+        run: runSessionMapCli,
+      },
       list: {
         summary: 'List the active sessions, as the sidebar\'s Active view shows them (pinned/sticky always included)',
         usage: 'claude-code-kanban session list [--all] [--days <n>] [--project <name>] [--limit <n|all>] [--no-pins] [--json]',
@@ -311,7 +329,7 @@ const COMMANDS = {
           '--all': 'Every member, active or not',
           '--json': 'Output JSON ({rev, groups: [{id, name, parent, transient?, visible, total, members}]}); a session member has title, branch, status, pinned and age, or missing: true; a project member has sessions (its shown sessions)',
         },
-        notes: 'A project member shows when it has a session the Active view shows. visible/total counts the members shown. A group marked (transient) goes when the board\'s Active view shows none of its sessions; Keep or a rename on the board, or `group rename`, keeps it. `dispatch start --group` and `group create --transient` make transient groups. Pass a group\'s name, path (parent/child) or id to `session group`.',
+        notes: 'A project member shows when it has a session the Active view shows; `session map --group <group>` lists its sessions. visible/total counts the members shown. A group marked (transient) goes when the board\'s Active view shows none of its sessions; Keep or a rename on the board, or `group rename`, keeps it. `dispatch start --group` and `group create --transient` make transient groups. Pass a group\'s name, path (parent/child) or id to `session group`.',
         examples: ['claude-code-kanban group list', 'claude-code-kanban group list --all --json'],
         run: runGroupListCli,
       },
@@ -1098,18 +1116,6 @@ async function printLinkedDocs(sessionId, asJson) {
   } catch (e) { reportCliError(e); return 1; }
 }
 
-function sessionTitle(s) {
-  return s.customTitle || s.name || s.slug || '';
-}
-
-// The board's badge rule (docs/session-states.md). `active` is a wider rule, for which rows show.
-function sessionStatus(s) {
-  if (!(s.hasRecentLog || s.inProgress > 0 || s.hasActiveAgents || s.hasWaitingForUser)) return 'idle';
-  if (s.hasWaitingForUser) return 'wait';
-  if (s.inProgress > 0) return 'busy';
-  return 'active';
-}
-
 function parseLimit(args, { fallback, allowAll = false }) {
   const raw = getArgValue(args, 'limit');
   if (raw === null) return { ok: true, limit: fallback };
@@ -1412,20 +1418,14 @@ async function runGroupPruneCli(args) {
 // A session member carries the session's metadata; a project member carries the count of its
 // sessions that are shown. With activeOnly, a member is shown when the sidebar's Active view
 // shows it: an active or pinned session, a project with one. A project counts the sessions the
-// sidebar puts under it: keyed as the board keys them, without those a group holds by id.
+// sidebar puts in its block (`projectCounts`), as `session map` lists them.
 function describeGroupMembers(groups, sessions, activeOnly) {
   const byId = new Map(sessions.map((s) => [s.id, s]));
   const shown = (s) => !activeOnly || s.active || !!s.pin;
-  const heldById = new Set(groups.flatMap((g) => g.members.filter((m) => m.type === 'session').map((m) => m.ref)));
-  const shownByProject = new Map();
-  for (const s of sessions) {
-    const key = sessionProjectKey(s);
-    if (!shown(s) || !key || heldById.has(s.id)) continue;
-    shownByProject.set(key, (shownByProject.get(key) || 0) + 1);
-  }
-  const describe = (m) => {
+  const countOf = projectCounts(groups, sessions.filter(shown));
+  const describe = (g) => (m) => {
     if (m.type === 'project') {
-      const count = shownByProject.get(m.ref) || 0;
+      const count = countOf(g, m.ref);
       return [!activeOnly || count > 0, { ...m, sessions: count }];
     }
     const s = byId.get(m.ref);
@@ -1440,7 +1440,7 @@ function describeGroupMembers(groups, sessions, activeOnly) {
     }];
   };
   return groups.map((g) => {
-    const members = g.members.map(describe).filter(([visible]) => visible).map(([, m]) => m);
+    const members = g.members.map(describe(g)).filter(([visible]) => visible).map(([, m]) => m);
     return { ...g, visible: members.length, total: g.members.length, members };
   });
 }
@@ -1474,7 +1474,7 @@ async function runGroupListCli(args) {
     for (const g of groups.filter((x) => x.parent === parent)) {
       rows.push([g.id, '', '', '', `${pad}${g.name}${g.transient ? ' (transient)' : ''} (${g.visible}/${g.total})`]);
       for (const m of g.members) {
-        if (m.type === 'project') rows.push(['project', '', '', '', `${pad}  ${m.ref} (${m.sessions} sessions)`]);
+        if (m.type === 'project') rows.push(['project', '', '', '', `${pad}  ${m.ref} (${m.sessions} sessions${m.sessions ? `, see session map --group ${g.id}${activeOnly ? '' : ' --all'}` : ''})`]);
         else if (m.missing) rows.push([m.ref.slice(0, 8), 'gone', '-', '', `${pad}  (no such session)`]);
         else rows.push([m.ref.slice(0, 8), m.status, m.age, m.pinned || '', `${pad}  ${m.title}`]);
       }
@@ -1483,6 +1483,144 @@ async function runGroupListCli(args) {
   };
   add(null, 0);
   printTable(['ID', 'STATUS', 'AGE', 'PIN', 'NAME'], rows);
+  return 0;
+}
+
+const MAP_NAME_MAX = 40;
+const MAP_BRANCH_MAX = 56;
+const MAP_FIND_MAX = 10;
+const clip = (text, max) => (text.length > max ? `${text.slice(0, max - 3)}...` : text);
+
+function mapRowCells(r, self) {
+  const name = r.peerName && r.peerName !== r.name ? `${r.name} (peer ${r.peerName})` : r.name;
+  const tail = [
+    r.tasks?.total ? `tasks ${r.tasks.open}/${r.tasks.total}` : '',
+    r.pin || '',
+    r.id === self ? '(you)' : '',
+  ].filter(Boolean).join('  ');
+  return [r.id.slice(0, 8), r.status || '-', r.reach, `${r.child ? '> ' : ''}${clip(name || '(no name)', MAP_NAME_MAX)}`, clip(r.branch || '-', MAP_BRANCH_MAX), r.slot || '-', tail];
+}
+
+// One line a session. Only the short columns are padded: the output is read by agents, and
+// padding a name or a branch to the longest one doubles its size.
+function printMapLines(lines) {
+  const cells = lines.filter((l) => l.cells).map((l) => l.cells);
+  const width = [0, 1, 2].map((i) => Math.max(0, ...cells.map((c) => c[i].length)));
+  for (const l of lines) {
+    const pad = '  '.repeat(l.depth);
+    if (!l.cells) console.log(pad + l.text);
+    else console.log((pad + l.cells.map((c, i) => (i < 3 ? c.padEnd(width[i]) : c)).filter(Boolean).join('  ')));
+  }
+}
+
+function mapActionLine(r) {
+  if (r.reach === 'live') return `send: SendMessage to "${r.peerName}"`;
+  if (r.reach === 'stopped') return `resume: claude-code-kanban dispatch resume ${r.id} [--spec-file <file>]`;
+  if (r.reach === 'starting') return 'wait: the session is starting; run the map again';
+  if (r.reach === 'unnamed') return 'no action: claude runs it with no peer name; ask the user';
+  return 'no action: the session has no transcript';
+}
+
+async function runSessionMapCli(args) {
+  const entry = COMMANDS.session.verbs.map;
+  const asJson = args.includes('--json');
+  const everything = args.includes('--all');
+  const groupArg = getArgValue(args, 'group');
+  const find = getArgValue(args, 'find');
+  if (args.includes('--group') && !groupArg) return usageError(entry, '--group needs a name, a path or an id');
+  if (args.includes('--find') && !find) return usageError(entry, '--find needs a text');
+  const self = process.env.CLAUDE_CODE_SESSION_ID || null;
+  const list = (activeOnly) => fetchSessionsList({ limit: null, activeOnly, lite: true }, 'Session map');
+  let map;
+  let matches;
+  try {
+    const [{ groups }, shown] = await Promise.all([cliGetJson('/api/groups', 'Session map'), list(!everything)]);
+    let dispatches;
+    const load = async (sessions) => {
+      const known = new Set(sessions.map((s) => s.id));
+      const unknown = groups.some((g) => g.members.some((m) => m.type === 'session' && !known.has(m.ref)));
+      dispatches ??= unknown ? cliGetJson('/api/dispatch', 'Session map') : null;
+      const running = (await dispatches)?.running || [];
+      const built = buildSessionMap(groups, sessions, { starting: new Map(running.map((r) => [r.session, r])), all: everything });
+      if (!groupArg) return { map: built };
+      const { group, error } = findGroupNode(built, groupArg);
+      if (error) return { error };
+      return { map: { groups: [group], ungrouped: [] } };
+    };
+    const look = (l) => (find && l.map ? findRows(l.map, find) : []);
+    let loaded = await load(shown);
+    matches = look(loaded);
+    // A ticket's branch has many old sessions, so the Active view answers first. A stopped
+    // session it does not show is found in the second pass over every session.
+    if (find && !everything && !matches.length) {
+      loaded = await load(await list(false));
+      matches = look(loaded);
+    }
+    if (loaded.error) {
+      console.error(everything || find ? loaded.error : `${loaded.error} --all also shows groups with no active session.`);
+      return 1;
+    }
+    map = loaded.map;
+  } catch (e) { reportCliError(e); return 1; }
+
+  if (find) {
+    if (asJson) console.log(JSON.stringify({ matches }, null, 2));
+    else if (!matches.length) console.error(`No session matches "${find}". Try: claude-code-kanban session search ${find}`);
+    else {
+      printMapLines(matches.slice(0, MAP_FIND_MAX).map((r) => {
+        const cells = mapRowCells(r, self);
+        cells[6] = [cells[6], r.group ? `in ${r.group}` : 'ungrouped'].filter(Boolean).join('  ');
+        return { depth: 0, cells };
+      }));
+      if (matches.length === 1) console.log(mapActionLine(matches[0]));
+      else console.error(`${matches.length} sessions match "${find}"${matches.length > MAP_FIND_MAX ? `, ${MAP_FIND_MAX} shown` : ''}. Give more of the name, branch or id.`);
+    }
+    return matches.length === 1 ? 0 : 1;
+  }
+
+  let tasksBy = new Map();
+  if (args.includes('--tasks')) {
+    const rows = flatRows(map).filter((r) => r.tasks?.open);
+    try {
+      const lists = await Promise.all(rows.map((r) => cliGetJson(`/api/sessions/${r.id}`, 'Session map')));
+      tasksBy = new Map(rows.map((r, i) => [r.id, lists[i].filter((t) => t.status === 'pending' || t.status === 'in_progress')]));
+    } catch (e) { reportCliError(e); return 1; }
+  }
+
+  if (asJson) {
+    const withTasks = (r) => (tasksBy.has(r.id) ? { ...r, openTasks: tasksBy.get(r.id).map((t) => ({ id: t.id, status: t.status, subject: t.subject })) } : r);
+    const node = (g) => ({
+      ...g,
+      members: g.members.map((m) => (m.type === 'project' ? { ...m, sessions: m.sessions.map(withTasks) } : withTasks(m))),
+      groups: g.groups.map(node),
+    });
+    console.log(JSON.stringify({ groups: map.groups.map(node), ungrouped: map.ungrouped.map(withTasks) }, null, 2));
+    return 0;
+  }
+
+  const lines = [];
+  const addRow = (r, depth) => {
+    lines.push({ depth, cells: mapRowCells(r, self) });
+    for (const t of tasksBy.get(r.id) || []) lines.push({ depth: depth + 1, text: `task #${t.id} ${t.status}  ${t.subject || ''}` });
+  };
+  const addGroup = (g, depth) => {
+    lines.push({ depth, text: `${g.name}${g.transient ? ' (transient)' : ''} ${g.active}/${g.total}` });
+    for (const m of g.members) {
+      if (m.type === 'session') addRow(m, depth + 1);
+      else {
+        lines.push({ depth: depth + 1, text: `project ${m.ref} ${m.sessions.length}` });
+        for (const r of m.sessions) addRow(r, depth + 2);
+      }
+    }
+    for (const c of g.groups) addGroup(c, depth + 1);
+  };
+  for (const g of map.groups) addGroup(g, 0);
+  if (map.ungrouped.length) {
+    lines.push({ depth: 0, text: `ungrouped ${map.ungrouped.filter((r) => r.status !== 'idle').length}/${map.ungrouped.length}` });
+    for (const r of map.ungrouped) addRow(r, 1);
+  }
+  if (!lines.length) console.log('No sessions to show. --all lists every session.');
+  else printMapLines(lines);
   return 0;
 }
 

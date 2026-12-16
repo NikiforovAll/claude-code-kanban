@@ -5783,7 +5783,7 @@ function sgSearchGroupIds(query) {
 }
 
 function sgGroupOf(type, ref) {
-  return sessionGroups.find((g) => g.members.some((m) => m.type === type && m.ref === ref)) || null;
+  return groupTree.memberGroup(sessionGroups, type, ref);
 }
 
 const sgMemberOf = (group, type, ref) => group?.members.find((m) => m.type === type && m.ref === ref);
@@ -5794,9 +5794,7 @@ function sgSessionParent(id) {
 
 // An individually placed session wins over the placement of its project.
 function sgGroupForSession(session) {
-  const s = placementOf(session);
-  const project = sessionProjectKey(s);
-  return sgGroupOf('session', s.id) || (project ? sgGroupOf('project', project) : null);
+  return groupTree.sessionGroup(sessionGroups, placementOf(session));
 }
 
 // A `dispatch start --child` session, or a fork from the Fork menu, renders in its parent's place,
@@ -5807,23 +5805,7 @@ let childAnchors = new Map();
 const placementOf = (session) => childAnchors.get(session.id) ?? session;
 
 function computeChildAnchors(list) {
-  const out = new Map();
-  if (!list.some((s) => s.nest?.child)) return out;
-  const byId = new Map(list.map((s) => [s.id, s]));
-  const placed = new Set();
-  for (const g of sessionGroups) for (const m of g.members) if (m.type === 'session') placed.add(m.ref);
-  const up = (s) => (s.nest?.child && !placed.has(s.id) ? byId.get(s.nest.parent) : null);
-  for (const s of list) {
-    let anchor = up(s);
-    if (!anchor) continue;
-    for (let hop = 1; hop < 4; hop++) {
-      const next = up(anchor);
-      if (!next || next === s) break;
-      anchor = next;
-    }
-    out.set(s.id, anchor);
-  }
-  return out;
+  return groupTree.childAnchors(sessionGroups, list);
 }
 
 function setNestChild(id, child) {
@@ -5889,13 +5871,7 @@ function sgDetach(type, ref) {
 // project's block, or - when the user lifted it out - the group's own loose list.
 function sgHostOf(group, placed) {
   if (!group || !placed) return null;
-  const session = placementOf(placed);
-  const m = group.members.find((x) => x.type === 'session' && x.ref === session.id);
-  const isMemberProject = (path) => !!path && group.members.some((x) => x.type === 'project' && x.ref === path);
-  if (m?.under && isMemberProject(m.under)) return m.under;
-  const own = sessionProjectKey(session);
-  if (!m?.loose && isMemberProject(own)) return own;
-  return null;
+  return groupTree.hostOf(group, placementOf(placed));
 }
 // `opts.under` places the session under another project block of the group; `opts.loose` lifts it
 // out of its project block onto the group's own level. `opts.parent` follows the server's place():

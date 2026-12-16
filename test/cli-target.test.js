@@ -282,7 +282,7 @@ describe('CLI help', { concurrency: true }, () => {
   it('lists commands at the top, verbs one level down, flags at the leaf', async () => {
     const top = await runCli(['--help'], env());
     assert.equal(top.code, 0);
-    assert.match(top.stdout, /session\s+.+\(list, search, open/);
+    assert.match(top.stdout, /session\s+.+\(map, list, search, open/);
     assert.doesNotMatch(top.stdout, /--project <name>/);
     assert.match(top.stdout, /help <command> <subcommand>/);
     for (const flag of ['--port', '--open', '--dir', '--enable-terminal', '--terminal-shell', '--host', '--allowed-hosts', '--<app>-url', '--install', '--uninstall', '--yes']) {

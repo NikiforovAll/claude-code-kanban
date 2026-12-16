@@ -7,8 +7,10 @@ const vm = require('vm');
 const src = readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
 const fn = (name) => new RegExp(`^(async )?function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(src)[0];
 
+const groupTree = require('../public/group-tree');
+
 const { sgHostOf } = vm.runInNewContext(`${fn('sgHostOf')}\n({ sgHostOf })`, {
-  sessionProjectKey: (s) => s.project,
+  groupTree,
   placementOf: (s) => s,
 });
 
@@ -175,6 +177,7 @@ describe('project zen scope', () => {
     zenProject: '/p',
     childAnchors: new Map(),
     sessionGroups: [{ id: 'g1', members: [{ type: 'session', ref: 'grouped' }] }],
+    groupTree,
     sessionProjectKey: (s) => s.project,
     placementOf: (s) => ctx.childAnchors.get(s.id) ?? s,
   });

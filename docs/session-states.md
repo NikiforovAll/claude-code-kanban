@@ -92,6 +92,20 @@ The sidebar's `warm` rule does not include `hasRunningAgents`. A session whose s
 
 The activity chips above the sidebar use `ACTIVITY_PREDICATES`: `waiting` counts `isWaitingSession`, `active` counts `isActiveSession` (Live and Working), and `terminal` counts sessions with a terminal running in the board. Just finished and Recently active, idle sessions are in no chip.
 
+## Reach
+
+`session map` (`lib/session-map.js`) gives each session a reach, which says what an agent can do with it. It is a CLI value; the board does not draw it.
+
+| Reach | Rule | Action |
+|---|---|---|
+| `live` | `peerName` is set: the live-session registry has a named entry with a live pid | `SendMessage` to the name |
+| `unnamed` | `running` is true and `peerName` is not: a live registry entry with no name | None for an agent |
+| `stopped` | A session row with neither | `dispatch resume` |
+| `starting` | A group member with no session row that `GET /api/dispatch` lists as running | Wait |
+| `gone` | A group member with no session row and no running dispatch; listed only with `--all` | None |
+
+The status column of the map is the badge rule (`sessionStatus`), and a group's `active/total` counts sessions whose status is not `idle` over all sessions of its subtree, as the sidebar's group count does. Two differences: `total` also counts `starting` members, and the map still counts a session that a browser dismissed.
+
 ## Constants
 
 | Constant | Value | File |

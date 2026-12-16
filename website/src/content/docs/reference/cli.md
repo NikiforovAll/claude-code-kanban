@@ -233,6 +233,48 @@ Takes the add-on off the rail. A global add-on goes from every session. `--key <
 
 Lists and opens Claude Code sessions. Where a command takes `<id>`, you can give the full session id or a unique prefix. An ambiguous prefix prints the matching sessions and fails.
 
+### session map
+
+```bash
+claude-code-kanban session map [--group <name|path|id>] [--find <text>] [--all] [--tasks] [--json]
+```
+
+Prints the sidebar's tree: each group, its project blocks and subgroups, then the sessions in no group. It is the command to start with when you need to know which session does what.
+
+```text
+presales-cloud 1/3
+  project C:\work\presales-cloud 2
+    a1b2c3d4  busy  live     big-file-scopes  feature/PROJ-3438-scopes  presales-cloud-slot2  tasks 2/5  pinned
+    e5f6a7b8  idle  stopped  nullable-1535  feature/PROJ-3410-logos  presales-cloud
+  331499f6  idle  live     orchestrator  main  presales-cloud  (you)
+ungrouped 0/1
+  7c0e11aa  idle  stopped  docs-pass  docs/site  hub
+```
+
+Each session line has the id, the status (`idle`, `active`, `busy` or `wait`), the reach, the name, the branch, the slot, the open and total tasks, the pin state, and `(you)` on the session that runs the command. The slot is the last part of the session's folder, so a worktree shows its folder name. `--json` also has `worktree`, the name git keeps for it, which can be older than the folder name. `>` before a name marks a session nested under the one above it. A group line ends with the active sessions and all sessions in its subtree.
+
+The reach says what an agent can do with the session:
+
+| Reach | Meaning | Action |
+| --- | --- | --- |
+| `live` | Claude runs it and it has a peer name | `SendMessage` to the name |
+| `stopped` | Not running; its transcript is on the board | [`dispatch resume`](#dispatch-resume) |
+| `unnamed` | Claude runs it with no peer name | Ask the user |
+| `starting` | A dispatch that has no transcript yet | Wait, then run the map again |
+| `gone` | A group member with no transcript (only with `--all`) | None |
+
+| Flag | What it does |
+| --- | --- |
+| `--group <name\|path\|id>` | Only that group and its subgroups. |
+| `--find <text>` | Only the sessions whose id starts with the text, or whose name, peer name, branch or slot contains it. Case is ignored. It looks at the Active view first, and at every session only when that has no match, because one branch often has many old sessions. With `--all` it looks at every session at once. It prints 10 matches at most; `--json` has all of them. |
+| `--all` | Also the sessions the Active view hides, empty groups and members with no transcript. |
+| `--tasks` | Adds the open tasks of each session, one line each. It reads the task list of each session that has open tasks. |
+| `--json` | Prints `{groups, ungrouped}`. A group is `{id, name, path, active, total, members, groups}`. A project member is `{type: "project", ref, sessions}`. A group made by a dispatch has `transient: true`. A session in a group has `type: "session"`; with `--tasks` it has `openTasks`. A session is `{id, name, peerName, status, reach, cwd, slot, branch, worktree, tasks: {open, total}, pin, dispatched}`, plus `child: true` when it is nested under the session before it. A `starting` or `gone` member has only `{type, id, name, reach}`. With `--find` it prints `{matches}`, each a session with `group` (the group path, or `null`) and `project` (its project block). |
+
+`--find` with one match prints the row and an action line, `send: SendMessage to "<name>"`, `resume: claude-code-kanban dispatch resume <full id>`, `wait:` for a session that starts or `no action:`, and exits 0. With no match or several it exits 1, with `--json` too. A `--group` that names no group, or several, also exits 1. A ticket key such as `PROJ-3438` is found when the branch name holds it; the board stores no ticket. Give the number alone (`--find 3438`) to match session names such as `mcp-3438` too. The branch is the current branch of the session's folder. A session that works in another folder, for example through `git -C`, shows the branch of its own folder, so check the name as well before you route work by ticket. For text in the conversation, use [`session search`](#session-search).
+
+The map is the board's view. It does not know what only a browser keeps: sessions you dismissed, your own order and collapsed groups.
+
 ### session list
 
 ```bash
@@ -342,7 +384,7 @@ Lists the session groups in sidebar order, each with the members the sidebar's A
 
 A temporary group, made by `dispatch start --group` or `group create --transient`, has `(transient)` after its name. The board removes it when its Active view shows none of its sessions. See [Groups from dispatch](/claude-code-kanban/guides/session-groups/#groups-from-dispatch).
 
-`--json` prints `{rev, groups}`, each group as `{id, name, parent, visible, total, members}`, plus `transient: true` for a temporary group. A session member has `title`, `branch`, `status`, `pinned` and `age`, so you do not need `session list` to describe it. A session member whose session is gone has `missing: true`. A project member has `sessions`, the count of its sessions shown.
+`--json` prints `{rev, groups}`, each group as `{id, name, parent, visible, total, members}`, plus `transient: true` for a temporary group. A session member has `title`, `branch`, `status`, `pinned` and `age`, so you do not need `session list` to describe it. A session member whose session is gone has `missing: true`. A project member has `sessions`, the count of the sessions shown in its block. [`session map --group`](#session-map) lists them.
 
 ## group create
 
@@ -469,7 +511,7 @@ Lists the sessions that the current session started and that still run in the bo
 
 A session leaves the list when its terminal ends. The board saves the list, so after a server restart it lists again the sessions that the board resumes.
 
-`--stopped` lists the other half: the dispatched sessions with no running terminal, newest first, one per line with id, name, group, folder and age. These are the sessions `dispatch resume` can continue by name or prefix.
+`--stopped` lists the other half: the dispatched sessions with no running terminal, or whose claude exited and left its terminal as a shell, newest first, one per line with id, name, group, folder and age. These are the sessions `dispatch resume` can continue by name or prefix.
 
 | Flag | Meaning |
 |---|---|

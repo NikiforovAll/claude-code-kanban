@@ -12,7 +12,7 @@ Use one of these directly:
 | Handoff | The user passed `--handoff` or asked for no reply |
 | Orchestrator-workers | The task splits into parts that do not depend on each other |
 
-When a worker you need again has stopped, continue it with `dispatch resume` and a follow-up: it keeps its context, so the follow-up says only what is new. Start a new worker only when the old context does not help.
+When a worker you need again has stopped, continue it with `dispatch resume` and a follow-up: it keeps its context, so the follow-up says only what is new. Start a new worker only when the old context does not help. Before you start one for a ticket or a branch, run `claude-code-kanban session map --find <text>`: a session may already work on it.
 
 Propose these first, unless the user named one. Each adds steps, rounds or sessions the user did not ask for.
 

@@ -32,13 +32,14 @@ const GROUPS = {
 // Stands in for the board: it keeps the pins, `filter=active` keeps active sessions and the
 // pinned/included ones, as the real route does; `include` adds the named ids; `project` keeps a
 // project's sessions and the included ones; `pins=off` drops the pins.
-async function withBoard(fn, { groups = GROUPS, sessions = SESSIONS } = {}) {
+async function withBoard(fn, { groups = GROUPS, sessions = SESSIONS, running = [] } = {}) {
   const hits = [];
   const srv = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
     hits.push(url);
     res.setHeader('Content-Type', 'application/json');
     if (url.pathname === '/api/groups') return res.end(JSON.stringify(groups));
+    if (url.pathname === '/api/dispatch') return res.end(JSON.stringify({ running }));
     if (url.pathname === '/api/sessions') {
       const pins = url.searchParams.get('pins') === 'off' ? {} : PINS;
       const include = new Set((url.searchParams.get('include') || '').split(','));
@@ -223,5 +224,83 @@ describe('group list members', () => {
       assert.ok(batches.every((b) => b.length <= 100));
       assert.equal(new Set(batches.flat()).size, 450);
     }, { groups: { rev: 1, groups } });
+  });
+});
+
+describe('session map', () => {
+  const sid = (n) => `eeeeeeee-0000-0000-0000-00000000000${n}`;
+  const sessions = [
+    { id: sid(1), name: 'logos', peerName: 'logos', project: '/repo/wt/slot1', cwd: '/repo/wt/slot1', worktree: { repo: '/repo', name: 'slot1' }, gitBranch: 'feature/PROJ-3410-logos', modifiedAt: now, active: true, hasRecentLog: true, taskCount: 3, pending: 1 },
+    { id: sid(2), name: 'scopes', project: '/repo', cwd: '/repo', gitBranch: 'feature/PROJ-3438-scopes', modifiedAt: now, active: false },
+    { id: sid(3), name: 'lead', peerName: 'lead', project: '/lead', cwd: '/lead', gitBranch: 'main', modifiedAt: now, active: true },
+    { id: sid(4), name: 'stray', project: '/stray', cwd: '/stray', modifiedAt: now, active: true },
+  ];
+  const groups = {
+    rev: 1,
+    groups: [
+      { id: 'g', name: 'Cloud', parent: null, members: [{ type: 'project', ref: '/repo' }, { type: 'session', ref: sid(3) }, { type: 'session', ref: sid(2) }] },
+      { id: 'h', name: 'Hot', parent: 'g', members: [{ type: 'session', ref: sid(9) }] },
+    ],
+  };
+  const board = { sessions, groups, running: [{ session: sid(9), name: 'worker' }] };
+
+  it('prints the tree of the Active view from the groups, one lite list and the dispatches', async () => {
+    await withBoard(async (run, hits) => {
+      const { code, stdout } = await run(['session', 'map']);
+      assert.equal(code, 0);
+      const lines = stdout.trimEnd().split('\n').map((l) => l.replace(/ +/g, ' '));
+      assert.deepEqual(lines, [
+        'Cloud 1/3',
+        ' project /repo 1',
+        ' eeeeeeee active live logos feature/PROJ-3410-logos slot1 tasks 1/3',
+        ' eeeeeeee idle live lead main lead',
+        ' Hot 0/1',
+        ' eeeeeeee - starting worker - -',
+        'ungrouped 0/1',
+        ' eeeeeeee idle stopped stray - stray',
+      ]);
+      assert.deepEqual(hits.map((u) => u.pathname).sort(), ['/api/dispatch', '/api/groups', '/api/sessions']);
+      const list = sessionHits(hits)[0].searchParams;
+      assert.deepEqual([list.get('filter'), list.get('lite'), list.get('limit')], ['active', '1', 'all']);
+    }, board);
+  });
+
+  it('--find looks at the Active view, then at every session, and prints the action for the one match', async () => {
+    await withBoard(async (run, hits) => {
+      const stopped = await run(['session', 'map', '--find', 'proj-3438']);
+      assert.equal(stopped.code, 0);
+      assert.match(stopped.stdout, /^eeeeeeee\s+idle\s+stopped\s+scopes\s+feature\/PROJ-3438-scopes\s+repo\s+in Cloud\nresume: claude-code-kanban dispatch resume eeeeeeee-0000-0000-0000-000000000002 \[--spec-file <file>\]\n$/);
+      assert.deepEqual(sessionHits(hits).map((u) => u.searchParams.get('filter')), ['active', null], 'the Active view first, then every session');
+      const live = await run(['session', 'map', '--find', 'slot1']);
+      assert.match(live.stdout, /\nsend: SendMessage to "logos"\n$/);
+      const shown = await run(['session', 'map', '--find', 'PROJ-34']);
+      assert.equal(shown.code, 0, 'one match in the Active view wins over stopped ones');
+      assert.match(shown.stdout, /^eeeeeeee\s+active\s+live\s+logos/);
+      const many = await run(['session', 'map', '--find', 'PROJ-34', '--all']);
+      assert.equal(many.code, 1);
+      assert.match(many.stderr, /2 sessions match/);
+      const none = await run(['session', 'map', '--find', 'nothing-here']);
+      assert.equal(none.code, 1);
+      assert.match(none.stderr, /No session matches "nothing-here"\. Try: claude-code-kanban session search nothing-here/);
+    }, board);
+  });
+
+  it('--group keeps one group, and --json gives the tree', async () => {
+    await withBoard(async (run) => {
+      const { stdout } = await run(['session', 'map', '--group', 'cloud/hot', '--json']);
+      const map = JSON.parse(stdout);
+      assert.deepEqual(map.groups.map((g) => [g.path, g.active, g.total]), [['Cloud/Hot', 0, 1]]);
+      assert.deepEqual(map.ungrouped, []);
+      const missing = await run(['session', 'map', '--group', 'nope']);
+      assert.equal(missing.code, 1);
+      assert.match(missing.stderr, /No group matches "nope"/);
+    }, board);
+  });
+
+  it('group list counts the project block as the map does and points to it', async () => {
+    await withBoard(async (run) => {
+      const { stdout } = await run(['group', 'list', '--all']);
+      assert.match(stdout, /\/repo \(2 sessions, see session map --group g --all\)/);
+    }, board);
   });
 });

@@ -39,6 +39,22 @@ claude-code-kanban dispatch list --json            # still running in cck's term
 claude-code-kanban session view <session-id>       # its transcript path; read the last lines
 ```
 
+## Route a message
+
+Before you send work to a session the user names by ticket, branch, folder or name, find it. Do not guess from `ListAgents`, which has no group, folder or branch.
+
+```bash
+claude-code-kanban session map --find <ticket, branch or name>   # the one session and what to do with it
+claude-code-kanban session map --group <group>                   # everything in one group
+```
+
+- `live`: `SendMessage` to the name in the action line.
+- `stopped`: `dispatch resume`, see the next section.
+- No match: try `session search <text>`, then ask the user or start a new dispatch.
+- Several matches: give more of the name or branch, or ask the user.
+- The branch is the current branch of the session's folder. For a ticket, also try the number alone (`--find 3438`), which matches session names, and ask the user when the name and the branch point at different sessions.
+- The lookup takes a session the Active view shows before an old one. Add `--all` to see the old sessions of a branch too.
+
 ## Continue a stopped session
 
 When a session you need is not running (it ended, crashed, or the user closed its terminal), continue it. Do not start a new one: a new session has none of its context.

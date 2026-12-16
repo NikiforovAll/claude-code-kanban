@@ -16,7 +16,7 @@ This session id is `${CLAUDE_SESSION_ID}`. `--session` defaults to it through `$
 |---|---|
 | `doc` | `link`, `unlink` a file or URL to the session · `list` its links · `preview` a file in a modal |
 | `pane` | `add` a URL or a local file as a background tab · `rm` · `list` |
-| `session` | `list` · `search <text>` · `open <id>` focuses it · `view <id>` stats and transcript path · `plan <id>` · `agents <id>` · `cost <id> [--agent <agent id>]` opens its costs · `pin <id>` · `group <id> <group>`, `ungroup <id>` in the sidebar |
+| `session` | `map` the sidebar's tree, start here · `list` · `search <text>` · `open <id>` focuses it · `view <id>` stats and transcript path · `plan <id>` · `agents <id>` · `cost <id> [--agent <agent id>]` opens its costs · `pin <id>` · `group <id> <group>`, `ungroup <id>` in the sidebar |
 | `group` | `list` the sidebar groups, by name and id · `create <name>` · `rename <group> <name>` · `rm <group>` · `prune` the empty ones |
 | `task` | `list` for a session, a project or the whole board |
 | `project` | `list` |
@@ -42,6 +42,10 @@ To show the user a page, a prototype or a collage of screenshots, write it as HT
 ## Scratchpads
 
 A scratchpad (a folder with `scratchpad.json`) is one document: `doc link` or `pane add` its `scratchpad.json`, never its files one by one.
+
+## Which session
+
+Run `session map` first when the user asks what is running, which session works on a ticket, branch or folder, or what is in a group, and before a command that needs another session's id or name. It prints the sidebar's tree, one line a session, with what you can do with each: `live` takes a `SendMessage`, `stopped` takes `dispatch resume`. `session map --find <ticket, branch or name>` gives the one session and that action; `--group <name>` gives one group.
 
 ## Another session
 

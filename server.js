@@ -563,11 +563,9 @@ function isRegistryIdle(sessionId) {
   return live?.status === 'idle';
 }
 
-// The registry name is the address SendMessage and ListAgents use.
-function getPeerName(sessionId) {
-  const live = loadLiveSessions().find((s) => s.sessionId === sessionId && s.name && s.pid && isPidAlive(s.pid));
-  return live?.name ?? null;
-}
+// The registry entry of a session whose claude process is alive. Its name is the address
+// SendMessage and ListAgents use.
+const liveEntry = (sessionId) => loadLiveSessions().find((s) => s.sessionId === sessionId && s.pid && isPidAlive(s.pid));
 
 function hasRecentLogActivity(sessionId, logAge) {
   return logAge <= SESSION_STALE_MS && !isRegistryIdle(sessionId) && !replacedSessions.has(sessionId);
@@ -1212,10 +1210,12 @@ function buildSessionObject(id, meta, overrides = {}) {
   const logMtime = logStat.mtime;
   const logAge = logMtime ? Date.now() - logMtime : Infinity;
   const worktree = worktrees.resolve(meta.project);
+  const live = liveEntry(id);
   return {
     id,
     name: getSessionDisplayName(id, meta),
-    peerName: getPeerName(id),
+    peerName: live?.name || null,
+    running: !!live,
     slug: meta.slug || null,
     project: meta.project || null,
     cwd: meta.cwd || null,
@@ -1655,7 +1655,7 @@ app.get('/api/sessions', async (req, res) => {
     if (projectFilter && req.query.nest === '1') sessions = withNestRelatives(sessions, unfiltered);
 
     // Loop info can mean a full read of the transcript, so only the rows sent pay for it, and
-    // `lite=1` (the CLI's group list, which only counts and names sessions) skips it.
+    // `lite=1` (the CLI's group list and session map, which only count and name sessions) skips it.
     // Same for autoCompact: up to 3 settings stats per call.
     const lite = req.query.lite === '1';
     const autoCompactByProject = new Map();
@@ -2380,7 +2380,7 @@ const MODEL_SCAN = 2;
 // end counts as running only while the process that started it is alive.
 async function sessionBackgroundTasks(sessionId, digest) {
   try {
-    const live = loadLiveSessions().find((s) => s.sessionId === sessionId && s.pid && isPidAlive(s.pid));
+    const live = liveEntry(sessionId);
     const now = Date.now();
     if (!digest) {
       const meta = loadSessionMetadata()[sessionId];
