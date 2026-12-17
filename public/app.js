@@ -11988,30 +11988,26 @@ const CONTEXT_COLORS = {
 const COST_THRESHOLDS = { green: 0.5, yellow: 2, orange: 5 };
 // Status colors as small text measure 3.7–3.9:1 on light surfaces; bars and dots keep the pure color.
 const textTone = (color) => `color-mix(in srgb, ${color} 70%, var(--text-primary))`;
-const MODEL_THRESHOLDS = [
-  { match: /sonnet/i, yellow: 120000, orange: 200000, red: 300000 },
-  { match: /haiku/i, yellow: 100000, orange: 130000, red: 150000 },
-  { match: /opus/i, yellow: 150000, orange: 250000, red: 400000 },
-];
-const DEFAULT_THRESHOLDS = { yellow: 100000, orange: 130000, red: 150000 };
+const CONTEXT_NEUTRAL = 'color-mix(in srgb, var(--text-primary) 40%, var(--border))';
+const DEFAULT_CONTEXT_SOFT_LIMIT = 200000;
+let contextSoftLimit = DEFAULT_CONTEXT_SOFT_LIMIT;
 
 //#endregion
 
 //#region CONTEXT_WINDOW
-function getModelThresholds(modelName) {
-  if (!modelName) return DEFAULT_THRESHOLDS;
-  for (const t of MODEL_THRESHOLDS) {
-    if (t.match.test(modelName)) return t;
-  }
-  return DEFAULT_THRESHOLDS;
+// Red means auto-compact is near: from redFrom of the bar's full scale. With a known compact point
+// that is its last 10%; on the bare model window it is the last 20%, because Claude Code's default
+// compact point sits below the window by a margin cck does not know. Amber is past the soft limit, a
+// fixed token count where long-context quality tends to drop.
+function contextLevel(usedTokens, size, softLimit, redFrom) {
+  if (size > 0 && usedTokens >= size * redFrom) return 'red';
+  if (softLimit > 0 && usedTokens >= softLimit) return 'amber';
+  return 'neutral';
 }
 
-function getContextColor(usedTokens, modelName) {
-  const t = getModelThresholds(modelName);
-  if (usedTokens < t.yellow) return CONTEXT_COLORS.green;
-  if (usedTokens < t.orange) return CONTEXT_COLORS.yellow;
-  if (usedTokens < t.red) return CONTEXT_COLORS.orange;
-  return CONTEXT_COLORS.red;
+function getContextColor(ctx) {
+  const level = contextLevel(ctx.usedTokens, ctx.size, contextSoftLimit, ctx.redFrom);
+  return level === 'red' ? CONTEXT_COLORS.red : level === 'amber' ? CONTEXT_COLORS.yellow : CONTEXT_NEUTRAL;
 }
 
 function getCostColor(usd) {
@@ -12047,7 +12043,6 @@ function getCtx(session) {
   const modelSize = cw.context_window_size || 0;
   const model = raw.model || {};
   const modelName = model.display_name || model.id || '';
-  const thresholds = getModelThresholds(modelName);
   const usedTokens = modelSize > 0 ? ((cw.used_percentage || 0) / 100) * modelSize : 0;
   const compactAt =
     modelSize > 0 && autoCompact
@@ -12056,18 +12051,17 @@ function getCtx(session) {
   const compacts = compactAt > 0 && compactAt < modelSize;
   const size = compacts ? compactAt : modelSize;
   const pct = compacts ? Math.min(100, (usedTokens / size) * 100) : cw.used_percentage || 0;
+  const redFrom = compacts ? 0.9 : 0.8;
+  const softPct = size > 0 && contextSoftLimit > 0 ? (contextSoftLimit / size) * 100 : 0;
   const markers =
-    size > 0
-      ? [
-          { tokens: thresholds.yellow, pct: (thresholds.yellow / size) * 100, color: CONTEXT_COLORS.yellow },
-          { tokens: thresholds.orange, pct: (thresholds.orange / size) * 100, color: CONTEXT_COLORS.orange },
-          { tokens: thresholds.red, pct: (thresholds.red / size) * 100, color: CONTEXT_COLORS.red },
-        ].filter((m) => m.pct > 0 && m.pct < 100)
+    softPct > 0 && softPct < redFrom * 100
+      ? [{ tokens: contextSoftLimit, pct: softPct, color: CONTEXT_COLORS.yellow }]
       : [];
   return {
     pct,
     remaining: 100 - pct,
     size,
+    redFrom,
     modelSize,
     compacts,
     usedTokens,
@@ -12081,7 +12075,7 @@ function getCtx(session) {
 function renderContextBar(session) {
   const ctx = getCtx(session);
   if (!ctx) return '';
-  const color = getContextColor(ctx.usedTokens, ctx.modelName);
+  const color = getContextColor(ctx);
   const fmt = (n) => formatTokens(n / 1000);
   const used = fmt(ctx.usedTokens);
   const title = ctx.compacts
@@ -12179,7 +12173,7 @@ function renderContextDetail(session, { tokens = true } = {}) {
   if (!ctx && !reply) return '';
   const usage = reply?.usage;
   const cost = session.contextStatus?.cost || {};
-  const color = ctx && getContextColor(ctx.usedTokens, ctx.modelName);
+  const color = ctx && getContextColor(ctx);
   const title = ctx?.modelName || reply?.modelName || 'Context Window';
 
   const usageRows =
@@ -13323,8 +13317,10 @@ function applyHubSettings(s) {
   terminalHost = s.terminalHost || null;
   syncTerminalHost();
   const showCardStatus = s.cardStatus !== false;
-  if (showCardStatus !== cardStatus) {
+  const softLimit = s.contextSoftLimit === 'off' ? 0 : Number(s.contextSoftLimit) || DEFAULT_CONTEXT_SOFT_LIMIT;
+  if (showCardStatus !== cardStatus || softLimit !== contextSoftLimit) {
     cardStatus = showCardStatus;
+    contextSoftLimit = softLimit;
     renderSessionViews();
   }
 }

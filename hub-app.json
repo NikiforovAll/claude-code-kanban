@@ -73,6 +73,21 @@
       "default": true
     },
     {
+      "key": "contextSoftLimit",
+      "type": "choice",
+      "label": "Context soft limit",
+      "help": "The context bar turns amber past this many tokens, where long sessions tend to lose quality. It turns red near auto-compact.",
+      "options": [
+        { "value": "100000", "label": "100K" },
+        { "value": "150000", "label": "150K" },
+        { "value": "200000", "label": "200K" },
+        { "value": "300000", "label": "300K" },
+        { "value": "400000", "label": "400K" },
+        { "value": "off", "label": "Off" }
+      ],
+      "default": "200000"
+    },
+    {
       "key": "terminalHost",
       "type": "choice",
       "label": "Terminal host (Windows)",
