@@ -14174,6 +14174,18 @@ const SP_COMMANDS = [
     run: (s) => forkSession(s.id),
   },
   {
+    id: 'board.deleteCompleted',
+    title: 'Delete completed tasks',
+    when: (s) => !!s && s.id === paneSessionId() && currentTasks.some((t) => t.status === 'completed'),
+    run: () => deleteBoardTasks(true),
+  },
+  {
+    id: 'board.deleteAll',
+    title: 'Delete all tasks',
+    when: (s) => !!s && s.id === paneSessionId() && currentTasks.length > 0,
+    run: () => deleteBoardTasks(false),
+  },
+  {
     id: 'terminal.manager',
     title: 'Open terminal manager',
     general: true,
