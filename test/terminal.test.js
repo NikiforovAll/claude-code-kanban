@@ -6,7 +6,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { QUERY_REPLY } = require('../lib/program-status');
-const { createTerminalService, shellArgs, claudeCommand, readTerminalConfig, resolveShell, claudeArgsFor, parseNewSpec, findPickProcess, ptyEnv } = require('../lib/terminal');
+const { createTerminalService, shellArgs, claudeCommand, readTerminalConfig, resolveShell, effectiveShell, claudeArgsFor, parseNewSpec, findPickProcess, ptyEnv } = require('../lib/terminal');
 
 let WebSocket = null;
 let ptyAvailable = false;
@@ -650,11 +650,15 @@ describe('readTerminalConfig', () => {
     assert.equal(readTerminalConfig({ argv: [], env: {} }).restore, true);
     assert.equal(readTerminalConfig({ argv: [], env: { CCK_TERMINAL: '{"restore":false}' } }).restore, false);
   });
-  it('takes the shell from the flag, then the env var, then the hub block', () => {
-    const env = { CCK_TERMINAL: '{"shell":"pwsh"}', CCK_TERMINAL_SHELL: 'gitbash' };
-    assert.equal(readTerminalConfig({ argv: [], env }).shell, 'gitbash');
-    assert.equal(readTerminalConfig({ argv: [], env, getArgValue: () => 'cmd' }).shell, 'cmd');
-    assert.equal(readTerminalConfig({ argv: [], env: { CCK_TERMINAL: '{"shell":"pwsh"}' } }).shell, 'pwsh');
+  it('takes the shell from the flag, then the env var, then the hub setting, then the hub block', () => {
+    const shell = (env, getArgValue) => effectiveShell(readTerminalConfig({ argv: [], env: { CCK_TERMINAL: '{"shell":"pwsh"}', ...env }, getArgValue }));
+    const setting = (v) => ({ HUB_APP_SETTINGS: JSON.stringify({ terminalShell: v }) });
+    assert.equal(shell({}), 'pwsh');
+    assert.equal(shell(setting('gitbash')), 'gitbash');
+    assert.equal(shell(setting('default')), 'pwsh');
+    assert.equal(shell(setting('/bin/evil')), 'pwsh');
+    assert.equal(shell({ ...setting('gitbash'), CCK_TERMINAL_SHELL: 'cmd' }), 'cmd');
+    assert.equal(shell({ CCK_TERMINAL_SHELL: 'cmd' }, () => 'zsh'), 'zsh');
   });
   it('ignores a malformed block', () => {
     assert.equal(readTerminalConfig({ argv: [], env: { CCK_TERMINAL: '{' } }).enabled, false);
@@ -849,10 +853,10 @@ function fakePty({ holdExit = false } = {}) {
   const spawned = [];
   return {
     spawned,
-    spawn(_file, args, opts) {
+    spawn(file, args, opts) {
       let onExit = () => {};
       const p = {
-        pid: 100000 + spawned.length, args, opts, env: opts?.env, written: [], emit: () => {},
+        pid: 100000 + spawned.length, file, args, opts, env: opts?.env, written: [], emit: () => {},
         onData(cb) { p.emit = cb; }, onExit(cb) { onExit = cb; }, write(d) { p.written.push(d); }, resize() {}, pause() {}, resume() {},
         exit() { onExit({ exitCode: 0 }); },
         kill() { if (!holdExit) setImmediate(() => onExit({ exitCode: 0 })); },
@@ -1390,5 +1394,57 @@ describe('dispatch resume', { concurrency: true }, () => {
     assert.equal(gone.pty.spawned.length + unknown.pty.spawned.length, 0);
     unknown.t.shutdown();
     gone.t.shutdown();
+  });
+});
+
+describe('terminal shell setting', () => {
+  const ID = 'aaaaaaaa-0000-0000-0000-0000000000a1';
+  const found = new Set(['gitbash', 'zsh', 'bash']);
+  function service(config) {
+    const pty = fakePty();
+    const t = createTerminalService({
+      config: { enabled: true, restore: false, maxSessions: 30, scrollback: 100, ...config },
+      net: { EXPOSED: false },
+      pty,
+      token: TOKEN,
+      claudeDir: os.tmpdir(),
+      which: (n) => (found.has(n) ? `/bin/${n}` : null),
+      isLiveElsewhere: () => false,
+      resolveCwd: () => null,
+      isAllowedFolder: () => true,
+      liveSessions: () => [],
+      isPidAlive: () => true,
+    });
+    return { t, pty };
+  }
+
+  for (const [name, config, set, status, file] of [
+    ['starts new terminals in the shell set after load', { shell: 'bash' }, 'zsh', undefined, '/bin/zsh'],
+    ['refuses a shell that is not found', { shell: 'bash' }, 'cmd', 400, '/bin/bash'],
+    ['refuses a shell the setting does not offer', { shell: 'bash' }, '/bin/zsh', 400, '/bin/bash'],
+    ['goes back to the hub block on default', { shell: 'bash', shellSetting: 'zsh' }, 'default', undefined, '/bin/bash'],
+  ]) {
+    it(name, async () => {
+      const { t, pty } = service(config);
+      assert.equal(t.unavailableReason(), null);
+      assert.equal(t.setShell(set)?.status, status);
+      await t.startNew({ id: ID, cwd: os.tmpdir() });
+      assert.equal(pty.spawned[0].file, file);
+      t.shutdown();
+    });
+  }
+
+  it('leaves a shell from the flag or env var alone', () => {
+    const { t } = service({ shell: 'bash', pinnedShell: 'bash' });
+    assert.equal(t.setShell('zsh').status, 409);
+    assert.equal(t.setShell('default'), null);
+  });
+
+  it('turns the terminal on once a missing shell is replaced', () => {
+    const { t } = service({ shell: 'fish' });
+    assert.match(t.unavailableReason(), /terminal shell "fish" not found/);
+    assert.equal(t.setShell('zsh'), null);
+    assert.equal(t.unavailableReason(), null);
+    t.shutdown();
   });
 });

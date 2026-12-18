@@ -3363,11 +3363,16 @@ app.post('/api/terminal/pick-folder', async (req, res) => {
   }
 });
 
-// A change to the hub's terminalHost setting reaches only the board page, which relays it here.
-app.post('/api/terminal/options', (req, res) => {
+// A change to the hub's terminalHost or terminalShell setting reaches only the board page, which relays it here.
+app.post('/api/terminal/options', async (req, res) => {
   if (!terminal.authorized(req.get('x-terminal-token'))) return res.status(401).json({ error: 'invalid terminal token' });
-  if (typeof req.body?.conptyDll !== 'boolean') return res.status(400).json({ error: 'conptyDll must be a boolean' });
-  terminal.setConptyDll(req.body.conptyDll);
+  const { conptyDll, shell } = req.body || {};
+  if (conptyDll !== undefined && typeof conptyDll !== 'boolean') return res.status(400).json({ error: 'conptyDll must be a boolean' });
+  if (shell !== undefined) {
+    const refused = await terminal.setShell(shell).catch((e) => ({ status: 503, error: e.message }));
+    if (refused) return res.status(refused.status).json({ error: refused.error });
+  }
+  if (conptyDll !== undefined) terminal.setConptyDll(conptyDll);
   res.status(204).end();
 });
 

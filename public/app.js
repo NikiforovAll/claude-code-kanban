@@ -13306,16 +13306,20 @@ function leaveZenScopeFor(sessionId) {
   if (!session || !inZenScope(session)) applyZen(zenMode, null, null);
 }
 
-let terminalHost = null;
-let sentTerminalHost = null;
+let terminalOptions = {};
+const sentTerminalOptions = {};
+const TERMINAL_OPTION_BODY = {
+  terminalHost: (v) => ({ conptyDll: v === 'bundled' }),
+  terminalShell: (v) => ({ shell: v }),
+};
 
 function applyHubSettings(s) {
   document.documentElement.classList.toggle('sidebar-right', s.sidebarSide === 'right');
   sessionsList.classList.toggle('zen-centered', s.zenCentered === true);
   if (s.zenPattern) sessionsList.dataset.zenPattern = s.zenPattern;
   else delete sessionsList.dataset.zenPattern;
-  terminalHost = s.terminalHost || null;
-  syncTerminalHost();
+  terminalOptions = { terminalHost: s.terminalHost, terminalShell: s.terminalShell };
+  syncTerminalOptions();
   const showCardStatus = s.cardStatus !== false;
   const softLimit = s.contextSoftLimit === 'off' ? 0 : Number(s.contextSoftLimit) || DEFAULT_CONTEXT_SOFT_LIMIT;
   if (showCardStatus !== cardStatus || softLimit !== contextSoftLimit) {
@@ -13325,16 +13329,23 @@ function applyHubSettings(s) {
   }
 }
 
-// The settings can land before /api/config says whether this board has a terminal.
-function syncTerminalHost() {
-  if (!terminalHost || terminalHost === sentTerminalHost || !terminalAvailable()) return;
-  const host = terminalHost;
-  sentTerminalHost = host;
-  terminalFetch('/api/terminal/options', 'POST', { conptyDll: host === 'bundled' })
-    .then((res) => res.ok || Promise.reject())
-    .catch(() => {
-      if (sentTerminalHost === host) sentTerminalHost = null;
-    });
+// The settings can land before /api/config says whether this board has a terminal. The hub saves a
+// setting before the board sees it, so a value the server refuses stays selected there; the toast says why.
+function syncTerminalOptions() {
+  if (!terminalAvailable()) return;
+  for (const [key, value] of Object.entries(terminalOptions)) {
+    if (!value || value === sentTerminalOptions[key]) continue;
+    sentTerminalOptions[key] = value;
+    terminalFetch('/api/terminal/options', 'POST', TERMINAL_OPTION_BODY[key](value))
+      .then(async (res) => {
+        if (res.ok) return;
+        const body = await res.json().catch(() => ({}));
+        showToast(`Terminal setting not changed: ${body.error || res.status}`, 'error');
+      })
+      .catch(() => {
+        if (sentTerminalOptions[key] === value) delete sentTerminalOptions[key];
+      });
+  }
 }
 
 function renderZenState() {
@@ -21467,7 +21478,7 @@ if (urlState.search) {
 getJson('/api/config')
   .then((c) => {
     if (c) appConfig = c;
-    syncTerminalHost();
+    syncTerminalOptions();
     renderHomeKeys();
     if (appConfig.kanbot && footerState.version) renderSidebarFooter(footerState.rl);
   })

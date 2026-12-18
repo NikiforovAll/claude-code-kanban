@@ -57,7 +57,7 @@ CCK_TERMINAL='{"enabled":true,"fontSize":14}' claude-code-kanban
 | Field | Default | What it does |
 |---|---|---|
 | `enabled` | `false` | Turns on the terminal. `--enable-terminal` does the same. |
-| `shell` | Platform default | Shell to run. `--terminal-shell` and `CCK_TERMINAL_SHELL` win over it. |
+| `shell` | Platform default | Shell to run. `--terminal-shell` and `CCK_TERMINAL_SHELL` win over it. In Claude Code Hub, the Kanban setting "Terminal shell" also wins over it, for terminals started after the change; "Default" uses this field. |
 | `maxSessions` | `30` | Most terminals open at the same time. |
 | `fontFamily` | Built-in font | Terminal font. |
 | `fontSize` | `13` | Font size in pixels. |

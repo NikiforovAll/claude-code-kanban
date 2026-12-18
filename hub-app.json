@@ -97,6 +97,21 @@
         { "value": "bundled", "label": "Bundled" }
       ],
       "default": "system"
+    },
+    {
+      "key": "terminalShell",
+      "type": "choice",
+      "label": "Terminal shell",
+      "help": "Default uses terminal.shell in config.json, else the system shell. CCK_TERMINAL_SHELL wins over it. Applies to terminals started after the change.",
+      "options": [
+        { "value": "default", "label": "Default" },
+        { "value": "gitbash", "label": "Git Bash" },
+        { "value": "pwsh", "label": "PowerShell" },
+        { "value": "powershell", "label": "Windows PowerShell" },
+        { "value": "cmd", "label": "Command Prompt" },
+        { "value": "zsh", "label": "zsh" }
+      ],
+      "default": "default"
     }
   ],
   "keys": { "keeps": ["ctrl+alt+1", "ctrl+alt+2", "ctrl+alt+3", "ctrl+alt+4", "ctrl+alt+5", "ctrl+alt+6", "ctrl+alt+7", "ctrl+alt+8", "ctrl+alt+9", "ctrl+alt+n", "ctrl+alt+r", "ctrl+alt+s", "ctrl+alt+shift+s","ctrl+shift+d", "ctrl+shift+k", "ctrl+shift+l", "ctrl+shift+m", "ctrl+shift+p", "ctrl+shift+z"] },
