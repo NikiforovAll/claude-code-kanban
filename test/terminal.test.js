@@ -6,7 +6,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { QUERY_REPLY } = require('../lib/program-status');
-const { createTerminalService, shellArgs, claudeCommand, readTerminalConfig, resolveShell, effectiveShell, claudeArgsFor, parseNewSpec, findPickProcess, ptyEnv } = require('../lib/terminal');
+const { createTerminalService, shellArgs, claudeCommand, readTerminalConfig, resolveShell, effectiveShell, claudeArgsFor, expandFolder, parseNewSpec, findPickProcess, ptyEnv } = require('../lib/terminal');
 
 let WebSocket = null;
 let ptyAvailable = false;
@@ -1446,5 +1446,21 @@ describe('terminal shell setting', () => {
     assert.equal(t.setShell('zsh'), null);
     assert.equal(t.unavailableReason(), null);
     t.shutdown();
+  });
+});
+
+describe('expandFolder', () => {
+  const home = path.resolve(os.tmpdir(), 'home');
+  it('expands a leading ~ to the home folder', () => {
+    assert.equal(expandFolder('~/dev/ai-sdlc', home), path.join(home, 'dev', 'ai-sdlc'));
+    if (path.sep === '\\') assert.equal(expandFolder('~\\dev', home), path.join(home, 'dev'));
+    else assert.equal(expandFolder('~\\dev', home), null);
+    assert.equal(expandFolder(' ~ ', home), home);
+  });
+  it('keeps an absolute path and normalizes it', () => {
+    assert.equal(expandFolder(`${home}/a/`, home), path.join(home, 'a'));
+  });
+  it('refuses a relative, empty or ~user path', () => {
+    for (const dir of ['dev', './dev', '', '  ', '~bob/dev', null, 42]) assert.equal(expandFolder(dir, home), null, String(dir));
   });
 });

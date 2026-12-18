@@ -60,7 +60,7 @@ const {
 const { inlineHtmlAssets, MIME_BY_EXT } = require('./lib/inline-assets');
 const { buildDecision, decisionFileName, isDecisionFile, approvalsFrom, boardRefusal } = require('./lib/approvals');
 const { getClaudeDir, getArgValue, storageNamespace, isDefaultClaudeDir } = require('./lib/claude-dir');
-const { readTerminalConfig, STRIP_ENV } = require('./lib/terminal');
+const { readTerminalConfig, STRIP_ENV, expandFolder } = require('./lib/terminal');
 const { createTerminalClient } = require('./lib/terminal-client');
 const { kanbotOn, kanbotModel, createKanbot, findKanbotApps, readCostServer } = require('./lib/kanbot');
 const { AGENT_ID_RE } = require('./cli');
@@ -3361,6 +3361,15 @@ app.post('/api/terminal/pick-folder', async (req, res) => {
   } finally {
     folderDialogOpen = false;
   }
+});
+
+// A folder typed in the new-session dialog, as the session will run in it: ~ expanded and normalized.
+app.post('/api/terminal/folder', (req, res) => {
+  if (!terminal.authorized(req.get('x-terminal-token'))) return res.status(401).json({ error: 'invalid terminal token' });
+  const dir = expandFolder(req.body?.path);
+  if (!dir) return res.status(400).json({ error: 'Folder: type a full path, such as C:\\work\\app or ~/app.' });
+  if (!isAllowedFolder(dir)) return res.status(404).json({ error: `Folder ${dir} does not exist.` });
+  res.json({ path: dir });
 });
 
 // A change to the hub's terminalHost or terminalShell setting reaches only the board page, which relays it here.

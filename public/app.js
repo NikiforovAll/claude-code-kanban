@@ -20244,6 +20244,7 @@ function initShowCard() {
 const NEW_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$/;
 const NEW_WORKTREE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const NS_MAX_MATCHES = 8;
+const TYPED_FOLDER_RE = /^(~(?=$|[\\/])|[\\/]|[A-Za-z]:[\\/])/;
 const PLUS_SVG =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
 const FOLDER_SVG =
@@ -20259,6 +20260,7 @@ const ns = {
   matches: [],
   idx: -1,
   folder: '',
+  known: false,
   busy: false,
   resume: false,
   images: [],
@@ -20618,7 +20620,7 @@ function openNewSession(folder, resume = false, groupId = null) {
     const projects = list.filter((p) => !p.temp).sort((a, b) => (b.modifiedAt || '').localeCompare(a.modifiedAt || ''));
     ns.projects = projects.map((p) => p.path);
     ns.hidden = hiddenFolders(projects);
-    if (!ns.folder) setNewSessionFolder(input.value, true);
+    if (!ns.known) setNewSessionFolder(input.value, true);
     if (folderListOpen()) renderFolderList();
   });
 }
@@ -20732,14 +20734,14 @@ function hideFolderOption(i) {
   renderFolderList();
 }
 
-// The field holds free text; a folder counts as chosen only when the text is a known project
-// or a folder the dialog returned, because those are the only ones the server accepts.
+// The field holds free text. A known project, a folder the dialog returned, or a typed absolute
+// or ~ path counts as chosen; the server expands ~ and refuses a folder that does not exist.
 // The sidebar's projects count too, so a prefilled folder is usable before /api/projects answers.
 function setNewSessionFolder(value, keepList) {
   const input = document.getElementById('ns-folder');
   input.value = value;
-  const known = knownFolders().includes(value) || sessions.some((s) => !s.placeholder && s.project === value);
-  ns.folder = value && known ? value : '';
+  ns.known = !!value && (knownFolders().includes(value) || sessions.some((s) => !s.placeholder && s.project === value));
+  ns.folder = ns.known ? value : TYPED_FOLDER_RE.test(value.trim()) ? value.trim() : '';
   if (!keepList) closeFolderList();
   renderNewSessionForm();
 }
@@ -20766,7 +20768,7 @@ function renderFolderList() {
   const list = document.getElementById('ns-folder-list');
   const query = input.value.trim();
   const all = suggestedFolders();
-  ns.matches = (query && query !== ns.folder ? rankFolders(all, query) : all).slice(0, NS_MAX_MATCHES);
+  ns.matches = (query && !ns.known ? rankFolders(all, query) : all).slice(0, NS_MAX_MATCHES);
   if (!ns.matches.length) return closeFolderList();
   if (ns.idx >= ns.matches.length) ns.idx = ns.matches.length - 1;
   list.innerHTML = ns.matches
@@ -20900,6 +20902,13 @@ function fieldAfterFolder() {
 async function startNewSession() {
   const v = newSessionValues();
   if (!v.cwd || newSessionProblem(v) || newSessionGroupTarget()?.error || ns.busy) return;
+  if (!ns.known) {
+    setNewSessionBusy(true);
+    const r = await newSessionPost('/api/terminal/folder', { path: v.cwd }, 'Folder check failed');
+    setNewSessionBusy(false);
+    if (r.error) return setNewSessionError(r.error);
+    v.cwd = r.path;
+  }
   const id = crypto.randomUUID();
   if (!ns.resume && ns.images.length) {
     setNewSessionBusy(true);
@@ -21057,12 +21066,12 @@ function initNewSession() {
   const list = document.getElementById('ns-folder-list');
   input.addEventListener('input', () => {
     setNewSessionFolder(input.value, true);
-    if (ns.folder) return closeFolderList();
-    ns.idx = 0;
+    if (ns.known) return closeFolderList();
+    ns.idx = ns.folder ? -1 : 0;
     renderFolderList();
   });
   input.addEventListener('focus', () => {
-    if (!ns.folder) renderFolderList();
+    if (!ns.known) renderFolderList();
   });
   input.addEventListener('click', () => {
     if (!folderListOpen()) renderFolderList();
