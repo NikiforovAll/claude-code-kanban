@@ -13315,6 +13315,7 @@ const TERMINAL_OPTION_BODY = {
 
 function applyHubSettings(s) {
   document.documentElement.classList.toggle('sidebar-right', s.sidebarSide === 'right');
+  scheduleLayout();
   sessionsList.classList.toggle('zen-centered', s.zenCentered === true);
   if (s.zenPattern) sessionsList.dataset.zenPattern = s.zenPattern;
   else delete sessionsList.dataset.zenPattern;
@@ -21588,7 +21589,10 @@ hub.onActive((active) => {
 hub.onStatus(pushTerminalClaims);
 // A hub before SDK 1.12 has no onKeys.
 hub.onKeys?.(pushTerminalClaims);
-hub.onSettings(applyHubSettings);
+hub.onSettings((s) => {
+  applyHubSettings(s);
+  watchLayout();
+});
 hub.handle('session.open', (p) => p.session && openSessionFromOutside(p.session, p.addon));
 hub.handle('session.find', (p) => findSessionFromHub(p));
 hub.handle('session.paste', (p) => pasteFromHub(p));
@@ -21851,6 +21855,40 @@ async function liveFromHub({ session, text, final, submit, cancel }) {
     hold.typed = text;
     if (done && text) typedInBackgroundToast(id);
   } else if (done) showToast((await res.json().catch(() => ({}))).error || `Typing failed (${res.status})`, 'error');
+}
+
+// layout.changed: the hub places its shell drawer over this area. It goes out once a drag or a
+// window resize settles, because each new area resizes the drawer's terminal. The sidebar side
+// moves the area without a resize, so applyHubSettings schedules it too.
+const LAYOUT_SETTLE_MS = 100;
+let layoutObserver = null;
+let layoutTimer = 0;
+let publishedLayout = '';
+
+function publishLayout() {
+  const main = document.querySelector('.main').getBoundingClientRect();
+  if (!main.width || !main.height) return;
+  const content = {
+    left: Math.round(main.left),
+    top: Math.round(main.top),
+    width: Math.round(main.width),
+    height: Math.round(main.height),
+  };
+  const key = JSON.stringify(content);
+  if (key === publishedLayout) return;
+  publishedLayout = key;
+  hub.publish('layout.changed', { content });
+}
+
+function scheduleLayout() {
+  clearTimeout(layoutTimer);
+  layoutTimer = setTimeout(publishLayout, LAYOUT_SETTLE_MS);
+}
+
+function watchLayout() {
+  if (layoutObserver) return;
+  layoutObserver = new ResizeObserver(scheduleLayout);
+  layoutObserver.observe(document.querySelector('.main'));
 }
 
 // session.changed goes out once the switch settles, so arrowing through the list sends one event.
