@@ -6515,6 +6515,9 @@ body.show-resizing iframe {
 .rendered-md ul > li:has(> input[type='checkbox']) {
   list-style: none;
 }
+.rendered-md input[type='checkbox']:enabled {
+  cursor: pointer;
+}
 .rendered-md a {
   color: var(--accent-text);
 }

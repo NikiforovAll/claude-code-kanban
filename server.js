@@ -81,6 +81,7 @@ const { readSettings } = require('./lib/claude-settings');
 const { readGitBranch, sessionGitBranch } = require('./lib/git-branch');
 const { createLinkedDocStore, linkUrl } = require('./lib/linked-docs');
 const { createPaneStore, isOwnOrigin } = require('./lib/panes');
+const { setTask } = require('./lib/md-tasks');
 const { createAddonStore, sampleUrl } = require('./lib/addons');
 const { writeJsonAtomic } = require('./lib/write-json-atomic');
 const { createAddonRunner } = require('./lib/addon-runner');
@@ -4573,6 +4574,24 @@ app.get('/api/panes/:sessionId/:paneId/framing', async (req, res) => {
     res.json({ frameable: await probeFraming(pane.target, ancestors) });
   } catch (error) {
     paneRouteError(res, error, 'GET /api/panes/framing');
+  }
+});
+
+app.post('/api/panes/:sessionId/:paneId/task', async (req, res) => {
+  try {
+    const { sessionId, paneId } = req.params;
+    const { index, count, checked } = req.body || {};
+    const pane = panes.get(sessionId).panes.find((p) => p.id === paneId && p.kind === 'markdown');
+    if (!pane) throw previewError(404, `No markdown pane ${paneId} in session ${sessionId}`, 'no_pane');
+    if (typeof checked !== 'boolean') throw previewError(400, 'checked is required', 'bad_checked');
+    await validatePreviewFile(pane.target);
+    const text = await fs.readFile(pane.target, 'utf8');
+    const next = setTask(text, index, count, checked);
+    if (next === null) throw previewError(409, 'The file changed; the pane reloads', 'stale');
+    if (next !== text) await fs.writeFile(pane.target, next);
+    res.json({ success: true });
+  } catch (error) {
+    paneRouteError(res, error, 'POST /api/panes/task');
   }
 });
 

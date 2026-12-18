@@ -15879,6 +15879,7 @@ async function loadPaneView(sid, pane, view, scroll) {
     const body = appendPaneDoc(view);
     body.parentElement.dataset.path = data.path;
     renderPreviewContent(body, data.path, data.content, data.kind);
+    if (data.kind === 'markdown') enablePaneTasks(body, sid, pane, view);
     attachPaneReview(view, sid, fileReviewOpts(data.path, data.kind, body, null));
     applyPaneLine(view);
     return;
@@ -15962,6 +15963,34 @@ async function loadMessagePaneView(sid, pane, view) {
   attachPaneReview(view, sid, replyReviewOpts(m, body, sid));
 }
 
+const PANE_TASK_QUIET_MS = 2000;
+const paneTaskSaved = { path: null, at: 0 };
+
+// The server counts the items again, so a file that changed under the pane is not written.
+function enablePaneTasks(body, sid, pane, view) {
+  const boxes = [...body.querySelectorAll('input[data-task]')];
+  if (!boxes.length) return;
+  for (const box of boxes) box.disabled = false;
+  body.addEventListener('change', async (e) => {
+    const box = e.target;
+    const index = boxes.indexOf(box);
+    if (index < 0) return;
+    const res = await paneRequest('POST', `/api/panes/${sid}/${pane.id}/task`, {
+      index,
+      count: boxes.length,
+      checked: box.checked,
+    });
+    if (!res.error) {
+      paneTaskSaved.path = pane.target;
+      paneTaskSaved.at = Date.now();
+      return;
+    }
+    box.checked = !box.checked;
+    showToast(res.error, 'error');
+    if (res.code === 'stale') reloadPaneView(sid, pane, view);
+  });
+}
+
 function onPaneFileChanged(filePath) {
   for (const [key, view] of paneFrames) {
     const [sid, paneId] = key.split('/');
@@ -15977,6 +16006,7 @@ let paneUpdatedToastTimer = 0;
 // An editor save can fire several change events, so one toast follows the last reload.
 async function autoReloadPaneView(sid, pane, view) {
   if (!(await reloadPaneView(sid, pane, view))) return;
+  if (paneTaskSaved.path === pane.target && Date.now() - paneTaskSaved.at < PANE_TASK_QUIET_MS) return;
   clearTimeout(paneUpdatedToastTimer);
   paneUpdatedToastTimer = setTimeout(() => {
     if (!document.getElementById('toast').classList.contains('has-action')) showToast('Pane updated', 'info');
@@ -21369,6 +21399,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const copy = `<button type="button" class="md-quote-copy" data-copy="${escapeHtml(token.text.trim())}" title="Copy quote" aria-label="Copy quote">${ICON_COPY}</button>`;
       return `<blockquote class="md-quote">${copy}\n${this.parser.parse(token.tokens)}</blockquote>\n`;
     };
+    renderer.checkbox = ({ checked }) => `<input data-task${checked ? ' checked' : ''} disabled type="checkbox">`;
     if (typeof hljs !== 'undefined') {
       renderer.code = ({ text, lang }) => {
         if (lang === 'mermaid') {
