@@ -142,3 +142,30 @@ describe('kanbot', () => {
     assert.ok(c.isOwnSession(B));
   });
 });
+
+describe('kanbot placeholder', () => {
+  const vm = require('node:vm');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
+  const fn = (name) => new RegExp(`^(async )?function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(src)[0];
+
+  it('restoring terminals after a reload makes no placeholder for Kanbot', async () => {
+    const rows = [
+      { id: 'k', mode: 'new', name: 'kanbot', cwd: '/c/kanbot', kanbot: true, startedAt: 1 },
+      { id: 'n', mode: 'new', name: 'x', cwd: '/c/x', startedAt: 2 },
+      { id: 's', mode: 'shell', pane: true, startedAt: 3 },
+    ];
+    const ctx = {
+      Promise,
+      newSpecs: new Map(),
+      dispatchSpecs: new Map(),
+      revealedPlaceholderIds: new Set(),
+      document: { getElementById: () => ({}) },
+      terminalAvailable: () => true,
+      loadTerminals: async () => rows,
+      loadDispatches: async () => {},
+    };
+    vm.runInNewContext(`${fn('specFromTerminal')}\n${fn('restorePendingSessions')}\nthis.run = restorePendingSessions;`, ctx);
+    await ctx.run();
+    assert.deepEqual([...ctx.newSpecs.keys()], ['n']);
+  });
+});

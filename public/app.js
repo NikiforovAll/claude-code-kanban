@@ -18543,6 +18543,7 @@ window.addEventListener('message', (e) => {
   if (m.socketId !== kanbotState.socketId) return;
   if (t === 'ws') {
     if (m.msg?.t === 'ready') setKanbotAttached(true);
+    else if (m.msg?.t === 'rekey' && typeof m.msg.id === 'string') kanbotState.ptyId = m.msg.id;
     else if (m.msg?.t === 'exit') {
       setKanbotAttached(false);
       kanbotState.ended = true;
@@ -20427,7 +20428,8 @@ async function restorePendingSessions() {
   await loadDispatches();
   try {
     for (const t of terminals ? await terminals : []) {
-      if ((t.mode !== 'new' && t.mode !== 'pick') || newSpecs.has(t.id) || dispatchSpecs.has(t.id)) continue;
+      if (t.kanbot || (t.mode !== 'new' && t.mode !== 'pick') || newSpecs.has(t.id) || dispatchSpecs.has(t.id))
+        continue;
       newSpecs.set(t.id, specFromTerminal(t));
     }
   } catch (_) {}

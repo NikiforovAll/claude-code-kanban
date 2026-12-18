@@ -3329,6 +3329,10 @@ const terminal = createTerminalClient({
     if (dispatched.get(id)) broadcast({ type: 'dispatch-update' });
   },
   onRekey: (from, to) => {
+    if (from === kanbot.ptyId) {
+      kanbot.ptyId = to;
+      kanbot.own(to);
+    }
     const moved = dispatched.move(from, to);
     if (forks.move(from, to) || moved) broadcast({ type: 'dispatch-update' });
   },
