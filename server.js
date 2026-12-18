@@ -3273,6 +3273,8 @@ function isAllowedFolder(dir) {
 function resolveSessionFolder(id) {
   const shell = panes.shellPane(id);
   if (shell) return shell.cwd || null;
+  // The board's shell drawer names a session's shell with the session id at UUID version 8.
+  if (typeof id === 'string' && id[14] === '8') id = `${id.slice(0, 14)}4${id.slice(15)}`;
   if (lastMetadataRefresh || !isSafeId(id)) {
     const meta = loadSessionMetadata()[id];
     return meta ? meta.project || meta.cwd || null : null;

@@ -7922,6 +7922,8 @@ const SHORTCUT_TABS = [
           { keys: ['Ctrl', 'Alt', 'R'], combo: true, hubMod: true, label: 'Resume session (claude -r)' },
           { keys: ['Ctrl', 'Alt', 'S'], combo: true, hubMod: true, label: 'Swap to previous session' },
           { keys: ['Ctrl', 'Alt', 'Shift', 'S'], combo: true, hubMod: true, label: 'Next session that needs you' },
+          { keys: ['Ctrl', 'Alt', 'T'], combo: true, hubMod: true, label: 'Shell drawer in the session folder' },
+          { keys: ['Ctrl', 'Alt', 'Shift', 'T'], combo: true, hubMod: true, label: 'Shell drawer, no session' },
           { keys: ['Shift', 'C'], combo: true, label: 'Copy session id', cmd: 'session.copyId' },
           { keys: ['Ctrl', 'Shift', 'C'], combo: true, label: 'Copy session name (SendMessage address)' },
         ],
@@ -13315,7 +13317,6 @@ const TERMINAL_OPTION_BODY = {
 
 function applyHubSettings(s) {
   document.documentElement.classList.toggle('sidebar-right', s.sidebarSide === 'right');
-  scheduleLayout();
   sessionsList.classList.toggle('zen-centered', s.zenCentered === true);
   if (s.zenPattern) sessionsList.dataset.zenPattern = s.zenPattern;
   else delete sessionsList.dataset.zenPattern;
@@ -15557,6 +15558,7 @@ const PANE_ICONS = {
 const paneFrames = new Map();
 // Entries go with their view, in mountPane's eviction and unmountPane.
 const shellFrames = new Map();
+const shellDrawer = { frame: null, back: null };
 const paneReviews = new WeakMap();
 // Off-screen views whose file changed; they reload when shown.
 const stalePaneViews = new WeakSet();
@@ -17242,10 +17244,17 @@ function terminalShortcut(e, probe = false) {
   // Ctrl+_ is Claude Code's undo, so the zoom keys leave it to the terminal. An open ask card,
   // which sits in the terminal pane, takes them for its own text zoom.
   const zoom = e.key === '_' ? undefined : zoomDelta(e);
-  if (zoom !== undefined && termFrame.inited && (probe || (terminalPaneFocused() && !isAskOnScreen()))) {
+  if (
+    zoom !== undefined &&
+    (termFrame.inited || shellDrawer.frame) &&
+    (probe || (terminalPaneFocused() && !isAskOnScreen()) || shellDrawerFocused())
+  ) {
     return () => adjustTerminalFontSize(Math.sign(zoom));
   }
   if (ctrlAlt && e.code === 'KeyS') return swapToPreviousSession;
+  if ((ctrlAlt || ctrlAltShift) && e.code === 'KeyT' && terminalAvailable()) {
+    return () => toggleShellDrawer(!e.shiftKey);
+  }
   if (ctrlAltShift && e.code === 'KeyS') return nextNeedsYou;
   if (matchKey(e, 'KeyR') && terminalConnectSlow() && wantsTerminal() && !inPageField(e)) return reconnectTerminal;
   // Cancelling the default also stops Chrome's system print dialog, which this page has no use for.
@@ -17266,6 +17275,7 @@ function terminalShortcut(e, probe = false) {
     return () => stepDockRail(e.code === 'ArrowDown' ? 1 : -1);
   }
   if (e.code !== 'Backquote' || e.metaKey) return null;
+  if (e.ctrlKey && !e.altKey && !e.shiftKey && shellDrawerFocused()) return leaveShellDrawer;
   if (ctrlAlt) return toggleShowFocus;
   if (e.ctrlKey && !e.altKey) return e.shiftKey ? openTerminalManager : toggleTerminal;
   if (e.altKey && !e.ctrlKey && !e.shiftKey) return toggleTerminalFocus;
@@ -17358,6 +17368,7 @@ function syncTerminal() {
   // A focused frame keeps the keys after its pane hides, and then the board never sees them.
   if (!on && document.getElementById('terminal-pane').contains(document.activeElement)) document.activeElement.blur();
   const arrived = viewMode === 'session' ? currentSessionId : null;
+  if (shellDrawer.frame?.session && shellDrawer.frame.session !== arrived) hideShellDrawer();
   const view = `${arrived}:${on}`;
   // Only on a change of session or terminal state, so a panel opened by hand over the terminal stays.
   if (view !== termState.syncedView) {
@@ -17446,6 +17457,18 @@ function focusTerminalPane() {
   }
   // After a page load the frame may still be loading; its socket's ready takes the focus then.
   else termState.focusNext = true;
+}
+
+// Where the focus goes back to when an overlay that took it hides. A frame keeps the keys after it
+// hides, so the focus leaves it first.
+function focusOrigin() {
+  return terminalPaneFocused() ? 'terminal' : document.activeElement;
+}
+
+function returnFocusTo(origin) {
+  document.activeElement.blur();
+  if (origin === 'terminal') focusTerminalPane();
+  else if (origin?.isConnected) origin.focus();
 }
 
 function leaveTerminalPane() {
@@ -18469,16 +18492,10 @@ function toggleKanbot(force, layout) {
     setKanbotAttached(false);
     const back = kanbotState.returnFocus;
     kanbotState.returnFocus = null;
-    if (hadFocus) {
-      document.activeElement.blur();
-      if (back === 'terminal') focusTerminalPane();
-      else if (back?.isConnected) back.focus();
-    }
+    if (hadFocus) returnFocusTo(back);
     return;
   }
-  if (!wasShown && !kanbotFocused()) {
-    kanbotState.returnFocus = terminalPaneFocused() ? 'terminal' : document.activeElement;
-  }
+  if (!wasShown && !kanbotFocused()) kanbotState.returnFocus = focusOrigin();
   kanbotState.frame?.focus();
   if (!kanbotState.frame) {
     const { el: frame, origin } = createTerminalFrame('kanbot-frame', 'Kanbot');
@@ -18587,10 +18604,16 @@ function loadShellPaneView(pane, view) {
     );
     return;
   }
-  const { el, origin } = createTerminalFrame('pane-frame pane-shell-frame', pane.title);
+  addShellFrame(view, 'pane-frame pane-shell-frame', pane.title, pane.target);
+}
+
+function addShellFrame(parent, className, title, ptyId) {
+  const { el, origin } = createTerminalFrame(className, title);
   const post = (t, data) => el.contentWindow?.postMessage({ ...data, type: TERMINAL_MSG + t }, origin);
-  shellFrames.set(el, { el, origin, post, ptyId: pane.target, inited: false, socketId: 0, ended: false, retries: 0 });
-  view.appendChild(el);
+  const s = { el, origin, post, ptyId, inited: false, socketId: 0, ended: false, retries: 0 };
+  shellFrames.set(el, s);
+  parent.appendChild(el);
+  return s;
 }
 
 function openShellFrame(s) {
@@ -18653,7 +18676,7 @@ window.addEventListener('message', (e) => {
   if (t === 'term') {
     s.inited = true;
     pushTerminalClaims();
-    openShellFrame(s);
+    if (s.ptyId) openShellFrame(s);
     if (document.activeElement === el) s.post('focus');
     return;
   }
@@ -18674,6 +18697,7 @@ window.addEventListener('message', (e) => {
     if (m.msg?.t === 'ready') s.retries = 0;
     else if (m.msg?.t === 'exit') {
       s.ended = true;
+      if (s === shellDrawer.frame) return dropShellDrawer();
       const clean = m.msg.code === 0 || m.msg.ended;
       setShellCard(
         el,
@@ -18687,10 +18711,12 @@ window.addEventListener('message', (e) => {
         refreshTerminalToken().then((ok) => ok && el.isConnected && openShellFrame(s));
         return;
       }
+      if (s === shellDrawer.frame) return dropShellDrawer(m.msg.msg || 'The shell did not start');
       setShellCard(el, 'The shell did not start', m.msg.msg || 'Terminal error', 'Try again');
     }
   } else if (t === 'close' && !s.ended && el.isConnected) {
     if (s.retries++ < SHELL_RETRIES) setTimeout(() => el.isConnected && !s.ended && openShellFrame(s), SHELL_RETRY_MS);
+    else if (s === shellDrawer.frame) dropShellDrawer('Lost the connection to the shell');
     else setShellCard(el, 'Lost the connection to the shell', 'The shell may still run on the board.', 'Reconnect');
   }
 });
@@ -18704,6 +18730,107 @@ paneViews.addEventListener('click', (e) => {
   openShellFrame(s);
   focusPaneTarget(el);
 });
+
+//#endregion
+
+//#region SHELL_DRAWER
+// A shell over the board: Ctrl+Alt+T for the open session's, in its folder and under the session
+// header, and Ctrl+Alt+Shift+T for one that belongs to no session, in the home folder and over the
+// header. One frame serves both, and a key for the other shell attaches it to that PTY. Hiding keeps
+// the frame and its socket; `exit` drops them.
+const SHELL_DRAWER_KEY = 'shellDrawerPty';
+const SHELL_DRAWER_USED_KEY = 'shellDrawerUsed';
+
+function shellDrawerEl() {
+  return document.getElementById('shell-drawer');
+}
+
+function shellDrawerFocused() {
+  return !!shellDrawer.frame && document.activeElement === shellDrawer.frame.el;
+}
+
+// A session id is a version 4 UUID. The same id with version 8 names the session's shell, and the
+// server starts it in the session's folder (`resolveSessionFolder`), so nothing stores the id.
+function shellDrawerTarget(forSession) {
+  if (!forSession) {
+    let id = store.getItem(SHELL_DRAWER_KEY);
+    if (!id) {
+      id = crypto.randomUUID();
+      store.setItem(SHELL_DRAWER_KEY, id);
+    }
+    return { id };
+  }
+  const sid = viewMode === 'session' ? currentSessionId : null;
+  if (!sid || !SESSION_UUID_RE.test(sid) || !getSessionBaseDir(sid)) return null;
+  return { id: `${sid.slice(0, 14)}8${sid.slice(15)}`, session: sid };
+}
+
+function placeShellDrawer(session) {
+  const el = shellDrawerEl();
+  const header = session && document.querySelector('#session-view .view-header');
+  const top = header ? header.getBoundingClientRect().bottom - el.parentElement.getBoundingClientRect().top : 0;
+  el.style.top = `${Math.round(top)}px`;
+  el.classList.toggle('global', !session);
+}
+
+function mountShellDrawer() {
+  shellDrawer.frame = addShellFrame(shellDrawerEl(), 'shell-drawer-frame', 'Shell', null);
+  return shellDrawer.frame;
+}
+
+function toggleShellDrawer(forSession) {
+  const target = shellDrawerTarget(forSession);
+  if (!target) return showToast('Open a session that has a folder to use its shell', 'error');
+  const el = shellDrawerEl();
+  if (!el.hidden && shellDrawer.frame.ptyId === target.id) return hideShellDrawer();
+  if (el.hidden) shellDrawer.back = focusOrigin();
+  const s = shellDrawer.frame ?? mountShellDrawer();
+  placeShellDrawer(target.session);
+  el.hidden = false;
+  s.session = target.session;
+  if (s.ptyId !== target.id) {
+    s.ptyId = target.id;
+    s.retries = 0;
+    if (s.inited) openShellFrame(s);
+  }
+  store.setItem(SHELL_DRAWER_USED_KEY, '1');
+  s.el.focus();
+  s.post('refresh');
+  s.post('focus');
+}
+
+function hideShellDrawer() {
+  const el = shellDrawerEl();
+  if (el.hidden) return;
+  const hadFocus = shellDrawerFocused();
+  el.hidden = true;
+  const back = shellDrawer.back;
+  shellDrawer.back = null;
+  if (hadFocus) returnFocusTo(back);
+}
+
+// Ctrl+` in the drawer goes to Claude's terminal, wherever the focus was before.
+function leaveShellDrawer() {
+  if (wantsTerminal()) shellDrawer.back = 'terminal';
+  hideShellDrawer();
+}
+
+function dropShellDrawer(error) {
+  hideShellDrawer();
+  const s = shellDrawer.frame;
+  if (!s) return;
+  shellFrames.delete(s.el);
+  s.el.remove();
+  shellDrawer.frame = null;
+  pushTerminalClaims();
+  if (error) showToast(error, 'error');
+}
+
+// A board whose drawer was used before loads the frame early, without a socket or a shell, so the
+// first press only has to attach.
+function prewarmShellDrawer() {
+  if (!shellDrawer.frame && terminalAvailable() && store.getItem(SHELL_DRAWER_USED_KEY)) mountShellDrawer();
+}
 
 //#endregion
 
@@ -21502,6 +21629,7 @@ getJson('/api/config')
     ),
   )
   .then(async () => {
+    requestIdleCallback(prewarmShellDrawer);
     const focusZoneBeforeReload = tabStore.getItem(FOCUS_ZONE_KEY);
     if (urlState.projectView) {
       try {
@@ -21589,10 +21717,7 @@ hub.onActive((active) => {
 hub.onStatus(pushTerminalClaims);
 // A hub before SDK 1.12 has no onKeys.
 hub.onKeys?.(pushTerminalClaims);
-hub.onSettings((s) => {
-  applyHubSettings(s);
-  watchLayout();
-});
+hub.onSettings(applyHubSettings);
 hub.handle('session.open', (p) => p.session && openSessionFromOutside(p.session, p.addon));
 hub.handle('session.find', (p) => findSessionFromHub(p));
 hub.handle('session.paste', (p) => pasteFromHub(p));
@@ -21855,40 +21980,6 @@ async function liveFromHub({ session, text, final, submit, cancel }) {
     hold.typed = text;
     if (done && text) typedInBackgroundToast(id);
   } else if (done) showToast((await res.json().catch(() => ({}))).error || `Typing failed (${res.status})`, 'error');
-}
-
-// layout.changed: the hub places its shell drawer over this area. It goes out once a drag or a
-// window resize settles, because each new area resizes the drawer's terminal. The sidebar side
-// moves the area without a resize, so applyHubSettings schedules it too.
-const LAYOUT_SETTLE_MS = 100;
-let layoutObserver = null;
-let layoutTimer = 0;
-let publishedLayout = '';
-
-function publishLayout() {
-  const main = document.querySelector('.main').getBoundingClientRect();
-  if (!main.width || !main.height) return;
-  const content = {
-    left: Math.round(main.left),
-    top: Math.round(main.top),
-    width: Math.round(main.width),
-    height: Math.round(main.height),
-  };
-  const key = JSON.stringify(content);
-  if (key === publishedLayout) return;
-  publishedLayout = key;
-  hub.publish('layout.changed', { content });
-}
-
-function scheduleLayout() {
-  clearTimeout(layoutTimer);
-  layoutTimer = setTimeout(publishLayout, LAYOUT_SETTLE_MS);
-}
-
-function watchLayout() {
-  if (layoutObserver) return;
-  layoutObserver = new ResizeObserver(scheduleLayout);
-  layoutObserver.observe(document.querySelector('.main'));
 }
 
 // session.changed goes out once the switch settles, so arrowing through the list sends one event.

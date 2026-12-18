@@ -27,7 +27,7 @@ async function loadShim({ enabled = true, costUrl = null, marketplaceUrl = null,
     URL,
     URLSearchParams,
     console,
-    document: { readyState: 'complete', addEventListener: on, getElementById: () => null, querySelector: () => null, body },
+    document: { readyState: 'complete', addEventListener: on, getElementById: () => null, body },
     addEventListener: on,
     fetch: async () => ({ json: async () => ({ enabled, url: enabled ? HUB : null }) }),
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
@@ -53,9 +53,6 @@ async function loadShim({ enabled = true, costUrl = null, marketplaceUrl = null,
       calls.push(['toggle', light ? 'light' : 'dark']);
     },
     MutationObserver: class {
-      observe() {}
-    },
-    ResizeObserver: class {
       observe() {}
     },
   });

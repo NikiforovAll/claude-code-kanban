@@ -1695,6 +1695,36 @@ body.booting .boot-splash {
   gap: 6px;
 }
 
+/* #region SHELL_DRAWER */
+.shell-drawer {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  padding: 10px 4px 8px 14px;
+  background: var(--bg-deep);
+  border-top: 1px solid var(--border);
+  animation: show-in 0.1s ease-out;
+}
+
+.shell-drawer.global {
+  border-top: 2px solid var(--accent);
+}
+
+.shell-drawer-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-drawer {
+    animation: none;
+  }
+}
+
+/* #endregion */
+
 /* #region KANBOT */
 .sidebar-footer .footer-kanbot {
   display: inline-flex;
@@ -1876,6 +1906,7 @@ body.booting .boot-splash {
 
 /* #region MAIN */
 .main {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
