@@ -7774,6 +7774,47 @@ function confirmModal({ title, message, okLabel, chip, items, steps, warn }) {
   });
 }
 
+// Set while #name-modal is open: true submits the field, false cancels.
+let closeNameModal = null;
+
+// The global key handler skips text fields, so the field handles its own Enter and Esc.
+// biome-ignore lint/correctness/noUnusedVariables: used in HTML
+function nameModalKey(e) {
+  if (e.key !== 'Enter' && e.key !== 'Escape') return;
+  e.preventDefault();
+  e.stopPropagation();
+  closeNameModal?.(e.key === 'Enter');
+}
+
+// Resolves with the trimmed name, or null on cancel. validate returns an error line or ''.
+function nameModal({ title, message, okLabel, validate, returnFocus = focusOrigin() }) {
+  const modal = document.getElementById('name-modal');
+  document.getElementById('name-modal-title').textContent = title;
+  document.getElementById('name-modal-message').textContent = message;
+  document.getElementById('name-modal-ok').textContent = okLabel;
+  const input = document.getElementById('name-modal-input');
+  input.value = '';
+  setFormError('name-modal-error', '');
+  modal.classList.add('visible');
+  input.focus();
+
+  return new Promise((resolve) => {
+    closeNameModal = (submit) => {
+      const name = input.value.trim();
+      const problem = submit && validate(name);
+      if (problem) {
+        setFormError('name-modal-error', problem);
+        input.focus();
+        return;
+      }
+      modal.classList.remove('visible');
+      closeNameModal = null;
+      if (!submit) returnFocusTo(returnFocus);
+      resolve(submit ? name : null);
+    };
+  });
+}
+
 async function deleteTask(taskId, sessionId) {
   const task = currentTasks.find((t) => t.id === taskId);
   if (!task) return;
@@ -9172,6 +9213,8 @@ function dismissContextSession() {
 }
 
 const MODAL_ESC_PRIORITY = [
+  'name-modal',
+  'confirm-modal',
   'preview-modal',
   'msg-detail-modal',
   'tool-stats-modal',
@@ -9199,6 +9242,7 @@ const MODAL_CLOSERS = {
   'new-session-modal': () => closeNewSession(),
   'task-modal': () => closeTaskDialog(),
   'confirm-modal': () => closeConfirmModal?.(false),
+  'name-modal': () => closeNameModal?.(false),
   'pane-pop': () => closePanePop(),
 };
 
@@ -14187,6 +14231,12 @@ const SP_COMMANDS = [
     run: (s) => forkSession(s.id),
   },
   {
+    id: 'session.forkNamed',
+    title: 'Fork session with name…',
+    when: (s) => !!s && !!forkableSession(s.id),
+    run: (s, opts) => forkSessionWithName(s.id, opts),
+  },
+  {
     id: 'board.deleteCompleted',
     title: 'Delete completed tasks',
     when: (s) => !!s && s.id === paneSessionId() && currentTasks.some((t) => t.status === 'completed'),
@@ -14500,8 +14550,10 @@ async function spOpen(idx) {
   if (spCommandMode) {
     const command = spRows[idx];
     if (!command) return;
-    closeSessionPicker();
-    command.run(spTarget);
+    const back = spFromTerminal && wantsTerminal() ? 'terminal' : null;
+    closeSessionPicker({ refocus: false });
+    command.run(spTarget, { returnFocus: back });
+    if (back && !isAnyModalOpen()) focusTerminalPane();
     return;
   }
   const session = spRows[idx];
@@ -21099,13 +21151,30 @@ function forkableSession(id) {
 }
 
 // The fork gets its own id up front, so it runs as a new session and needs no rekey.
-function forkSession(parentId) {
+function forkSession(parentId, name) {
   const parent = forkableSession(parentId);
   if (!parent) return;
   const id = crypto.randomUUID();
-  newSpecs.set(id, { cwd: parent.project, forkOf: parentId, mode: 'new', startedAt: Date.now() });
+  newSpecs.set(id, {
+    cwd: parent.project,
+    forkOf: parentId,
+    mode: 'new',
+    startedAt: Date.now(),
+    name,
+  });
   setTerminalMode(id, true);
   openPlaceholder(id);
+}
+
+async function forkSessionWithName(parentId, { returnFocus } = {}) {
+  const name = await nameModal({
+    title: 'Fork session',
+    message: `${forkLabel(parentId)}: give the new session a name.`,
+    okLabel: 'Fork',
+    validate: (v) => (v ? newSessionProblem({ name: v }) : 'Enter a name.'),
+    returnFocus,
+  });
+  if (name) forkSession(parentId, name);
 }
 
 async function startNewSessionInBackground(id, v) {

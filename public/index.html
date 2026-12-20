@@ -595,6 +595,26 @@
     </div>
   </div>
 
+  <div id="name-modal" class="modal-overlay" onclick="closeNameModal?.(false)">
+    <div class="modal modal-sm confirm-dialog" onclick="event.stopPropagation()" role="dialog" aria-labelledby="name-modal-title">
+      <div class="modal-body confirm-body">
+        <div>
+          <h3 id="name-modal-title" class="confirm-title"></h3>
+          <p id="name-modal-message" class="confirm-message"></p>
+        </div>
+        <input type="text" id="name-modal-input" class="form-input" placeholder="Name" onkeydown="nameModalKey(event)" oninput="setFormError('name-modal-error', '')" maxlength="80" autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true" spellcheck="false" aria-labelledby="name-modal-title">
+        <div id="name-modal-error" class="ns-error" hidden></div>
+      </div>
+      <div class="modal-footer confirm-footer">
+        <span class="confirm-hint"><span><kbd>Enter</kbd> confirm</span><span><kbd>Esc</kbd> cancel</span></span>
+        <div class="confirm-buttons">
+          <button class="btn btn-secondary" onclick="closeNameModal?.(false)">Cancel</button>
+          <button id="name-modal-ok" class="btn btn-primary" onclick="closeNameModal?.(true)"></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Team Info Modal -->
   <div id="team-modal" class="modal-overlay" onclick="closeTeamModal()">
     <div class="modal" onclick="event.stopPropagation()">

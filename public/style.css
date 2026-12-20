@@ -9259,7 +9259,8 @@ body.light .msg-assistant .msg-text {
 }
 
 /* #region CONFIRM_DIALOG */
-#confirm-modal {
+#confirm-modal,
+#name-modal {
   z-index: 10001;
 }
 
