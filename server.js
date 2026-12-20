@@ -59,6 +59,7 @@ const {
   readLines
 } = require('./lib/parsers');
 const { inlineHtmlAssets, MIME_BY_EXT } = require('./lib/inline-assets');
+const previewAssets = require('./lib/preview-assets').createPreviewAssets();
 const { buildDecision, decisionFileName, isDecisionFile, approvalsFrom, boardRefusal } = require('./lib/approvals');
 const { getClaudeDir, getArgValue, storageNamespace, isDefaultClaudeDir } = require('./lib/claude-dir');
 const { readTerminalConfig, STRIP_ENV, expandFolder } = require('./lib/terminal');
@@ -4313,7 +4314,7 @@ app.get('/api/preview', async (req, res) => {
   if (!abs) return res.status(400).json({ error: 'path is required' });
   try {
     const { content, kind } = await readPreviewFile(abs);
-    res.json({ path: abs, exists: true, content, kind });
+    res.json({ path: abs, exists: true, content, kind, assetBase: kind === 'html' ? previewAssets.baseFor(abs) : undefined });
   } catch (error) {
     // Reported the way /api/file/resolve reports it: a relative link inside a rendered
     // document is followed without knowing the target is there, so a link to a deleted
@@ -4327,6 +4328,8 @@ app.get('/api/preview', async (req, res) => {
     res.status(error.status || 500).json({ error: error.message || 'Preview failed' });
   }
 });
+
+previewAssets.mount(app);
 
 app.get('/api/preview/image', async (req, res) => {
   const abs = resolvePreviewPath(req.query.path, req.query.base);

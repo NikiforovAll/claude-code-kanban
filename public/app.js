@@ -10705,11 +10705,11 @@ function createPreviewFrame(className, srcdoc, sandbox = 'allow-scripts allow-po
   return frame;
 }
 
-function renderHtmlPreview(bodyEl, content) {
+function renderHtmlPreview(bodyEl, content, assetBase) {
   bodyEl.innerHTML = '';
   // After the document's end the parser still adds the script to <body>, and it runs after
   // the page's own scripts.
-  bodyEl.appendChild(createPreviewFrame('preview-html-frame themed-frame', themedSrcdoc(content)));
+  bodyEl.appendChild(createPreviewFrame('preview-html-frame themed-frame', themedSrcdoc(content, assetBase)));
 }
 
 function isAbsolutePath(p) {
@@ -10810,7 +10810,7 @@ function localImageUrl(src, base) {
   return `/api/preview/image?${new URLSearchParams({ path: p, base })}`;
 }
 
-function openPreviewModal(filePath, content, kind, sessionId) {
+function openPreviewModal(filePath, content, kind, sessionId, assetBase) {
   document.getElementById('preview-task').hidden = true;
   currentPreviewPath = filePath;
   currentPreviewContent = kind === 'image' ? null : content;
@@ -10822,7 +10822,7 @@ function openPreviewModal(filePath, content, kind, sessionId) {
   const isHtml = kind === 'html';
   document.querySelector('#preview-modal .modal').classList.toggle('preview-html', isHtml);
   bindPreviewRelativeLinks(bodyEl);
-  if (isHtml) renderHtmlPreview(bodyEl, content);
+  if (isHtml) renderHtmlPreview(bodyEl, content, assetBase);
   else renderPreviewContent(bodyEl, filePath, content, kind);
   document.getElementById('preview-modal-meta').textContent = filePath;
   document.getElementById('preview-modal').classList.add('visible');
@@ -10969,7 +10969,7 @@ async function openPreviewByPath(
       else showToast('Nothing to preview in this file');
       return;
     }
-    openPreviewModal(data.path, data.content, data.kind, sessionId);
+    openPreviewModal(data.path, data.content, data.kind, sessionId, data.assetBase);
     return true;
   } catch {
     showToast('Failed to load preview', 'error');
@@ -15865,7 +15865,7 @@ async function loadPaneView(sid, pane, view, scroll) {
     // A show card's own zoom follows the text zoom (showBridge), so its frame is not .modal-zoomable.
     const [cls, doc] = pane.show
       ? ['pane-frame show-pane-frame', showSrcdoc(data.content, scroll?.y, modalZoom)]
-      : ['pane-frame modal-zoomable themed-frame', themedSrcdoc(data.content)];
+      : ['pane-frame modal-zoomable themed-frame', themedSrcdoc(data.content, data.assetBase)];
     const frame = createPreviewFrame(cls, doc);
     frame.title = pane.title;
     // Focus given before the document loads stays on the frame element, out of the document's keys.
@@ -19570,9 +19570,11 @@ function showSrcdoc(content, restoreY, textZoom, extraHead = '') {
 }
 
 // An HTML file preview gets only the tokens, first in its head: its own :root rules win, and
-// a page that declares its defaults in :where(:root) follows the board theme.
-function themedSrcdoc(content) {
-  const head = `<style id="cck-tokens">:root{${showTokenCss()}}${FRAME_SCROLLBAR_CSS}</style>`;
+// a page that declares its defaults in :where(:root) follows the board theme. The base is for
+// a relative URL the page builds in script, which the server's inlining cannot see.
+function themedSrcdoc(content, assetBase) {
+  const base = assetBase ? `<base href="${escapeHtml(assetBase)}">` : '';
+  const head = `${base}<style id="cck-tokens">:root{${showTokenCss()}}${FRAME_SCROLLBAR_CSS}</style>`;
   return withHeadFirst(content, head) + THEME_BRIDGE_TAG + REVIEW_BRIDGE_TAG;
 }
 
