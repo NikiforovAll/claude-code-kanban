@@ -577,6 +577,57 @@ function fuzzyMatch(text, query) {
   return false;
 }
 
+// Like VS Code's command palette: every query word must match, in any order, either as a
+// substring or as letters in order that start at a word start ("fswn" → "Fork Session With Name").
+// Returns null or { score, hits } where hits are the matched character indexes, for highlighting.
+function fuzzyScore(text, query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return { score: 0, hits: [] };
+  if (!text) return null;
+  const t = text.toLowerCase();
+  const isStart = (i) =>
+    i === 0 ||
+    /[\s\-_/.\\:(]/.test(t[i - 1]) ||
+    (text[i - 1] === text[i - 1].toLowerCase() && text[i] !== text[i].toLowerCase());
+  const find = (s, from) => {
+    const first = t.indexOf(s, from);
+    for (let i = first; i !== -1; i = t.indexOf(s, i + 1)) if (isStart(i)) return i;
+    return first;
+  };
+  const hits = new Set();
+  let score = 0;
+  for (const word of words) {
+    const at = find(word, 0);
+    if (at !== -1) {
+      score += word.length * 4 + (at === 0 ? 30 : isStart(at) ? 20 : 0);
+      for (let k = 0; k < word.length; k++) hits.add(at + k);
+      continue;
+    }
+    let prev = -1;
+    for (const ch of word) {
+      const j = find(ch, prev + 1);
+      if (j === -1 || (prev === -1 && !isStart(j))) return null;
+      score += isStart(j) ? 3 : prev !== -1 && j === prev + 1 ? 2 : 1;
+      hits.add(j);
+      prev = j;
+    }
+  }
+  return { score, hits: [...hits].sort((a, b) => a - b) };
+}
+
+function highlightHits(text, hits) {
+  let html = '';
+  let from = 0;
+  for (let n = 0; n < hits.length; ) {
+    const a = hits[n];
+    let b = a + 1;
+    while (hits[++n] === b) b++;
+    html += `${escapeHtml(text.slice(from, a))}<mark>${escapeHtml(text.slice(a, b))}</mark>`;
+    from = b;
+  }
+  return html + escapeHtml(text.slice(from));
+}
+
 //#endregion
 
 //#region SESSION_ACTIVITY
@@ -14445,18 +14496,21 @@ function spPinHtml(session) {
 
 function renderPickerCommands(list, query) {
   const selectedId = spRows[spIdx]?.id;
-  const shown = SP_COMMANDS.filter((c) => c.when(spTarget) && fuzzyMatch(c.title, query));
-  spRows = [...shown.filter((c) => !c.general), ...shown.filter((c) => c.general)];
+  const shown = SP_COMMANDS.filter((c) => c.when(spTarget))
+    .map((c) => ({ c, m: fuzzyScore(c.title, query) }))
+    .filter((r) => r.m);
+  shown.sort((a, b) => !!a.c.general - !!b.c.general || b.m.score - a.m.score);
+  spRows = shown.map((r) => r.c);
   const firstGeneral = spRows.findIndex((c) => c.general);
   const target = spTarget
     ? `<div class="sp-target">Session: <b>${escapeHtml(sessionDisplayName(spTarget))}</b>${spTarget.project ? ` · ${escapeHtml(pathBasename(spTarget.project))}` : ''}</div>`
     : '<div class="sp-target">No current session</div>';
-  const rows = spRows
-    .map((c, i) => {
+  const rows = shown
+    .map(({ c, m }, i) => {
       const keyRow = SP_COMMAND_KEYS.get(c.id);
       const keys = keyRow ? `<span class="sp-keys">${keyChipsHtml(keyRow)}</span>` : '';
       const section = i > 0 && i === firstGeneral ? '<div class="sp-section">General</div>' : '';
-      return `${section}<button class="sp-row" data-idx="${i}"><span class="sp-name">${escapeHtml(c.title)}</span>${keys}</button>`;
+      return `${section}<button class="sp-row" data-idx="${i}"><span class="sp-name">${highlightHits(c.title, m.hits)}</span>${keys}</button>`;
     })
     .join('');
   list.innerHTML = target + (rows || '<div class="sp-empty">No command matches</div>');

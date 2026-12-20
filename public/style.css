@@ -802,7 +802,8 @@ body::before {
   text-align: left;
 }
 
-.pf-opt mark {
+.pf-opt mark,
+.sp-name mark {
   background: none;
   color: var(--accent-text);
   text-decoration: underline;
