@@ -14815,7 +14815,7 @@ function showWorkflowModal(sessionId) {
     _workflowList = data.workflows || [];
     if (!_workflowList.length) {
       setWorkflowHeader('Workflows', null);
-      body.innerHTML = '<div class="modal-empty">No workflow scripts for this session.</div>';
+      body.innerHTML = '<div class="modal-empty">No workflows for this session.</div>';
     } else if (_workflowList.length === 1) {
       showWorkflowRun(_workflowList[0].id);
     } else {
@@ -14824,7 +14824,7 @@ function showWorkflowModal(sessionId) {
   });
 }
 
-function setWorkflowHeader(name, wfId) {
+function setWorkflowHeader(name, wfId, hasSource = true) {
   const titleText = document.getElementById('workflow-modal-title-text');
   const headerBtn = document.getElementById('workflow-modal-open-btn');
   _workflowHeaderId = wfId || null;
@@ -14832,7 +14832,7 @@ function setWorkflowHeader(name, wfId) {
     titleText.textContent = name;
     titleText.title = wfId ? name : '';
   }
-  if (headerBtn) headerBtn.style.display = wfId ? '' : 'none';
+  if (headerBtn) headerBtn.style.display = wfId && hasSource ? '' : 'none';
 }
 
 // Multiple workflows: pick one to drill into (we show a single run at a time).
@@ -14846,7 +14846,7 @@ function renderWorkflowPicker(workflows) {
         <div class="workflow-row-head">
           <span class="workflow-row-name">${escapeHtml(w.name || w.id)}</span>
           <span class="workflow-row-id"><code>${escapeHtml(w.id)}</code></span>
-          <button class="icon-btn workflow-open-icon" aria-label="Open in editor" title="Open in editor" onclick="event.stopPropagation(); openWorkflowInEditor('${escAttrJs(w.id)}')">${ICON_OPEN_EDITOR}</button>
+          ${w.hasSource === false ? '' : `<button class="icon-btn workflow-open-icon" aria-label="Open in editor" title="Open in editor" onclick="event.stopPropagation(); openWorkflowInEditor('${escAttrJs(w.id)}')">${ICON_OPEN_EDITOR}</button>`}
         </div>
         ${w.description ? `<div class="workflow-row-desc">${escapeHtml(w.description)}</div>` : ''}
         ${when ? `<div class="workflow-row-meta">${escapeHtml(when)}</div>` : ''}
@@ -14856,8 +14856,8 @@ function renderWorkflowPicker(workflows) {
 }
 
 function showWorkflowRun(wfId) {
-  const name = _workflowList.find((w) => w.id === wfId)?.name || wfId;
-  setWorkflowHeader(name, wfId);
+  const wf = _workflowList.find((w) => w.id === wfId);
+  setWorkflowHeader(wf?.name || wfId, wfId, wf?.hasSource !== false);
   const body = document.getElementById('workflow-modal-body');
   body.innerHTML = '<div class="modal-status">Loading…</div>';
   getJson(apiPath`/api/sessions/${_workflowSessionId}/workflows/${wfId}/run`).then((run) => {
@@ -14953,7 +14953,9 @@ function loadWorkflowCode(wfId, codeEl) {
   codeEl.innerHTML = '<div class="modal-status-tight">Loading…</div>';
   getJson(apiPath`/api/sessions/${_workflowSessionId}/workflows/${wfId}`).then((data) => {
     if (!data?.content) {
-      codeEl.innerHTML = '<div class="modal-status-tight">Failed to load script.</div>';
+      const pending = _workflowList.find((w) => w.id === wfId)?.hasSource === false;
+      const text = pending ? 'The script shows when the run ends.' : 'Failed to load script.';
+      codeEl.innerHTML = `<div class="modal-status-tight">${text}</div>`;
       return;
     }
     let highlighted;

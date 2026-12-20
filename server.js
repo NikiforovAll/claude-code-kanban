@@ -32,6 +32,7 @@ const { resolveScratchSubdir, listScratchDir } = require('./lib/scratch-files');
 const { fileUrlToPath } = require('./lib/file-url');
 const { httpError: previewError } = require('./lib/http-error');
 const { pluginStatus } = require('./lib/plugin-status');
+const { buildWorkflowIndex, parseWorkflowMeta, parseWorkflowRecord } = require('./lib/workflow-index');
 const { getAutoCompact } = require('./lib/auto-compact');
 
 const {
@@ -1069,58 +1070,27 @@ function loadSessionMetadata() {
   return metadata;
 }
 
-// Workflow (Workflow tool) scripts are persisted at
-//   projects/<projEnc>/<sessionId>/workflows/scripts/<name>-<wf_id>.js
-// The script's projEnc can differ from the session's own JSONL dir (the workflow
+// Workflow (Workflow tool) runs are found by lib/workflow-index.js under
+//   projects/<projEnc>/<sessionId>/workflows/ and .../subagents/workflows/
+// A run's projEnc can differ from the session's own JSONL dir (the workflow
 // may run from a different cwd), so we scan every project dir into a TTL-cached
 // index rather than deriving the path from meta.jsonlPath. Isolated from the
 // session-scan hot path: a single Map lookup per buildSessionObject call.
 const WORKFLOW_INDEX_TTL_MS = 5000;
-let workflowIndexCache = null; // Map<sessionId, Array<{id,name,path,mtimeMs}>>
+let workflowIndexCache = null; // Map<sessionId, runs[]>, see lib/workflow-index.js
 let workflowIndexBuiltAt = 0;
-
-function buildWorkflowIndex() {
-  const index = new Map();
-  if (!existsSync(PROJECTS_DIR)) return index;
-  let projs;
-  try { projs = readdirSync(PROJECTS_DIR, { withFileTypes: true }); } catch { return index; }
-  for (const proj of projs) {
-    if (!proj.isDirectory()) continue;
-    const projPath = path.join(PROJECTS_DIR, proj.name);
-    let sessDirs;
-    try { sessDirs = readdirSync(projPath, { withFileTypes: true }); } catch { continue; }
-    for (const sess of sessDirs) {
-      if (!sess.isDirectory() || !isUUID(sess.name)) continue;
-      const scriptsDir = path.join(projPath, sess.name, 'workflows', 'scripts');
-      let scripts;
-      try { scripts = readdirSync(scriptsDir); } catch { continue; } // ENOENT for most — skip fast
-      for (const f of scripts) {
-        if (!f.endsWith('.js')) continue;
-        const full = path.join(scriptsDir, f);
-        let mtimeMs = 0;
-        try { mtimeMs = statSync(full).mtimeMs; } catch {}
-        const base = f.slice(0, -3);
-        const m = base.match(/^(.*)-(wf_[a-z0-9-]+)$/i);
-        const entry = { id: m ? m[2] : base, name: m ? m[1] : base, path: full, mtimeMs };
-        if (!index.has(sess.name)) index.set(sess.name, []);
-        index.get(sess.name).push(entry);
-      }
-    }
-  }
-  return index;
-}
 
 function getWorkflowIndex() {
   const now = Date.now();
   if (workflowIndexCache && now - workflowIndexBuiltAt < WORKFLOW_INDEX_TTL_MS) return workflowIndexCache;
-  workflowIndexCache = buildWorkflowIndex();
+  workflowIndexCache = buildWorkflowIndex(PROJECTS_DIR);
   workflowIndexBuiltAt = now;
   return workflowIndexCache;
 }
 
-// Resolve a session's workflow scripts, newest first. Tries the raw id then the
-// team-lead resolution (a team session's scripts live under the lead's dir).
-function getWorkflowScripts(sessionId) {
+// Resolve a session's workflow runs, newest first. Tries the raw id then the
+// team-lead resolution (a team session's runs live under the lead's dir).
+function getWorkflowRuns(sessionId) {
   const idx = getWorkflowIndex();
   let list = idx.get(sessionId);
   if (!list?.length) {
@@ -1942,13 +1912,14 @@ app.get('/api/sessions/:sessionId/scratchpad-files', async (req, res) => {
 // canonical name + description (cold path — only when the workflow modal opens).
 app.get('/api/sessions/:sessionId/workflows', (req, res) => {
   try {
-    const workflows = getWorkflowScripts(req.params.sessionId).map((w) => {
-      const meta = getWorkflowMeta(w.path);
+    const workflows = getWorkflowRuns(req.params.sessionId).map((w) => {
+      const meta = getWorkflowMeta(w);
       return {
         id: w.id,
         name: meta.name || w.name,
         description: meta.description || null,
         modifiedAt: w.mtimeMs ? new Date(w.mtimeMs).toISOString() : null,
+        hasSource: !!(w.path || w.recordPath),
       };
     });
     res.json({ workflows });
@@ -1962,9 +1933,9 @@ app.get('/api/sessions/:sessionId/workflows', (req, res) => {
 // own script list (never built from the param), so the id can't traverse paths.
 app.get('/api/sessions/:sessionId/workflows/:wfId', async (req, res) => {
   try {
-    const wf = getWorkflowScripts(req.params.sessionId).find((w) => w.id === req.params.wfId);
-    if (!wf) return res.status(404).json({ error: 'Workflow script not found' });
-    const content = await fs.readFile(wf.path, 'utf8');
+    const wf = getWorkflowRuns(req.params.sessionId).find((w) => w.id === req.params.wfId);
+    if (!wf) return res.status(404).json({ error: 'Workflow not found' });
+    const content = wf.path ? await fs.readFile(wf.path, 'utf8') : readWorkflowRecord(wf)?.script || null;
     res.json({ id: wf.id, name: wf.name, content });
   } catch (error) {
     console.error('Error reading workflow script:', error);
@@ -1975,39 +1946,31 @@ app.get('/api/sessions/:sessionId/workflows/:wfId', async (req, res) => {
 // #endregion
 
 // #region WORKFLOWS
-// meta.phases and meta.name/description are pure literals per the Workflow tool
-// contract, so pull them by regex rather than executing the untrusted script.
-// name/description take the first match (the meta block is at the top of the file).
-// Pull a quoted string value for `key` out of `src` (matches ', ", or `).
-function matchStr(src, key) {
-  const m = src.match(new RegExp(`${key}\\s*:\\s*(['"\`])([\\s\\S]*?)\\1`));
-  return m ? m[2] : null;
-}
-
 const workflowMetaCache = new Map();
+const workflowRecordCache = new Map();
 const EMPTY_WORKFLOW_META = { name: null, description: null, phases: [] };
 // A script never changes mid-run, and three endpoints parse the same file — one of them
 // on a poll — so key the parse by the script's mtime.
-function getWorkflowMeta(scriptPath) {
+function getWorkflowMeta(wf) {
+  if (!wf.path) return readWorkflowRecord(wf)?.meta || EMPTY_WORKFLOW_META;
   return cachedByMtime(
     workflowMetaCache,
-    scriptPath,
-    scriptPath,
-    () => parseWorkflowMeta(readFileSync(scriptPath, 'utf8')),
+    wf.path,
+    wf.path,
+    () => parseWorkflowMeta(readFileSync(wf.path, 'utf8')),
     EMPTY_WORKFLOW_META,
   );
 }
 
-function parseWorkflowMeta(source) {
-  const meta = { name: matchStr(source, 'name'), description: matchStr(source, 'description'), phases: [] };
-  const phasesM = source.match(/phases\s*:\s*\[([\s\S]*?)\]/);
-  if (phasesM) {
-    for (const m of phasesM[1].matchAll(/\{[\s\S]*?\}/g)) {
-      const title = matchStr(m[0], 'title');
-      if (title) meta.phases.push({ title, detail: matchStr(m[0], 'detail') });
-    }
-  }
-  return meta;
+function readWorkflowRecord(wf) {
+  if (!wf.recordPath) return null;
+  return cachedByMtime(
+    workflowRecordCache,
+    wf.recordPath,
+    wf.recordPath,
+    () => parseWorkflowRecord(readFileSync(wf.recordPath, 'utf8')),
+    null,
+  );
 }
 
 // journal.jsonl records {type:'started',agentId,phase,label} then
@@ -2066,18 +2029,15 @@ function summarizeWorkflowJournal(journal) {
 }
 
 // A workflow's run artifacts (journal + agent transcripts) live at
-// <sessionDir>/subagents/workflows/<wfId>/. The script itself sits under
-// <sessionDir>/workflows/scripts/, so the run dir is derivable from the script
-// path with no I/O — try that first. Fall back to the session dir from metadata,
-// then to scanning every project/session (the session dir can sit under a
-// different projEnc than the script when a workflow runs from another cwd). wfId
-// comes from the trusted script index (validated filename), so it can't
-// traverse. That last scan is a cold path only — `skipScan` is what keeps it out
-// of the polled live view, where a script with no run dir would pay it every tick.
-function resolveWorkflowRunDir(meta, wfId, scriptPath, skipScan = false) {
-  const rel = path.join('subagents', 'workflows', wfId);
-  if (scriptPath) {
-    const sessionDir = path.dirname(path.dirname(path.dirname(scriptPath)));
+// <sessionDir>/subagents/workflows/<wfId>/, and the index finds it under any
+// projEnc. The two probes cover a run dir made after the index was built (it is
+// up to 5 s old): next to the script, then under the session dir from metadata.
+// wfId comes from the trusted index (validated filename), so it can't traverse.
+function resolveWorkflowRunDir(meta, wf) {
+  if (wf.runDir) return wf.runDir;
+  const rel = path.join('subagents', 'workflows', wf.id);
+  if (wf.path) {
+    const sessionDir = path.dirname(path.dirname(path.dirname(wf.path)));
     const fromScript = path.join(sessionDir, rel);
     if (existsSync(fromScript)) return fromScript;
   }
@@ -2085,20 +2045,6 @@ function resolveWorkflowRunDir(meta, wfId, scriptPath, skipScan = false) {
     const local = path.join(sessionDirFromMeta(meta), rel);
     if (existsSync(local)) return local;
   }
-  if (skipScan) return null;
-  try {
-    for (const proj of readdirSync(PROJECTS_DIR, { withFileTypes: true })) {
-      if (!proj.isDirectory()) continue;
-      const projPath = path.join(PROJECTS_DIR, proj.name);
-      let sessDirs;
-      try { sessDirs = readdirSync(projPath, { withFileTypes: true }); } catch { continue; }
-      for (const s of sessDirs) {
-        if (!s.isDirectory()) continue;
-        const cand = path.join(projPath, s.name, rel);
-        if (existsSync(cand)) return cand;
-      }
-    }
-  } catch {}
   return null;
 }
 
@@ -2108,13 +2054,13 @@ function resolveWorkflowRunDir(meta, wfId, scriptPath, skipScan = false) {
 // agent's phase and label, but the modal lists agents in start order.
 app.get('/api/sessions/:sessionId/workflows/:wfId/run', async (req, res) => {
   try {
-    const wf = getWorkflowScripts(req.params.sessionId).find((w) => w.id === req.params.wfId);
+    const wf = getWorkflowRuns(req.params.sessionId).find((w) => w.id === req.params.wfId);
     if (!wf) return res.status(404).json({ error: 'Workflow not found' });
-    const parsed = getWorkflowMeta(wf.path);
+    const parsed = getWorkflowMeta(wf);
 
     const sessionId = resolveSessionId(req.params.sessionId);
     const meta = loadSessionMetadata()[sessionId] || {};
-    const runDir = resolveWorkflowRunDir(meta, wf.id, wf.path);
+    const runDir = resolveWorkflowRunDir(meta, wf);
     const journal = runDir ? readWorkflowJournal(runDir) : new Map();
 
     const agents = [];
@@ -2176,7 +2122,7 @@ const WORKFLOW_LIVE_MAX_IDLE_MS = 10 * 60 * 1000;
 // Only the newest few scripts can hold the live run, and each miss costs two
 // existsSync probes — a session that has accumulated scripts must not turn the
 // poll into a scan of all of them.
-const WORKFLOW_LIVE_MAX_SCRIPTS = 3;
+const WORKFLOW_LIVE_MAX_RUNS = 3;
 
 // API: The session's running workflow, or null. The zen panel polls this, so it
 // reads the journal only — never the agent transcripts the /run view parses.
@@ -2184,8 +2130,8 @@ app.get('/api/sessions/:sessionId/workflow-live', (req, res) => {
   try {
     const sessionId = resolveSessionId(req.params.sessionId);
     const meta = loadSessionMetadata()[sessionId] || {};
-    for (const wf of getWorkflowScripts(req.params.sessionId).slice(0, WORKFLOW_LIVE_MAX_SCRIPTS)) {
-      const runDir = resolveWorkflowRunDir(meta, wf.id, wf.path, true);
+    for (const wf of getWorkflowRuns(req.params.sessionId).slice(0, WORKFLOW_LIVE_MAX_RUNS)) {
+      const runDir = resolveWorkflowRunDir(meta, wf);
       if (!runDir) continue;
       let mtimeMs = 0;
       try { mtimeMs = statSync(path.join(runDir, 'journal.jsonl')).mtimeMs; } catch { continue; }
@@ -2194,7 +2140,7 @@ app.get('/api/sessions/:sessionId/workflow-live', (req, res) => {
       const { startedCount, doneCount, byPhase, running } = summarizeWorkflowJournal(readWorkflowJournal(runDir));
       if (!startedCount || doneCount >= startedCount) continue;
 
-      const parsed = getWorkflowMeta(wf.path);
+      const parsed = getWorkflowMeta(wf);
       const declared = parsed.phases.map((p) => p.title);
       const extra = [...byPhase.keys()].filter((t) => t && !declared.includes(t));
       const phases = [...declared, ...extra].map((title) => ({
@@ -2224,9 +2170,17 @@ app.get('/api/sessions/:sessionId/workflow-live', (req, res) => {
 // API: Open a workflow script in VS Code
 app.post('/api/sessions/:sessionId/workflows/:wfId/open', (req, res) => {
   try {
-    const wf = getWorkflowScripts(req.params.sessionId).find((w) => w.id === req.params.wfId);
-    if (!wf) return res.status(404).json({ error: 'Workflow script not found' });
-    openInEditor([wf.path]);
+    const wf = getWorkflowRuns(req.params.sessionId).find((w) => w.id === req.params.wfId);
+    if (!wf) return res.status(404).json({ error: 'Workflow not found' });
+    let target = wf.path;
+    if (!target) {
+      // The record's scriptPath can be gone or changed since the run, so open the source the run kept.
+      const script = readWorkflowRecord(wf)?.script;
+      if (!script) return res.status(404).json({ error: 'Workflow script not found' });
+      target = path.join(os.tmpdir(), `claude-kanban-${wf.id}.js`);
+      writeFileSync(target, script, 'utf8');
+    }
+    openInEditor([target]);
     res.json({ success: true });
   } catch (error) {
     console.error('Error opening workflow script in editor:', error);
