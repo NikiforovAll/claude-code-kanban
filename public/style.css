@@ -7678,6 +7678,14 @@ body.show-resizing iframe {
   min-height: 0;
   overflow: auto;
   padding: 2px 14px 4px 0;
+  cursor: grab;
+}
+.agent-views-body.dragging {
+  cursor: grabbing;
+}
+.agent-map,
+.agent-spine {
+  zoom: var(--agent-zoom, 1);
 }
 .agent-map {
   position: relative;
@@ -9089,7 +9097,7 @@ body.light .msg-assistant .msg-text {
   max-height: 98vh;
 }
 
-/* User-dragged size (bottom-right grip, app.js initModalResize). Last of the
+/* User-dragged size (bottom-right grip, app.js makeModalResizable). Last of the
    modal sizing rules on purpose: at equal specificity, source order lets it
    beat every per-modal size above; fullscreen still wins via :not() while
    active, and JS keeps inline sizing off user-sized modals (autoSizeModal and

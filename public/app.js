@@ -2762,7 +2762,8 @@ function _modalEl(modalId) {
 }
 
 // The opt-in marker for fullscreen and drag-resize alike: the presence of a
-// `<modalId>-fullscreen-btn` button in the markup.
+// `<modalId>-fullscreen-btn` button in the markup. A dialog without the button
+// can call makeModalResizable itself.
 function _forEachFullscreenModal(cb) {
   for (const btn of document.querySelectorAll('[id$="-fullscreen-btn"]')) {
     const modalId = btn.id.replace(/-fullscreen-btn$/, '');
@@ -2821,51 +2822,55 @@ function _setModalUserSize(modal, w, h) {
 }
 
 function initModalResize() {
-  _forEachFullscreenModal((modalId, modal) => {
-    const wKey = `modal-width-${modalId}`;
-    const hKey = `modal-height-${modalId}`;
-    const savedW = store.getItem(wKey);
-    const savedH = store.getItem(hKey);
-    if (savedW && savedH) {
-      _setModalUserSize(modal, savedW, savedH);
-      modal.classList.add('user-sized');
-    }
+  _forEachFullscreenModal(makeModalResizable);
+}
 
-    let startW, startH, w, h;
-    const handle = createResizeGrip({
-      onStart() {
-        startW = modal.offsetWidth;
-        startH = modal.offsetHeight;
-        // autoSizeModal / "Show more" may have widened the dialog inline
-        // before the first drag; inline width beats the .user-sized CSS.
-        modal.style.width = '';
-        modal.style.maxWidth = '';
-        // Vars and class land together, so `.user-sized` never reads an
-        // undefined var.
-        _setModalUserSize(modal, `${startW}px`, `${startH}px`);
-        modal.classList.add('user-sized');
-      },
-      // The overlay centers the modal, so both edges move — double the delta
-      // to keep the grip under the cursor.
-      onMove(dx, dy) {
-        w = Math.max(MODAL_MIN_W, startW + dx * 2);
-        h = Math.max(MODAL_MIN_H, startH + dy * 2);
-        _setModalUserSize(modal, `${w}px`, `${h}px`);
-      },
-      onEnd() {
-        if (w && h) {
-          store.setItem(wKey, `${w}px`);
-          store.setItem(hKey, `${h}px`);
-        }
-      },
-      onReset() {
-        modal.classList.remove('user-sized');
-        store.removeItem(wKey);
-        store.removeItem(hKey);
-      },
-    });
-    modal.appendChild(handle);
+function makeModalResizable(modalId, modal, onResize) {
+  const wKey = `modal-width-${modalId}`;
+  const hKey = `modal-height-${modalId}`;
+  const savedW = store.getItem(wKey);
+  const savedH = store.getItem(hKey);
+  if (savedW && savedH) {
+    _setModalUserSize(modal, savedW, savedH);
+    modal.classList.add('user-sized');
+  }
+
+  let startW, startH, w, h;
+  const handle = createResizeGrip({
+    onStart() {
+      startW = modal.offsetWidth;
+      startH = modal.offsetHeight;
+      // autoSizeModal / "Show more" may have widened the dialog inline
+      // before the first drag; inline width beats the .user-sized CSS.
+      modal.style.width = '';
+      modal.style.maxWidth = '';
+      // Vars and class land together, so `.user-sized` never reads an
+      // undefined var.
+      _setModalUserSize(modal, `${startW}px`, `${startH}px`);
+      modal.classList.add('user-sized');
+    },
+    // The overlay centers the modal, so both edges move — double the delta
+    // to keep the grip under the cursor.
+    onMove(dx, dy) {
+      w = Math.max(MODAL_MIN_W, startW + dx * 2);
+      h = Math.max(MODAL_MIN_H, startH + dy * 2);
+      _setModalUserSize(modal, `${w}px`, `${h}px`);
+      onResize?.();
+    },
+    onEnd() {
+      if (w && h) {
+        store.setItem(wKey, `${w}px`);
+        store.setItem(hKey, `${h}px`);
+      }
+    },
+    onReset() {
+      modal.classList.remove('user-sized');
+      store.removeItem(wKey);
+      store.removeItem(hKey);
+      onResize?.();
+    },
   });
+  modal.appendChild(handle);
 }
 
 function createResizeGrip({ onReset, ...drag }) {
@@ -2886,12 +2891,12 @@ let modalZoom = readZoom(MODAL_ZOOM_KEY);
 let showZoom = readZoom(SHOW_ZOOM_KEY);
 let urlZoom = readZoom(URL_ZOOM_KEY);
 
-function clampZoom(v) {
-  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, v));
+function clampZoom(v, min = ZOOM_MIN, max = ZOOM_MAX) {
+  return Math.min(max, Math.max(min, v));
 }
 
-function readZoom(key) {
-  return clampZoom(Number.parseFloat(store.getItem(key)) || 1);
+function readZoom(key, min, max) {
+  return clampZoom(Number.parseFloat(store.getItem(key)) || 1, min, max);
 }
 
 function zoomLabel(z) {
@@ -2899,8 +2904,8 @@ function zoomLabel(z) {
 }
 
 // delta 0 resets to 100%. At a limit it returns z as is; else it saves and toasts the new zoom.
-function stepZoom(z, delta, key, label) {
-  const next = delta === 0 ? 1 : clampZoom(Math.round((z + delta) * 10) / 10);
+function stepZoom(z, delta, key, label, min, max) {
+  const next = delta === 0 ? 1 : clampZoom(Math.round((z + delta) * 10) / 10, min, max);
   if (next === z && delta !== 0) return z;
   store.setItem(key, String(next));
   showToast(`${label} ${zoomLabel(next)}`);
@@ -2954,7 +2959,10 @@ function isAnyModalOpen() {
 
 // The zoom the keys change, or null. An open modal owns the keys even when it has nothing to scale.
 function zoomTarget() {
-  if (isAnyModalOpen()) return isZoomableModalOpen() ? adjustModalZoom : null;
+  if (isAnyModalOpen()) {
+    if (topModalId() === 'agent-views-modal') return adjustAgentZoom;
+    return isZoomableModalOpen() ? adjustModalZoom : null;
+  }
   if (isAskOnScreen()) return adjustModalZoom;
   if (isShowCardFocused()) return adjustShowZoom;
   const view = activePaneView();
@@ -4113,7 +4121,8 @@ function renderAgentViews(agents) {
   const modal = document.getElementById('agent-views-modal');
   if (!modal.classList.contains('visible')) return;
   const body = document.getElementById('agent-views-body');
-  const shape = `${agentView}|${agentColorBy}|${body.clientWidth}|${agents.map((a) => `${a.agentId}:${a.status}:${a.parent || ''}`).join(',')}`;
+  const layoutW = agentViewsDefaultWidth() - (_modalEl('agent-views-modal').offsetWidth - body.clientWidth) - 18;
+  const shape = `${agentView}|${agentColorBy}|${layoutW}|${agents.map((a) => `${a.agentId}:${a.status}:${a.parent || ''}`).join(',')}`;
   const now = Date.now();
   if (shape === agentViewsShape) {
     const live = agents.some((a) => agentStatus(a) !== 'stopped');
@@ -4132,19 +4141,82 @@ function renderAgentViews(agents) {
     ? { html: '<div class="modal-status">No agents in this view.</div>', legend: '' }
     : agentView === 'map'
       ? agentMapHtml(roots, now)
-      : agentSpineHtml(roots, now, body.clientWidth - 18);
+      : agentSpineHtml(roots, now, layoutW);
   body.innerHTML = view.html;
   document.getElementById('agent-views-legend').innerHTML = view.legend;
 }
 
-// biome-ignore lint/correctness/noUnusedVariables: used in HTML
-function showAgentViews() {
+const AGENT_ZOOM_KEY = 'agent-views-zoom';
+const AGENT_ZOOM_MIN = 0.4;
+const AGENT_ZOOM_MAX = 2.5;
+let agentZoom = readZoom(AGENT_ZOOM_KEY, AGENT_ZOOM_MIN, AGENT_ZOOM_MAX);
+
+// The dialog's width before the user drags its grip; the same rule as .agent-views-modal.
+function agentViewsDefaultWidth() {
+  return Math.min(window.innerWidth * 0.8, 1100);
+}
+
+// The content scales with the dialog, so a drag of the grip zooms instead of showing more space.
+// `at` is the client point that stays in place, by default the middle of the view.
+function applyAgentZoom(at) {
+  const body = document.getElementById('agent-views-body');
+  const scale = agentZoom * (_modalEl('agent-views-modal').offsetWidth / agentViewsDefaultWidth());
+  const ratio = scale / (Number.parseFloat(body.style.getPropertyValue('--agent-zoom')) || 1);
+  const box = body.getBoundingClientRect();
+  const x = at ? at.x - box.left : body.clientWidth / 2;
+  const y = at ? at.y - box.top : body.clientHeight / 2;
+  const left = (body.scrollLeft + x) * ratio - x;
+  const top = (body.scrollTop + y) * ratio - y;
+  body.style.setProperty('--agent-zoom', String(scale));
+  body.scrollTo(left, top);
+}
+
+function setAgentZoom(zoom, at) {
+  agentZoom = clampZoom(zoom, AGENT_ZOOM_MIN, AGENT_ZOOM_MAX);
+  store.setItem(AGENT_ZOOM_KEY, String(agentZoom));
+  applyAgentZoom(at);
+}
+
+function adjustAgentZoom(delta) {
+  agentZoom = stepZoom(agentZoom, delta, AGENT_ZOOM_KEY, 'Agents', AGENT_ZOOM_MIN, AGENT_ZOOM_MAX);
+  applyAgentZoom();
+}
+
+function initAgentViewsZoom() {
+  const body = document.getElementById('agent-views-body');
+  makeModalResizable('agent-views-modal', _modalEl('agent-views-modal'), applyAgentZoom);
+  body.addEventListener(
+    'wheel',
+    (e) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      setAgentZoom(agentZoom * Math.exp(-e.deltaY * 0.0015), { x: e.clientX, y: e.clientY });
+    },
+    { passive: false },
+  );
+  let left, top;
+  _initDragResize(body, {
+    onStart(e) {
+      const onScrollbar = e.target === body && (e.offsetX >= body.clientWidth || e.offsetY >= body.clientHeight);
+      if (e.button !== 0 || onScrollbar || e.target.closest('button')) return false;
+      left = body.scrollLeft;
+      top = body.scrollTop;
+    },
+    onMove: (dx, dy) => body.scrollTo(left - dx, top - dy),
+  });
+}
+
+let agentViewsReturnFocus = null;
+
+function showAgentViews({ returnFocus } = {}) {
   agentView = store.getItem(AGENT_VIEW_KEY) === 'map' ? 'map' : 'timeline';
+  agentViewsReturnFocus = returnFocus;
   const colorBy = store.getItem(AGENT_COLOR_KEY);
   agentColorBy = AGENT_COLOR_MODES.includes(colorBy) ? colorBy : 'wave';
   agentViewsShape = '';
   document.getElementById('agent-views-modal').classList.add('visible');
   renderAgentViews(visibleAgents());
+  applyAgentZoom();
 }
 
 // biome-ignore lint/correctness/noUnusedVariables: used in HTML
@@ -4156,6 +4228,8 @@ function setAgentView(view) {
 
 function closeAgentViews() {
   hideModalOverlay('agent-views-modal');
+  if (agentViewsReturnFocus) returnFocusTo(agentViewsReturnFocus);
+  agentViewsReturnFocus = null;
 }
 
 function boardInSplit() {
@@ -13867,7 +13941,7 @@ function loadSidebarState() {
   }
 }
 
-// Shared drag-session lifecycle for every resize grip (sidebar, panels, modal):
+// Shared drag-session lifecycle for every resize grip (sidebar, panels, modal) and the agent view pan:
 // the `.dragging` class, text-selection suppression, and document-level
 // listener add/remove live here once. Callers keep only their geometry.
 // onStart may return false to veto the drag.
@@ -13875,7 +13949,7 @@ function _initDragResize(handle, { onStart, onMove, onEnd }) {
   let startX, startY;
 
   handle.addEventListener('mousedown', (e) => {
-    if (onStart && onStart() === false) return;
+    if (onStart && onStart(e) === false) return;
     startX = e.clientX;
     startY = e.clientY;
     handle.classList.add('dragging');
@@ -13894,7 +13968,7 @@ function _initDragResize(handle, { onStart, onMove, onEnd }) {
     document.body.style.userSelect = '';
     document.removeEventListener('mousemove', move);
     document.removeEventListener('mouseup', up);
-    onEnd();
+    onEnd?.();
   }
 }
 
@@ -14344,6 +14418,12 @@ const SP_COMMANDS = [
     title: 'Fork session with name…',
     when: (s) => !!s && !!forkableSession(s.id),
     run: (s, opts) => forkSessionWithName(s.id, opts),
+  },
+  {
+    id: 'agents.map',
+    title: 'Show agent map',
+    when: (s) => !!s && s.id === currentSessionId && currentAgents.length > 0,
+    run: (_s, opts) => showAgentViews(opts),
   },
   {
     id: 'board.deleteCompleted',
@@ -21781,6 +21861,7 @@ applyShowZoom();
 applyUrlZoom();
 loadModalFullscreen();
 initModalResize();
+initAgentViewsZoom();
 loadPanelWidths();
 initPanelResize('detail-panel', 'detail-panel-resize', '--detail-panel-width');
 initDetailLayout();
