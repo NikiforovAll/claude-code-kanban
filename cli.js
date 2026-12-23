@@ -412,7 +412,7 @@ const COMMANDS = {
         summary: 'List the tasks of a session, a project, or every session',
         usage: 'claude-code-kanban task list [<session> | --project <path> | --all] [--status <s>] [--json]',
         flags: {
-          '<session>': 'Session, full id or unique prefix (default: $PREVIEW_SESSION, else $CLAUDE_CODE_SESSION_ID)',
+          '<session>': SESSION_FLAG_HELP,
           '--project <path>': 'Every task of the sessions in this project (absolute path, as in `project list`)',
           '--all': 'Every task on the board',
           '--status <s>': 'Only tasks in this status: pending, in_progress or completed',
@@ -573,14 +573,11 @@ function runCli(argv) {
     console.log(require('./package.json').version);
     process.exit(0);
   }
+  if (argv[2] === 'help') argv = helpAsFlag(argv);
   const cli = resolveCliCommand(argv);
   if (cli.kind === 'server') return false;
   if (cli.kind === 'help') {
-    const noun = cli.target && Object.hasOwn(COMMANDS, cli.target) ? COMMANDS[cli.target] : null;
-    const verb = noun?.verbs && cli.verb && Object.hasOwn(noun.verbs, cli.verb) ? noun.verbs[cli.verb] : null;
-    if (verb) printLeafHelp(verb);
-    else if (noun) printNounHelp(cli.target);
-    else printTopHelp();
+    printTopHelp();
     process.exit(0);
   }
   if (cli.kind === 'unknown-noun') {
@@ -610,15 +607,15 @@ function runCli(argv) {
   return true;
 }
 
+// `help pane add` is `pane add --help`, so both name an unknown command the same way.
+function helpAsFlag(argv) {
+  const words = argv.slice(3).filter((x) => !x.startsWith('-') && x !== 'help');
+  return [...argv.slice(0, 2), ...words, '--help'];
+}
+
 function resolveCliCommand(argv) {
   const noun = argv[2] && !argv[2].startsWith('-') ? argv[2] : null;
   if (!noun) return hasHelp(argv) ? { kind: 'help' } : { kind: 'server' };
-  if (noun === 'help') {
-    const [target, verb] = argv.slice(3).filter((x) => !x.startsWith('-'));
-    if (target && target !== 'help' && !Object.hasOwn(COMMANDS, target)) return { kind: 'unknown-noun', noun: target };
-    if (verb && COMMANDS[target]?.verbs && !Object.hasOwn(COMMANDS[target].verbs, verb)) return { kind: 'unknown-verb', noun: target, verb };
-    return { kind: 'help', target, verb };
-  }
   if (!Object.hasOwn(COMMANDS, noun)) return { kind: 'unknown-noun', noun };
   const entry = COMMANDS[noun];
   if (!entry.verbs) return { kind: 'leaf', name: noun, entry, args: argv.slice(3) };
@@ -712,6 +709,10 @@ function getArgValue(args, name) {
   const arg = args[idx];
   if (arg.includes('=')) return arg.split('=').slice(1).join('=');
   return args[idx + 1] && !args[idx + 1].startsWith('--') ? args[idx + 1] : null;
+}
+
+function flagLacksValue(args, name) {
+  return args.some((a) => a === `--${name}` || a.startsWith(`--${name}=`)) && !getArgValue(args, name);
 }
 
 // The hub runs one cck per config dir, each on its own port, so 3541 can be another dir's board.
@@ -842,7 +843,8 @@ async function postDocLink(target, sessionId, { unlink = false, open = false } =
   } catch (e) { reportCliError(e); return 1; }
 }
 
-const sessionArgOf = (args) => getArgValue(args, 'session') || process.env.PREVIEW_SESSION || process.env.CLAUDE_CODE_SESSION_ID;
+const callingSession = () => process.env.PREVIEW_SESSION || process.env.CLAUDE_CODE_SESSION_ID;
+const sessionArgOf = (args) => getArgValue(args, 'session') || callingSession();
 
 // Resolved to the full id because the browser keys linked docs by it, so a prefix won't match.
 async function resolveSessionArg(entry, args, why) {
@@ -1878,15 +1880,16 @@ async function runTaskListCli(args) {
   const project = getArgValue(args, 'project');
   const all = args.includes('--all');
   const status = getArgValue(args, 'status');
-  if (args.includes('--project') && !project) return usageError(entry, '--project needs a path, as in `project list`');
+  if (flagLacksValue(args, 'project')) return usageError(entry, '--project needs a path, as in `project list`');
   const sources = [sessionArg, project, all || null].filter(Boolean).length;
-  const session = sources === 0 ? process.env.PREVIEW_SESSION || process.env.CLAUDE_CODE_SESSION_ID : sessionArg;
-  if (sources === 0 && !session) {
+  const own = sources ? null : callingSession();
+  const session = sessionArg || own;
+  if (!sources && !own) {
     printLeafHelp(entry);
     return 1;
   }
   if (sources > 1) return usageError(entry, 'Give one of <session>, --project or --all.');
-  if (args.includes('--status') && !status) return usageError(entry, '--status needs a value, e.g. in_progress');
+  if (flagLacksValue(args, 'status')) return usageError(entry, '--status needs a value, e.g. in_progress');
   let tasks;
   let resolved = null;
   try {
@@ -1906,7 +1909,7 @@ async function runTaskListCli(args) {
     console.log(JSON.stringify(tasks, null, 2));
     return 0;
   }
-  if (session && !sessionArg) console.log(`Session ${resolved.id.slice(0, 8)}`);
+  if (own) console.log(`Session ${resolved.id.slice(0, 8)}`);
   if (!tasks.length) {
     console.log('No tasks match.');
     return 0;

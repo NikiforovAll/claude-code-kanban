@@ -363,9 +363,11 @@ describe('CLI argument parsing', { concurrency: true }, () => {
   });
 
   it('does not fall back to the calling session when --project has no path', async () => {
-    const { code, stderr } = await runCli(['task', 'list', '--project'], { ...env(), CLAUDE_CODE_SESSION_ID: 'aaaa1111' });
-    assert.equal(code, 1);
-    assert.match(stderr, /--project needs a path/);
+    const own = { ...env(), CLAUDE_CODE_SESSION_ID: 'aaaa1111' };
+    for (const { code, stderr } of await Promise.all(['--project', '--project='].map((flag) => runCli(['task', 'list', flag], own)))) {
+      assert.equal(code, 1);
+      assert.match(stderr, /--project needs a path/);
+    }
   });
 
   it('wants a value for --status', async () => {
