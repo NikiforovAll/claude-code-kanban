@@ -62,26 +62,51 @@ const COMMANDS = {
     },
   },
   pane: {
-    summary: 'Add live panes (a URL, a local file or a shell) to a session\'s view, without switching to them',
+    summary: 'Add live panes (URLs, local files or a shell) to a session\'s view, and switch to them',
     verbs: {
       add: {
-        summary: 'Add a pane to a session; it opens as a tab next to Board, in the background',
-        usage: 'claude-code-kanban pane add <url|file> | --shell [<folder>] [--run <cmd>] [--title <text>] [--session <id>] [--json]',
+        summary: 'Add panes to a session as tabs next to Board; --show switches to the first one',
+        usage: 'claude-code-kanban pane add <url|file>... | --shell [<folder>] [--run <cmd>] [--show] [--group <name>] [--title <text>] [--session <id>] [--json]',
         flags: {
-          '<url|file>': 'An http(s) URL, a local HTML, markdown, text or image file, or a scratchpad (its folder or scratchpad.json; needs the scratch CLI). Relative paths resolve against the current dir',
+          '<url|file>': 'An http(s) URL, a local HTML, markdown, text or image file, or a scratchpad (its folder or scratchpad.json; needs the scratch CLI). Relative paths resolve against the current dir. Several give one pane each',
+          '--show': 'Switch the board to the pane, the first of several. Use when the user asks to open something. Without it the pane waits in the background',
+          '--group <name>': 'Put the panes in the tab group with this name, made when missing. Use when the user asks for a group. Works on the board pages open now',
           '--shell [<folder>]': 'A plain shell (the terminal shell, no claude) in <folder> (default: the current dir). Needs the board\'s terminal. Each add opens a new shell; closing the pane ends it',
           '--run <cmd>': 'With --shell: a one-line command the shell runs when it starts, and again on each restart',
-          '--title <text>': 'Tab title (default: the host or file name)',
+          '--title <text>': 'Tab title, for a single pane (default: the host or file name)',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
-          '--json': 'Output JSON (the new pane, with frameable: true, false, or null when unknown)',
+          '--json': 'Output JSON (the new pane, with frameable: true, false, or null when unknown; an array for several targets)',
         },
-        notes: 'The board does not switch to the new pane; the user opens it. Prints the pane id. The same target added again prints the pane it already has. A URL on the board\'s or the hub\'s own origin is refused, and a file must be one the board can preview. A site whose headers refuse framing (X-Frame-Options, CSP frame-ancestors) is still added, but its pane shows an "Open in new tab" card, and a note line says so.',
+        notes: 'Prints the pane id. --show does what `pane show` does. The same target added again prints the pane it already has. A URL on the board\'s or the hub\'s own origin is refused, and a file must be one the board can preview. A site whose headers refuse framing (X-Frame-Options, CSP frame-ancestors) is still added, but its pane shows an "Open in new tab" card, and a note line says so.',
         examples: [
           'claude-code-kanban pane add http://localhost:5173',
           'claude-code-kanban pane add ./report.html --title Report',
+          'claude-code-kanban pane add ./plan.md ./notes.md --show --group Auth',
           'claude-code-kanban pane add --shell . --run "npm test -- --watch" --title Tests',
         ],
         run: runPaneAddCli,
+      },
+      show: {
+        summary: 'Switch the board to a pane the session has, or back to the board',
+        usage: 'claude-code-kanban pane show <pane-id|board> [--session <id>]',
+        flags: {
+          '<pane-id|board>': 'The id `pane add` or `pane list` printed, or `board`',
+          [SESSION_FLAG]: SESSION_FLAG_HELP,
+        },
+        notes: 'Leaves the terminal view when it covers the pane. When another session is on screen, the user gets a toast with an Open button instead.',
+        examples: ['claude-code-kanban pane show p3'],
+        run: runPaneShowCli,
+      },
+      rename: {
+        summary: 'Change the tab title of a pane',
+        usage: 'claude-code-kanban pane rename <pane-id> <title> [--session <id>]',
+        flags: {
+          '<pane-id>': 'The id `pane add` or `pane list` printed',
+          '<title>': 'The new title; "" gives the pane its default title back',
+          [SESSION_FLAG]: SESSION_FLAG_HELP,
+        },
+        examples: ['claude-code-kanban pane rename p3 "Release plan"'],
+        run: runPaneRenameCli,
       },
       rm: {
         summary: 'Remove a pane from a session',
@@ -857,38 +882,96 @@ const panesPath = (sessionId, paneId) =>
   `/api/panes/${encodeURIComponent(sessionId)}${paneId ? `/${encodeURIComponent(paneId)}` : ''}`;
 
 async function runPaneAddCli(args, entry) {
-  const [target] = positionals(args, ['--session', '--title', '--run']);
+  const targets = positionals(args, ['--session', '--title', '--run', '--group']);
   const shell = args.includes('--shell');
-  if (!target && !shell) {
+  if (!targets.length && !shell) {
     printLeafHelp(entry);
     return 1;
   }
   const run = getArgValue(args, 'run');
   if (run && !shell) return usageError(entry, '--run needs --shell');
+  const title = getArgValue(args, 'title') || '';
+  const several = targets.length > 1;
+  if (several && shell) return usageError(entry, '--shell takes one folder');
+  if (several && title) return usageError(entry, '--title needs a single target');
   const resolved = await resolveSessionArg(entry, args, PANES_WHY);
   if (!resolved) return 1;
   try {
-    const title = getArgValue(args, 'title') || '';
-    const pad = shell ? null : scratchpadTarget(target);
-    const body = shell
-      ? { kind: 'shell', target: canonicalDir(target || '.'), title, ...(run && { run }) }
-      : pad
-        ? { kind: 'scratchpad', target: pad, title }
-        : { target: cliTarget(target), title };
-    const out = await cliPostJson(panesPath(resolved.id), body, 'Pane add');
-    if (!out) return 1;
-    const { pane } = out;
-    let frameable;
-    if (pane.kind === 'url') {
+    const json = args.includes('--json');
+    const added = [];
+    let failed = false;
+    for (const target of shell ? [targets[0] || '.'] : targets) {
+      const pad = shell ? null : scratchpadTarget(target);
+      const body = shell
+        ? { kind: 'shell', target: canonicalDir(target), title, ...(run && { run }) }
+        : pad
+          ? { kind: 'scratchpad', target: pad, title }
+          : { target: cliTarget(target), title };
+      const out = await cliPostJson(panesPath(resolved.id), body, several ? `Pane add ${target}` : 'Pane add');
+      if (out) added.push(out);
+      else failed = true;
+    }
+    if (!added.length) return 1;
+    const group = getArgValue(args, 'group');
+    const ids = added.map((a) => a.pane.id);
+    const sent = [];
+    if (group) sent.push(await cliPostJson(`${panesPath(resolved.id)}/group`, { ids, name: group }, 'Pane group'));
+    if (args.includes('--show')) sent.push(await showPane(resolved.id, ids[0]));
+    if (sent.includes(null)) failed = true;
+    if (sent.some((r) => r?.tabs === 0)) console.error(NO_TAB_NOTE);
+    const printed = await Promise.all(added.map(async ({ pane }) => {
+      if (pane.kind !== 'url') return pane;
       try {
-        ({ frameable } = await cliGetJson(`${panesPath(resolved.id, pane.id)}/framing`, 'Pane framing'));
-      } catch {}
-    }
-    if (args.includes('--json')) console.log(JSON.stringify({ ...pane, frameable }, null, 2));
-    else console.log(`${pane.id}  ${pane.title}${out.added ? '' : ' (already there)'}`);
-    if (frameable === false && !args.includes('--json')) {
-      console.log(`note: ${new URL(pane.target).host} refuses framing, so the pane shows an "Open in new tab" card. Look for a URL of the same content that allows framing.`);
-    }
+        const { frameable } = await cliGetJson(`${panesPath(resolved.id, pane.id)}/framing`, 'Pane framing');
+        return { ...pane, frameable };
+      } catch {
+        return pane;
+      }
+    }));
+    if (json) console.log(JSON.stringify(several ? printed : printed[0], null, 2));
+    else printed.forEach((pane, i) => {
+      console.log(`${pane.id}  ${pane.title}${added[i].added ? '' : ' (already there)'}`);
+      if (pane.frameable === false) {
+        console.log(`note: ${new URL(pane.target).host} refuses framing, so the pane shows an "Open in new tab" card. Look for a URL of the same content that allows framing.`);
+      }
+    });
+    return failed ? 1 : 0;
+  } catch (e) { reportCliError(e); return 1; }
+}
+
+// The board keeps neither the pane on screen nor the groups, so with no page open nothing happens.
+const NO_TAB_NOTE = 'note: no board page is open, so --show, --group and `pane show` changed nothing';
+const showPane = (sessionId, paneId) => cliPostJson(`${panesPath(sessionId, paneId)}/show`, {}, 'Pane show');
+
+async function runPaneShowCli(args, entry) {
+  const [paneId] = positionals(args, ['--session']);
+  if (!paneId) {
+    printLeafHelp(entry);
+    return 1;
+  }
+  const resolved = await resolveSessionArg(entry, args, PANES_WHY);
+  if (!resolved) return 1;
+  try {
+    const out = await showPane(resolved.id, paneId);
+    if (!out) return 1;
+    if (out.tabs === 0) console.error(NO_TAB_NOTE);
+    else console.log(`Showing ${paneId === 'board' ? 'the board' : `pane ${paneId}`} in session ${resolved.id.slice(0, 8)}`);
+    return 0;
+  } catch (e) { reportCliError(e); return 1; }
+}
+
+async function runPaneRenameCli(args, entry) {
+  const [paneId, ...words] = positionals(args, ['--session']);
+  if (!paneId || !words.length) {
+    printLeafHelp(entry);
+    return 1;
+  }
+  const resolved = await resolveSessionArg(entry, args, PANES_WHY);
+  if (!resolved) return 1;
+  try {
+    const out = await cliSendJson('PATCH', panesPath(resolved.id, paneId), { title: words.join(' ') }, 'Pane rename');
+    if (!out) return 1;
+    console.log(`${paneId}  ${out.layout.panes.find((p) => p.id === paneId).title}`);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }

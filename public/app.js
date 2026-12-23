@@ -12017,6 +12017,14 @@ function setupEventSource() {
         applyPaneLayout(data.sessionId, data.layout);
       }
 
+      if (data.type === 'pane:group') {
+        handlePaneGroupEvent(data);
+      }
+
+      if (data.type === 'pane:show') {
+        handlePaneShowEvent(data);
+      }
+
       if (data.type === 'addon:changed') {
         dockAddonUp.clear();
         if (dockSid) fetchDockAddons(dockSid);
@@ -16334,20 +16342,37 @@ function groupPaneTab(id, to) {
   const sid = paneSessionId();
   const item = sid && paneStripItems(sid).find((it) => it.ids.includes(id));
   if (!item || item.ids.includes('board')) return;
+  const target = movePanesToGroup(sid, item.ids, to);
+  if (to === 'new') beginPaneGroupRename(target.id);
+}
+
+function movePanesToGroup(sid, ids, to, name = '') {
   const groups = getPaneGroups(sid);
-  for (const g of groups) g.ids = g.ids.filter((t) => !item.ids.includes(t));
+  for (const g of groups) g.ids = g.ids.filter((t) => !ids.includes(t));
   let target = groups.find((g) => g.id === to);
   if (to === 'new') {
     const used = new Set(groups.filter((g) => g.ids.length).map((g) => g.color));
     const color =
       PANE_GROUP_COLORS.find((c) => !used.has(c)) || PANE_GROUP_COLORS[groups.length % PANE_GROUP_COLORS.length];
-    target = { id: `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: '', color, ids: [] };
+    target = { id: `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name, color, ids: [] };
     groups.push(target);
   }
-  if (target) Object.assign(target, { ids: [...target.ids, ...item.ids], closed: false });
+  if (target) Object.assign(target, { ids: [...target.ids, ...ids], closed: false });
   setPaneGroups(sid, groups);
   syncPanes();
-  if (to === 'new') beginPaneGroupRename(target.id);
+  return target;
+}
+
+// `pane add --group`. Every open window gets the event; the re-read finds the group another one made.
+async function handlePaneGroupEvent({ sessionId: sid, ids: paneIds, name }) {
+  if (!paneLayouts.has(sid)) await fetchPaneLayout(sid);
+  paneGroups = loadPaneState(PANE_GROUPS_KEY, store);
+  const ids = paneStripItems(sid)
+    .filter((it) => !it.ids.includes('board') && it.ids.some((id) => paneIds.includes(id)))
+    .flatMap((it) => it.ids);
+  if (!ids.length) return;
+  const same = getPaneGroups(sid).find((g) => g.name.toLowerCase() === name.toLowerCase());
+  movePanesToGroup(sid, ids, same?.id ?? 'new', name);
 }
 
 // A collapsed group cannot hold the tab on screen, so collapsing it moves to the next open item.
@@ -20431,6 +20456,15 @@ function revealPane(sid, onScreen) {
   if (onScreen && !wantsTerminal()) syncPanes();
   else if (sid === currentSessionId && wantsTerminal()) toggleTerminal();
   else openSession(sid);
+}
+
+// `pane show` and `pane add --show`. Another session on screen stays there and gets a toast.
+function handlePaneShowEvent({ sessionId: sid, paneId, title }) {
+  setActivePaneId(sid, paneId);
+  if (sid === paneSessionId()) revealPane(sid, true);
+  else if (paneId !== 'board') {
+    showToast(`${title} is ready to view`, 'success', { label: 'Open', onClick: () => revealPane(sid, false) });
+  }
 }
 
 function toastPaneAdded(sid, onScreen, label) {

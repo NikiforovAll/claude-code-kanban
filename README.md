@@ -98,7 +98,7 @@ With no subcommand, `claude-code-kanban` starts the server. Subcommands talk to 
 - `group list` to list the session groups, temporary ones included, with the members the sidebar's Active view shows (active, pinned or sticky); `--all` for every member.
 - `task list` and `project list` to read tasks and projects.
 - `doc link|unlink|list|preview` to link a file or URL to a session, or show it in the preview.
-- `pane add|rm|list` to add live panes to a session's view.
+- `pane add|show|rename|rm|list` to add live panes to a session's view, switch to them and rename them.
 - `dispatch start|list|end` to start sessions with a task in the board's terminal, and end them.
 - `skills get <name>` to print the guide for a skill bundled with this version.
 

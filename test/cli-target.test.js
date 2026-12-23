@@ -371,6 +371,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
         if (req.url.startsWith('/api/session/resolve')) return res.end('{"id":"abcdef12-full"}');
         if (req.method === 'POST') return res.end(JSON.stringify({ pane, added: true, layout: {} }));
         if (req.method === 'DELETE') return res.end('{"layout":{}}');
+        if (req.method === 'PATCH') return res.end(JSON.stringify({ layout: { panes: [{ ...pane, title: JSON.parse(raw).title }] } }));
         if (req.url.endsWith('/framing')) return res.end('{"frameable":false}');
         res.end(JSON.stringify({ rev: 1, panes: [pane], updatedAt: 1 }));
       });
@@ -379,7 +380,14 @@ describe('CLI argument parsing', { concurrency: true }, () => {
     try {
       const cliEnv = { CLAUDE_CONFIG_DIR: tempConfigDir(), PORT: String(srv.address().port) };
       const run = (args) => runCli(['pane', ...args, '--session', 'abcdef'], cliEnv);
-      const [add, rm, list] = await Promise.all([run(['add', 'http://localhost:8228', '--title', 'Sideshow']), run(['rm', 'p1']), run(['list'])]);
+      const [add, rm, list, rename] = await Promise.all([
+        run(['add', 'http://localhost:8228', '--title', 'Sideshow']),
+        run(['rm', 'p1']),
+        run(['list']),
+        run(['rename', 'p1', 'Release plan']),
+      ]);
+      assert.equal(rename.code, 0, rename.stderr);
+      assert.equal(rename.stdout.trim(), 'p1  Release plan');
       assert.equal(add.code, 0, add.stderr);
       assert.match(add.stdout, /^p1 {2}Sideshow\nnote: localhost:8228 refuses framing/);
       assert.equal(rm.code, 0, rm.stderr);
@@ -388,8 +396,47 @@ describe('CLI argument parsing', { concurrency: true }, () => {
         'DELETE /api/panes/abcdef12-full/p1',
         'GET /api/panes/abcdef12-full',
         'GET /api/panes/abcdef12-full/p1/framing',
+        'PATCH /api/panes/abcdef12-full/p1 {"title":"Release plan"}',
         'POST /api/panes/abcdef12-full {"target":"http://localhost:8228/","title":"Sideshow"}',
       ]);
+    } finally {
+      srv.close();
+    }
+  });
+
+  it('pane add takes several files and shows the first one added', async () => {
+    const seen = [];
+    let n = 0;
+    const srv = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => { raw += c; });
+      req.on('end', () => {
+        res.setHeader('Content-Type', 'application/json');
+        if (req.url.startsWith('/api/session/resolve')) return res.end('{"id":"abcdef12-full"}');
+        const { target, ids, name } = JSON.parse(raw);
+        seen.push(`${req.url} ${target ? path.basename(target) : ids ? `${ids} ${name}` : ''}`.trim());
+        if (target?.endsWith('missing.md')) {
+          res.statusCode = 404;
+          return res.end('{"error":"File not found"}');
+        }
+        res.end(JSON.stringify({ pane: { id: `p${++n}`, kind: 'markdown', target, title: 'T' }, added: true }));
+      });
+    });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    try {
+      const cliEnv = { CLAUDE_CONFIG_DIR: tempConfigDir(), PORT: String(srv.address().port) };
+      const run = (args) => runCli(['pane', ...args, '--session', 'abcdef'], cliEnv);
+      const add = await run(['add', 'missing.md', 'a.md', 'b.md', '--show', '--group', 'Auth']);
+      assert.equal(add.code, 1);
+      assert.match(add.stderr, /missing\.md failed \(404\)/);
+      const panes = '/api/panes/abcdef12-full';
+      assert.deepEqual(seen, [`${panes} missing.md`, `${panes} a.md`, `${panes} b.md`, `${panes}/group p1,p2 Auth`, `${panes}/p1/show`]);
+      seen.length = 0;
+      const [show, titled] = await Promise.all([run(['show', 'board']), run(['add', 'a.md', 'b.md', '--title', 'X'])]);
+      assert.equal(show.code, 0, show.stderr);
+      assert.equal(titled.code, 1);
+      assert.match(titled.stderr, /--title needs a single target/);
+      assert.deepEqual(seen, [`${panes}/board/show`]);
     } finally {
       srv.close();
     }

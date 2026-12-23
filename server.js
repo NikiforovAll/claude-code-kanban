@@ -82,6 +82,7 @@ const { createScratchpadDirResolver, scratchpadRoot } = require('./lib/scratchpa
 const { readSettings } = require('./lib/claude-settings');
 const { readGitBranch, sessionGitBranch } = require('./lib/git-branch');
 const { createLinkedDocStore, linkUrl } = require('./lib/linked-docs');
+const { oneLine } = require('./lib/one-line');
 const { createPaneStore, isOwnOrigin } = require('./lib/panes');
 const { setTask } = require('./lib/md-tasks');
 const { createAddonStore, sampleUrl } = require('./lib/addons');
@@ -4550,6 +4551,28 @@ app.post('/api/panes/:sessionId/:paneId/task', async (req, res) => {
   } catch (error) {
     paneRouteError(res, error, 'POST /api/panes/task');
   }
+});
+
+// The groups live in the browser, so this only tells the open pages.
+app.post('/api/panes/:sessionId/group', (req, res) => {
+  const { sessionId } = req.params;
+  const name = oneLine(req.body?.name, 40);
+  const ids = req.body?.ids;
+  if (!name) return res.status(400).json({ error: 'name is required', code: 'bad_name' });
+  const known = new Set(panes.get(sessionId).panes.map((p) => p.id));
+  if (!Array.isArray(ids) || !ids.length || !ids.every((id) => known.has(id))) {
+    return res.status(400).json({ error: 'ids must list panes of the session', code: 'bad_ids' });
+  }
+  broadcast({ type: 'pane:group', sessionId, ids, name });
+  res.json({ success: true, tabs: clients.size });
+});
+
+app.post('/api/panes/:sessionId/:paneId/show', (req, res) => {
+  const { sessionId, paneId } = req.params;
+  const pane = panes.get(sessionId).panes.find((p) => p.id === paneId);
+  if (!pane && paneId !== 'board') return res.status(404).json({ error: `No pane ${paneId} in session ${sessionId}`, code: 'no_pane' });
+  broadcast({ type: 'pane:show', sessionId, paneId, title: pane?.title });
+  res.json({ success: true, tabs: clients.size });
 });
 
 app.patch('/api/panes/:sessionId/:paneId', (req, res) => {

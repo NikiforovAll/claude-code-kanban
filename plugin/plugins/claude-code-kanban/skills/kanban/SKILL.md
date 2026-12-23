@@ -1,6 +1,6 @@
 ---
 name: kanban
-description: Kanban board CLI — show the user a file or page, link a doc or PR, add a pane, open or pin a session, find a session's transcript, list tasks.
+description: Kanban board CLI — open files or pages for the user, link a doc or PR, add a pane, open or pin a session, find a session's transcript, list tasks.
 argument-hint: '[doc|pane|session|task|project|dispatch|terminal] <subcommand> [target]'
 ---
 
@@ -15,7 +15,7 @@ This session id is `${CLAUDE_SESSION_ID}`. `--session` defaults to it through `$
 | Command | Subcommands |
 |---|---|
 | `doc` | `link`, `unlink` a file or URL to the session · `list` its links · `preview` a file in a modal |
-| `pane` | `add` a URL or a local file as a background tab · `rm` · `list` |
+| `pane` | `add` URLs or local files as tabs · `show` one · `rename` · `rm` · `list` |
 | `session` | `map` the sidebar's tree, start here · `list` · `search <text>` · `open <id>` focuses it · `view <id>` stats and transcript path · `plan <id>` · `agents <id>` · `cost <id> [--agent <agent id>]` opens its costs · `pin <id>` · `group <id> <group>`, `ungroup <id>` in the sidebar |
 | `group` | `list` the sidebar groups, by name and id · `create <name>` · `rename <group> <name>` · `rm <group>` · `prune` the empty ones |
 | `task` | `list` for a session, a project or the whole board |
@@ -31,13 +31,15 @@ This session id is `${CLAUDE_SESSION_ID}`. `--session` defaults to it through `$
 
 With no argument, run nothing on the board: show the user the table above.
 
-An argument with no command name works on this session and its files. `open` and `preview` both mean `doc preview`, and with no target they mean the file this conversation is about. `open` focuses a session only as `session open`.
+An argument with no command name works on this session and its files, by default the file this conversation is about. `open` focuses a session only as `session open`.
 
 ## Keep the board still
 
-The user works in other windows while you run, so pick the quiet command. `doc link` and `pane add` add an entry the user opens when ready. `doc preview` is the one command that opens a modal on the user's screen: use it when the user asks to see something now.
+The user works in other windows while you run, so pick the quiet command: `doc link` and `pane add` add an entry the user opens when ready.
 
-To show the user a page, a prototype or a collage of screenshots, write it as HTML and link or preview that file. The preview renders HTML as authored in a sandboxed iframe and inlines its local stylesheets, scripts and images, so the file alone is enough.
+When the user asks to open or see files, run one `pane add --show` with all of them. When they say "preview", run `doc preview`, which opens a modal over their work.
+
+To show the user a page, a prototype or a collage of screenshots, write it as HTML and add that file as a pane. The board inlines its local stylesheets, scripts and images, so the file alone is enough.
 
 ## Scratchpads
 

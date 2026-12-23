@@ -16,7 +16,7 @@ A pane is a live page or a file that shows as a tab next to Board. Use it for so
 - Click **Open in a pane** in the Preview dialog to move the file you are reading into a pane.
 - Click **Open in a pane** in the message dialog to keep a session log message in a pane. The pane shows that message, also after older messages leave the Session Log panel. Right-click its tab and select **Open in message dialog** to open it in the dialog again.
 
-Claude adds panes with `pane add <url|file>`. The board does not switch to the new pane, so your view stays put. Any local server with a page works. `scratch ui <pad> --browser`, for example, prints a URL for the scratch viewer, which reloads itself when the pad changes.
+Claude adds panes with `pane add <url|file>`. The board does not switch to the new pane, so your view stays put. When you ask Claude to open a file, it adds `--show` and the board goes to the pane. Any local server with a page works. `scratch ui <pad> --browser`, for example, prints a URL for the scratch viewer, which reloads itself when the pad changes.
 
 ## Scratchpad panes
 
@@ -73,8 +73,9 @@ Put related tabs under a colored label, and collapse the group to make room in t
 - <kbd>Ctrl+Alt+1</kbd> to <kbd>Ctrl+Alt+9</kbd> count a group as one tab, open or collapsed. The key shows the group's last used tab and expands the group.
 - <kbd>[</kbd> and <kbd>]</kbd> go through the tabs of an open group and skip a collapsed one. Collapsing the group of the tab on screen shows the next tab.
 - A split is in the group of its tabs.
+- Ask Claude to open files in a named group, and it adds them with `pane add --show --group <name>`.
 
-Like splits, groups last until you close the browser tab.
+Groups are kept in the browser, so they are still there after you close the window or restart the board.
 
 ## Comment on a file pane
 

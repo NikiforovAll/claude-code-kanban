@@ -105,9 +105,9 @@ The server writes `server.json` on start, so the CLI finds a server that fell ba
 Cannot reach cck server for ~/.claude on port 3541. Start it first with "claude-code-kanban".
 ```
 
-Commands that change the browser view (`doc preview`, `session open`) act on board tabs that are open at that moment. With no tab open, nothing shows. `doc link`, `session pin` and `session group` are also kept by the server, so a tab that opens later shows them.
+Commands that change the browser view (`doc preview`, `pane show`, `session open`) act on board tabs that are open at that moment. With no tab open, nothing shows. `doc link`, `session pin` and `session group` are also kept by the server, so a tab that opens later shows them.
 
-`doc preview` is the only command that opens something on the user's screen. `doc link` and `pane add` change nothing on screen, so prefer them while the user works.
+`doc preview` opens a dialog on the user's screen, and `pane show` and `pane add --show` switch the board to a pane. `doc link` and a plain `pane add` change nothing on screen, so prefer them while the user works.
 
 ## doc
 
@@ -164,12 +164,28 @@ Adds live panes to a session's view: a web URL or a local file, each a tab next 
 ### pane add
 
 ```bash
-claude-code-kanban pane add <url|file> [--title <text>] [--session <id>] [--json]
+claude-code-kanban pane add <url|file>... [--show] [--group <name>] [--title <text>] [--session <id>] [--json]
 ```
 
-Adds a pane and prints its id and title. The board does not switch to it; the user opens the tab. The same target added again prints the pane it already has, marked `(already there)`. A URL on the board's or the hub's own origin is refused. A file must be one the board can preview: HTML, markdown, text or an image. A relative path resolves against the current directory.
+Adds a pane for each target and prints its id and title. The board does not switch to it, unless you add `--show`, which does what [`pane show`](#pane-show) does with the first pane. `--group` puts the panes in the [tab group](/claude-code-kanban/guides/panes/#tab-groups) with that name and makes the group when there is none. Groups are kept in the browser, so it works only on board pages that are open at that moment. `--title` needs a single target. The same target added again prints the pane it already has, marked `(already there)`. A URL on the board's or the hub's own origin is refused. A file must be one the board can preview: HTML, markdown, text or an image. A relative path resolves against the current directory.
 
-A site whose headers refuse framing (`X-Frame-Options` or CSP `frame-ancestors`) is still added, and a note line says that its pane shows an "Open in new tab" card. `--json` prints the new pane with `frameable`: `true`, `false`, or `null` when the check could not tell.
+A site whose headers refuse framing (`X-Frame-Options` or CSP `frame-ancestors`) is still added, and a note line says that its pane shows an "Open in new tab" card. `--json` prints the new pane with `frameable`: `true`, `false`, or `null` when the check could not tell. With several targets it prints an array.
+
+### pane show
+
+```bash
+claude-code-kanban pane show <pane-id|board> [--session <id>]
+```
+
+Switches the board to a pane of the session, or back to the board with `board`. If the terminal covers the pane, the board leaves the terminal. If another session is on screen, the board stays there and shows a toast with an **Open** button.
+
+### pane rename
+
+```bash
+claude-code-kanban pane rename <pane-id> <title> [--session <id>]
+```
+
+Changes the tab title of the pane. An empty title (`""`) gives the pane its default title back.
 
 ### pane rm
 
