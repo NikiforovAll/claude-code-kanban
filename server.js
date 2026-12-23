@@ -30,6 +30,7 @@ const { createNetGuard } = require('./lib/net-guard');
 const { isContained, realpathDeepest } = require('./lib/contain');
 const { resolveScratchSubdir, listScratchDir } = require('./lib/scratch-files');
 const { fileUrlToPath } = require('./lib/file-url');
+const { existingPaths } = require('./lib/existing-paths');
 const { httpError: previewError } = require('./lib/http-error');
 const { pluginStatus } = require('./lib/plugin-status');
 const { buildWorkflowIndex, parseWorkflowMeta, parseWorkflowRecord } = require('./lib/workflow-index');
@@ -62,7 +63,7 @@ const { inlineHtmlAssets, MIME_BY_EXT } = require('./lib/inline-assets');
 const previewAssets = require('./lib/preview-assets').createPreviewAssets();
 const { buildDecision, decisionFileName, isDecisionFile, approvalsFrom, boardRefusal } = require('./lib/approvals');
 const { getClaudeDir, getArgValue, storageNamespace, isDefaultClaudeDir } = require('./lib/claude-dir');
-const { readTerminalConfig, STRIP_ENV, expandFolder } = require('./lib/terminal');
+const { readTerminalConfig, STRIP_ENV, expandFolder, expandTilde } = require('./lib/terminal');
 const { createTerminalClient } = require('./lib/terminal-client');
 const { kanbotOn, kanbotModel, createKanbot, findKanbotApps, readCostServer } = require('./lib/kanbot');
 const { AGENT_ID_RE } = require('./cli');
@@ -4045,11 +4046,13 @@ function dropUrlFragment(abs) {
   return existsSync(trimmed) ? trimmed : abs;
 }
 
+const typedPath = (raw) => expandTilde(fileUrlToPath(raw));
+
 function resolvePreviewPath(rawPath, base) {
   if (!rawPath || typeof rawPath !== 'string') return null;
   // Every path entering the preview/link surface passes through here, so accepting
   // `file://` once covers /api/preview, /api/document/link and /api/file/resolve.
-  const filePath = fileUrlToPath(rawPath);
+  const filePath = typedPath(rawPath);
   // Normalized, not passed through: a linked document is identified by its path string,
   // and `C:/a/b` typed into the link editor has to reach the same string as the `C:\a\b`
   // a server-side `path.join` produces, or the same file is linked twice.
@@ -4346,6 +4349,11 @@ app.get('/api/preview/image', async (req, res) => {
   }
 });
 
+// API: Which relative paths a terminal row shows are real files, asked when the pointer rests on it.
+app.post('/api/file/existing', async (req, res) => {
+  res.json(await existingPaths(req.body?.paths, req.body?.bases));
+});
+
 // API: Resolve a hand-typed path to an absolute one, reporting whether it exists and
 // what it is. Deliberately not extension-restricted — a linked file the previewer can't
 // render (kind: null) is still linkable, the client just opens it in the editor instead.
@@ -4453,7 +4461,7 @@ async function resolvePaneTarget(target, base) {
     return { kind: 'url', target: url };
   }
   const hasBase = typeof base === 'string' && path.isAbsolute(base);
-  if (!hasBase && !path.isAbsolute(fileUrlToPath(target))) {
+  if (!hasBase && !path.isAbsolute(typedPath(target))) {
     throw previewError(400, 'target must be an http(s) URL, an absolute file path, or a relative path with an absolute base', 'bad_target');
   }
   const abs = resolvePreviewPath(target, base);

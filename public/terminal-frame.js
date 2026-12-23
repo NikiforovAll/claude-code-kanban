@@ -48,7 +48,7 @@
     return lines.join('\n');
   }
 
-  const PATH_ROOT = String.raw`(?:[A-Za-z]:[\\/]|\/(?=[\w.@+-]+\/)|\\\\(?=[\w.$-]+\\))`;
+  const PATH_ROOT = String.raw`(?:[A-Za-z]:[\\/]|~[\\/]|\/(?=[\w.@+-]+\/)|\\\\(?=[\w.$-]+\\))`;
   // A quoted path may hold spaces; a bare one ends at the first.
   const PATH_RE = new RegExp(
     [
@@ -65,6 +65,26 @@
       const found = quoted ?? m[0];
       return { index: m.index + (quoted ? 1 : 0), text: found, path: found.replace(/(?::\d+){1,2}$/, '') };
     });
+  }
+
+  // Text alone cannot tell `public/app.js` from `origin/main`, so the board checks these on disk.
+  const REL_CHARS = String.raw`\p{L}\p{N}_.@+\-`;
+  const REL_RE = new RegExp(
+    String.raw`(?<![${REL_CHARS}/\\:~$%])((?:[${REL_CHARS}]+[\\/])+(?:[${REL_CHARS}]*[\p{L}\p{N}_@+\-])?)(?::\d+){0,2}`,
+    'gu',
+  );
+  const REL_MAX_PER_LINE = 20;
+  const REL_HOVER_MS = 60;
+  const REL_REPLY_MS = 1000;
+  const REL_FOUND_TTL_MS = 60_000;
+  const REL_MISSING_TTL_MS = 3000;
+  const REL_CACHE_MAX = 500;
+
+  function relativePathsIn(text) {
+    return Array.from(text.matchAll(REL_RE), (m) => ({ index: m.index, text: m[0], path: m[1] })).slice(
+      0,
+      REL_MAX_PER_LINE,
+    );
   }
 
   // Cell x of each character, because a wide character spans two cells and translateToString counts it once.
@@ -106,6 +126,66 @@
 
     function up(t, data) {
       if (parentOrigin) win.parent.postMessage({ ...data, type: MSG + t }, parentOrigin);
+    }
+
+    function linksOn(term, y, cellReuse, find) {
+      const line = term.buffer.active.getLine(y - 1);
+      if (!line || !/[\\/]/.test(line.translateToString(true))) return [];
+      const { text, xs } = lineCells(line, term.cols, cellReuse);
+      return find(text).map((p) => ({
+        path: p.path,
+        text: p.text,
+        range: { start: { x: xs[p.index] + 1, y }, end: { x: xs[p.index + p.text.length - 1] + 1, y } },
+      }));
+    }
+
+    const rel = { cache: new Map(), id: 0, oldestId: 0, timer: 0, pending: null };
+
+    function relCached(p) {
+      const hit = rel.cache.get(p);
+      return hit && hit.until > Date.now() ? hit : null;
+    }
+
+    // Only the row under the pointer is asked for, and only once the pointer rests on it.
+    function relativeLinks(links, done) {
+      win.clearTimeout(rel.timer);
+      rel.pending = null;
+      const unknown = () => [...new Set(links.map((l) => l.path))].filter((p) => !relCached(p));
+      const finish = () => {
+        rel.pending = null;
+        const real = links.flatMap((l) => {
+          const abs = relCached(l.path)?.abs;
+          return abs ? [{ ...l, activate: (e) => upLink(e, abs) }] : [];
+        });
+        done(real.length ? real : undefined);
+      };
+      if (!unknown().length) return finish();
+      rel.timer = win.setTimeout(() => {
+        const paths = unknown();
+        if (!paths.length) return finish();
+        rel.pending = { id: ++rel.id, finish };
+        up('paths', { id: rel.id, paths });
+        // xterm holds back the other links of a row until every provider has answered.
+        rel.timer = win.setTimeout(finish, REL_REPLY_MS);
+      }, REL_HOVER_MS);
+    }
+
+    function onPathsReply({ id, paths, found }) {
+      if (id < rel.oldestId) return;
+      if (rel.cache.size > REL_CACHE_MAX) rel.cache.clear();
+      for (const p of paths) {
+        const abs = found[p];
+        rel.cache.set(p, { abs, until: Date.now() + (abs ? REL_FOUND_TTL_MS : REL_MISSING_TTL_MS) });
+      }
+      if (rel.pending?.id !== id) return;
+      win.clearTimeout(rel.timer);
+      rel.pending.finish();
+    }
+
+    // Another session has other folders, so an answer still on its way is for the wrong ones.
+    function forgetPaths() {
+      rel.cache.clear();
+      rel.oldestId = rel.id + 1;
     }
 
     // Ctrl+click (Cmd on macOS) on a folder skips the board's toast and opens the folder at once.
@@ -239,16 +319,12 @@
       const cellReuse = term.buffer.active.getNullCell();
       term.registerLinkProvider({
         provideLinks(y, done) {
-          const line = term.buffer.active.getLine(y - 1);
-          if (!line || !/[\\/]/.test(line.translateToString(true))) return done(undefined);
-          const { text, xs } = lineCells(line, term.cols, cellReuse);
-          const links = pathsIn(text).map((p) => ({
-            text: p.text,
-            range: { start: { x: xs[p.index] + 1, y }, end: { x: xs[p.index + p.text.length - 1] + 1, y } },
-            activate: (e) => upLink(e, p.path),
-          }));
+          const links = linksOn(term, y, cellReuse, pathsIn).map((l) => ({ ...l, activate: (e) => upLink(e, l.path) }));
           done(links.length ? links : undefined);
         },
+      });
+      term.registerLinkProvider({
+        provideLinks: (y, done) => relativeLinks(linksOn(term, y, cellReuse, relativePathsIn), done),
       });
       term.open(host);
       try {
@@ -368,6 +444,7 @@
 
     function open({ socketId, hello, reset }) {
       detach();
+      forgetPaths();
       up('opening', { socketId });
       const term = state.term;
       let outputSent = false;
@@ -434,6 +511,8 @@
           state.claims = new Set((m.keys || []).map(claimSig));
           state.forward = new Set(m.forward || []);
           return;
+        case 'paths':
+          return onPathsReply(m);
         case 'focus':
           return state.term.focus();
         case 'refresh':
@@ -447,7 +526,16 @@
   }
 
   if (typeof module === 'object' && module.exports) {
-    module.exports = { createTerminalFrame, claimSig, isClaimed, handsBack, parentOriginOf, tailOf, pathsIn };
+    module.exports = {
+      createTerminalFrame,
+      claimSig,
+      isClaimed,
+      handsBack,
+      parentOriginOf,
+      tailOf,
+      pathsIn,
+      relativePathsIn,
+    };
   } else {
     createTerminalFrame(root);
   }

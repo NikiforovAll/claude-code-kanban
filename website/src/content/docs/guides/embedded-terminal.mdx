@@ -57,6 +57,18 @@ In the terminal, <kbd>Ctrl+C</kbd> copies when you have a selection. With no sel
 
 To change the terminal text size, press <kbd>Ctrl++</kbd> or <kbd>Ctrl+-</kbd> while the terminal has focus. <kbd>Ctrl+0</kbd> resets it to the configured size. The page does not zoom. The browser remembers the size.
 
+## Open links and files
+
+Point at a web link or a file path in the terminal and click it. A web link opens in the browser and a file opens in the preview. For a folder, a message offers to open it. <kbd>Ctrl</kbd>+click opens the folder at once.
+
+These paths are links:
+
+- a full path, such as `C:\src\app.js` or `/home/me/app.js`
+- a path in your home folder, such as `~/notes.md`
+- a relative path with a slash, such as `src/app.js:12`, when the file or folder exists in the session's folder, or in the folder a shell pane started in
+
+A file name with no folder is not a link, and neither is a path that continues on the next row.
+
 ## Open a session in the terminal
 
 When you show the terminal for a session, Claude Code Kanban resumes that session with `claude --resume`.

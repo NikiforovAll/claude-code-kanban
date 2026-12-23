@@ -17816,6 +17816,16 @@ function openTerminalLink({ href, ctrl }) {
   if (url) hub.openExternal(url);
 }
 
+function sessionFolders(sid) {
+  const s = sessions.find((x) => x.id === sid);
+  return [s?.cwd, s?.project];
+}
+
+async function answerTerminalPaths({ id, paths }, bases, post) {
+  const found = await getJson('/api/file/existing', {}, { method: 'POST', body: { paths, bases } });
+  post('paths', { id, paths, found });
+}
+
 function onTerminalFrameMessage(t, m) {
   const socket = termState.socket;
   const current = socket && m.socketId === socket.id;
@@ -17836,6 +17846,7 @@ function onTerminalFrameMessage(t, m) {
     }
   } else if (t === 'key') replayKey(m, document.getElementById('terminal-key-proxy'));
   else if (t === 'link') openTerminalLink(m);
+  else if (t === 'paths') answerTerminalPaths(m, sessionFolders(termState.sessionId), postToTerminalFrame);
   // Chrome does not always fire focusin on the iframe element when its content takes focus.
   else if (t === 'focused') terminalHadFocus = terminalPaneFocused();
   else if (t === 'opening') {
@@ -18832,6 +18843,12 @@ function addShellFrame(parent, className, title, ptyId) {
   return s;
 }
 
+function shellFolders(s) {
+  const sid = paneSessionId();
+  if (s === shellDrawer.frame) return s.ptyId === shellDrawerTarget(true)?.id ? sessionFolders(sid) : [];
+  return [paneLayout(sid)?.panes.find((p) => p.target === s.ptyId)?.cwd];
+}
+
 function openShellFrame(s) {
   s.ended = false;
   setShellCard(s.el);
@@ -18902,6 +18919,10 @@ window.addEventListener('message', (e) => {
   }
   if (t === 'link') {
     openTerminalLink(m);
+    return;
+  }
+  if (t === 'paths') {
+    answerTerminalPaths(m, shellFolders(s), s.post);
     return;
   }
   if (t === 'focused') {
@@ -22293,7 +22314,7 @@ function webUrl(href) {
 }
 
 function isLocalHref(href) {
-  return /^file:/i.test(href) || (isAbsolutePath(href) && !href.startsWith('//'));
+  return /^(file:|~[\\/])/i.test(href) || (isAbsolutePath(href) && !href.startsWith('//'));
 }
 
 function openLocalHref(href, folderDirect) {

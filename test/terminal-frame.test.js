@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { createTerminalFrame, claimSig, isClaimed, parentOriginOf, tailOf, pathsIn } = require('../public/terminal-frame.js');
+const { createTerminalFrame, claimSig, isClaimed, parentOriginOf, tailOf, pathsIn, relativePathsIn } = require('../public/terminal-frame.js');
 
 const BOARD = 'http://localhost:3541';
 const app = readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
@@ -133,6 +133,7 @@ describe('createTerminalFrame', () => {
         this.unicode = {};
         this.modes = { sendFocusMode: false };
         this.csiHandlers = [];
+        this.linkProviders = [];
         this.parser = {
           registerOscHandler() {},
           registerCsiHandler: (id, fn) => this.csiHandlers.push({ id, fn }),
@@ -143,7 +144,7 @@ describe('createTerminalFrame', () => {
       }
       loadAddon() {}
       registerLinkProvider(provider) {
-        this.linkProvider = provider;
+        this.linkProviders.push(provider);
       }
       open() {}
       attachCustomKeyEventHandler(fn) {
@@ -251,7 +252,7 @@ describe('createTerminalFrame', () => {
     const line = { getCell: (x) => cells[x], translateToString: () => cells.map((c) => c.getChars()).join('') };
     term.buffer.active.getLine = (i) => (i === 4 ? line : undefined);
     let links;
-    term.linkProvider.provideLinks(5, (l) => {
+    term.linkProviders[0].provideLinks(5, (l) => {
       links = l;
     });
     assert.deepEqual(
@@ -262,7 +263,7 @@ describe('createTerminalFrame', () => {
     assert.deepEqual(w.posted.at(-1).message, { type: 'cck-term:link', href: 'C:/a/b.js' });
     links[0].activate({ ctrlKey: true });
     assert.deepEqual(w.posted.at(-1).message, { type: 'cck-term:link', href: 'C:/a/b.js', ctrl: true });
-    term.linkProvider.provideLinks(1, (l) => {
+    term.linkProviders[0].provideLinks(1, (l) => {
       links = l;
     });
     assert.equal(links, undefined);
@@ -283,7 +284,101 @@ describe('createTerminalFrame', () => {
       '\\\\nas01\\my share\\a.md',
     ]);
     assert.deepEqual(paths('regex \\\\d and \\\\'), []);
+    assert.deepEqual(paths('and ~/.claude-eom, ~\\x.md; not a~/b or ~5 or ~/'), ['~/.claude-eom', '~\\x.md']);
     assert.deepEqual(paths('C:/Program Files/x and "say C:/a b"'), ['C:/Program', 'C:/a']);
+  });
+
+  it('finds relative candidates but not parts of absolute paths or URLs', () => {
+    const paths = (s) => relativePathsIn(s).map((p) => p.path);
+    assert.deepEqual(paths('Update(public/app.js:12:3) in ./lib, ../x/y.md. and docs/'), ['public/app.js', './lib', '../x/y.md', 'docs/']);
+    assert.deepEqual(paths('src\\a.cs документи/план.md'), ['src\\a.cs', 'документи/план.md']);
+    assert.deepEqual(paths('https://example.com/a/b C:/a/b.js /home/me/x ~/dev/x $HOME/x app.js'), []);
+    assert.equal(relativePathsIn('see public/app.js:12').at(0).text, 'public/app.js:12');
+    assert.equal(relativePathsIn('a/b '.repeat(50)).length, 20);
+  });
+
+  describe('relative links', () => {
+    function hover(rows) {
+      const timers = new Map();
+      let next = 0;
+      const w = stubWindow({
+        setTimeout: (fn) => {
+          timers.set(++next, fn);
+          return next;
+        },
+        clearTimeout: (id) => timers.delete(id),
+      });
+      w.send(init);
+      const term = w.terms[0];
+      term.buffer.active.getLine = (i) => ({
+        getCell: (x) => rows[i][x] && { getChars: () => rows[i][x], getWidth: () => 1 },
+        translateToString: () => rows[i],
+      });
+      const replies = [];
+      return {
+        w,
+        replies,
+        ask: (y) => term.linkProviders[1].provideLinks(y, (l) => replies.push([y, l?.map((x) => x.text)]) && (w.links = l)),
+        tick: () => {
+          const due = [...timers.values()];
+          timers.clear();
+          for (const fn of due) fn();
+        },
+        asked: () => w.posted.map((p) => p.message).filter((m) => m.type === 'cck-term:paths'),
+      };
+    }
+
+    it('links only what the board finds, and asks once', () => {
+      const h = hover(['on origin/main see lib/a.js:3']);
+      h.ask(1);
+      assert.equal(h.asked().length, 0);
+      h.tick();
+      const [{ id, paths }] = h.asked();
+      assert.deepEqual(paths, ['origin/main', 'lib/a.js']);
+      h.w.send({ type: 'cck-term:paths', id, paths, found: { 'lib/a.js': 'C:/p/lib/a.js' } });
+      assert.deepEqual(h.replies, [[1, ['lib/a.js:3']]]);
+      h.w.links[0].activate();
+      assert.deepEqual(h.w.posted.at(-1).message, { type: 'cck-term:link', href: 'C:/p/lib/a.js' });
+      h.ask(1);
+      h.tick();
+      assert.equal(h.replies.length, 2);
+      assert.equal(h.asked().length, 1);
+    });
+
+    it('asks nothing for rows the pointer only passes, and keeps a late reply for later', () => {
+      const h = hover(['a/b', 'c/d', 'plain']);
+      h.ask(1);
+      h.ask(2);
+      h.tick();
+      assert.deepEqual(h.asked().map((m) => m.paths), [['c/d']]);
+      h.ask(3);
+      h.w.send({ type: 'cck-term:paths', id: h.asked()[0].id, paths: ['c/d'], found: { 'c/d': 'C:/c/d' } });
+      assert.deepEqual(h.replies, [[3, undefined]]);
+      h.ask(2);
+      assert.deepEqual(h.replies.at(-1), [2, ['c/d']]);
+      assert.equal(h.asked().length, 1);
+    });
+
+    it('forgets paths when another session opens', () => {
+      const h = hover(['a/b']);
+      h.w.win.WebSocket = class {};
+      h.ask(1);
+      h.tick();
+      h.w.send({ type: 'cck-term:open', socketId: 1, hello: {} });
+      h.w.send({ type: 'cck-term:paths', id: h.asked()[0].id, paths: ['a/b'], found: { 'a/b': 'C:/old/a/b' } });
+      h.ask(1);
+      h.tick();
+      assert.equal(h.asked().length, 2);
+      assert.deepEqual(h.replies, []);
+    });
+
+    it('answers xterm when the board does not', () => {
+      const h = hover(['a/b']);
+      h.ask(1);
+      h.tick();
+      h.tick();
+      assert.deepEqual(h.replies, [[1, undefined]]);
+    });
   });
 
   it('hands a claimed key to the board and keeps the rest', () => {
