@@ -900,7 +900,8 @@ body::before {
   flex: 1;
   overflow-y: auto;
   padding: 0 14px 24px;
-  scroll-padding-bottom: 24px;
+  /* The top keeps a row the keys move to clear of the sticky group header. */
+  scroll-padding: 36px 0 24px;
 }
 
 .sessions-list.zen {
@@ -11867,6 +11868,12 @@ pre.mermaid[data-mermaid-error]::before {
   cursor: pointer;
 }
 
+/* Over the sticky header right below, whose background would cut off the shadow. */
+.sg-section-toggle.kb-selected {
+  position: relative;
+  z-index: 3;
+}
+
 .sg-section-toggle:hover {
   color: var(--text-primary);
 }
@@ -12024,6 +12031,11 @@ pre.mermaid[data-mermaid-error]::before {
   top: 0;
   z-index: 2;
   background: var(--sidebar-bg, var(--bg-surface));
+}
+
+/* Room for the shadow of a selected first row, which the sticky header would cover. */
+:is(.session-group-sessions, .project-group-sessions):not(:empty) {
+  padding-top: 3px;
 }
 
 .sg-drop-blocked {
