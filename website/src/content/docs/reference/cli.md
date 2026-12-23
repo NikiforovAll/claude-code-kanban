@@ -157,9 +157,38 @@ Put the file path first. The CLI reads the first argument that does not start wi
 
 The preview cannot show a web page. With an `http://` or `https://` URL, `doc preview` links it to the session, the same as `doc link`, and prints `URL linked to session <id>: <url>`. A browser opens a new tab only after a click, so the board tab on screen shows a message with an **Open** button for 8 seconds. Tabs that are not on screen show the message without the button.
 
+## screen
+
+```bash
+claude-code-kanban screen [--json]
+```
+
+Prints what the board shows now, so an agent can act on "close this" or "open that one": the open session, the dialogs, terminal, panes and dock page on screen, the panes that are not on screen, and the session cards in view in the sidebar.
+
+```text
+The user is looking at session 4343eea0 "api-worker". This is not your session: add --session 4343eea0 to pane commands.
+
+Visible now:
+  on top: dialog "risks.md" of C:\work\risks.md (only the user can close it)
+  under that: terminal
+
+Not visible:
+  pane p3 "Plan"  C:\work\plan.md  (shows when the terminal is hidden)
+  board (tasks)
+  pane p4 "Notes"  C:\work\notes.md
+
+Sessions in the sidebar, top to bottom:
+  1. 925590ef  spec-review
+  2. 4343eea0  api-worker  (open)
+```
+
+The command asks the open board pages and stores nothing. With several windows it takes the one on screen that had focus last. When the board is behind another tab or app, it says so and prints what the user sees when they return. When no page is open or none answers, it says so and exits with 1. It does not report text, selection or scroll position. `--json` prints `{status, screen}`, where `status` is `ok`, `off_screen`, `no_page` or `no_answer`.
+
 ## pane
 
 Adds live panes to a session's view: a web URL or a local file, each a tab next to Board. The commands take `--session` like `doc`.
+
+`pane show`, `pane rename` and `pane rm` take a pane by its id (`p3`), its title or its file name, with or without the extension. A part of the name is enough when it matches one pane. When it matches several, the command lists them and changes nothing.
 
 ### pane add
 
@@ -174,7 +203,7 @@ A site whose headers refuse framing (`X-Frame-Options` or CSP `frame-ancestors`)
 ### pane show
 
 ```bash
-claude-code-kanban pane show <pane-id|board> [--session <id>]
+claude-code-kanban pane show <pane|board> [--session <id>]
 ```
 
 Switches the board to a pane of the session, or back to the board with `board`. If the terminal covers the pane, the board leaves the terminal. If another session is on screen, the board stays there and shows a toast with an **Open** button.
@@ -182,7 +211,7 @@ Switches the board to a pane of the session, or back to the board with `board`. 
 ### pane rename
 
 ```bash
-claude-code-kanban pane rename <pane-id> <title> [--session <id>]
+claude-code-kanban pane rename <pane> <title> [--session <id>]
 ```
 
 Changes the tab title of the pane. An empty title (`""`) gives the pane its default title back.
@@ -190,10 +219,10 @@ Changes the tab title of the pane. An empty title (`""`) gives the pane its defa
 ### pane rm
 
 ```bash
-claude-code-kanban pane rm <pane-id> [--session <id>]
+claude-code-kanban pane rm <pane> [--session <id>]
 ```
 
-Removes the pane.
+Removes the pane. The shell of a shell pane ends.
 
 ### pane list
 
@@ -329,10 +358,10 @@ Focuses the session in connected board tabs.
 ### session view
 
 ```bash
-claude-code-kanban session view <id> [--json]
+claude-code-kanban session view [<session>] [--json]
 ```
 
-Prints the session's title, status, project, branch and task counts. When the plugin's mod has recorded the session, it also prints the model, context window use, cost and rate limits. The last line is the path of the session's transcript (`Transcript: <path>.jsonl`): to learn what a session did, read it. `--json` prints the full session object, with the path in `jsonlPath`.
+Prints the session's title, status, project, branch and task counts. When the plugin's mod has recorded the session, it also prints the model, context use, cost and rate limits. Context use is measured against the auto-compact point when one is set, as on the session card. With no session, it uses the one that runs the command (`$PREVIEW_SESSION`, else `$CLAUDE_CODE_SESSION_ID`). The last line is the path of the session's transcript (`Transcript: <path>.jsonl`): to learn what a session did, read it. `--json` prints the full session object, with the path in `jsonlPath`.
 
 ### session pin
 
@@ -369,18 +398,18 @@ The server keeps groups in `<config-dir>/.cck/groups.json`, and connected board 
 ### session plan
 
 ```bash
-claude-code-kanban session plan <id> [--json]
+claude-code-kanban session plan [<session>] [--json]
 ```
 
-Prints the plan that plan mode saved for the session, or `No plan saved for session <id>.` `--json` prints `{content, slug}`.
+Prints the plan that plan mode saved for the session, or `No plan saved for session <id>.` With no session, it uses the one that runs the command (`$PREVIEW_SESSION`, else `$CLAUDE_CODE_SESSION_ID`). `--json` prints `{content, slug}`.
 
 ### session agents
 
 ```bash
-claude-code-kanban session agents <id> [--json]
+claude-code-kanban session agents [<session>] [--json]
 ```
 
-Lists the subagents of the session with the columns `AGENT`, `STATUS`, `AGE`, `TYPE` and `DESCRIPTION`, and prints `Waiting for the user.` when the session waits for an answer. It needs the cck hooks in the config dir (`--install`). `--json` prints `{agents, waitingForUser}`.
+Lists the subagents of the session with the columns `AGENT`, `STATUS`, `AGE`, `TYPE` and `DESCRIPTION`, and prints `Waiting for the user.` when the session waits for an answer. With no session, it uses the one that runs the command (`$PREVIEW_SESSION`, else `$CLAUDE_CODE_SESSION_ID`). It needs the cck hooks in the config dir (`--install`). `--json` prints `{agents, waitingForUser}`.
 
 ### session cost
 
@@ -601,7 +630,7 @@ Prints a guide that ships with this version. The only guide now is `dispatch`, w
 | `CCK_URL` | Full base URL that subcommands connect to. Wins over `PORT` and `server.json`. |
 | `PORT` | The server port, and the port that subcommands connect to. |
 | `CLAUDE_CONFIG_DIR`, `CLAUDE_DIR` | Config dir, when `--dir` is not given. |
-| `CLAUDE_CODE_SESSION_ID` | Set by Claude Code. Default for `--session` in `doc` and `pane`, after `PREVIEW_SESSION` (see [doc](#doc)). `dispatch start` records it as the parent. `dispatch resume` records it the same way. `dispatch list`, `dispatch end` and `terminal list` use it to find your dispatches. |
+| `CLAUDE_CODE_SESSION_ID` | Set by Claude Code. Default session of `doc`, `pane`, `task list`, `session view`, `session plan` and `session agents`, after `PREVIEW_SESSION` (see [doc](#doc)). `dispatch start` records it as the parent. `dispatch resume` records it the same way. `dispatch list`, `dispatch end` and `terminal list` use it to find your dispatches. |
 | `PREVIEW_SESSION` | First default for `--session` in `doc` and `pane`. |
 
 For server and terminal settings, see [Configuration](/claude-code-kanban/reference/configuration/).

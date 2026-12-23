@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createPaneStore, isOwnOrigin, MAX_PANES, MAX_TITLE } = require('../lib/panes');
+const { createPaneStore, findPanes, isOwnOrigin, MAX_PANES, MAX_TITLE } = require('../lib/panes');
 const { GRACE_MS, DAY_MS } = require('../lib/retention');
 
 function memoryStore() {
@@ -232,5 +232,24 @@ describe('pane retention', () => {
     assert.equal(panes.prune({ known: null, maxAgeMs }), 1);
     assert.equal(panes.get('old').panes.length, 0);
     assert.equal(panes.get('busy').panes.length, 2);
+  });
+});
+
+describe('findPanes', () => {
+  const panes = [
+    { id: 'p1', kind: 'markdown', title: 'Release plan', target: 'C:\\work\\plan.md' },
+    { id: 'p2', kind: 'markdown', title: 'Notes', target: 'C:\\work\\notes.md' },
+    { id: 'p3', kind: 'url', title: 'Old notes', target: 'https://x.test/plan' },
+    { id: 'p4', kind: 'message', title: 'Reply', target: 'session/plan-7' },
+  ];
+  const ids = (word, target = word) => findPanes(panes, word, target).map((p) => p.id).join();
+
+  it('takes the strictest rule that matches', () => {
+    assert.equal(ids('x', 'c:/work/PLAN.md'), 'p1');
+    assert.equal(ids('https://x.test/plan'), 'p3');
+    assert.equal(ids('notes'), 'p2');
+    assert.equal(ids('PLAN'), 'p1');
+    assert.equal(ids('note'), 'p2,p3');
+    assert.equal(ids('plan-7'), '');
   });
 });

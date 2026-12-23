@@ -85,6 +85,7 @@ const { readGitBranch, sessionGitBranch } = require('./lib/git-branch');
 const { createLinkedDocStore, linkUrl } = require('./lib/linked-docs');
 const { oneLine } = require('./lib/one-line');
 const { createPaneStore, isOwnOrigin } = require('./lib/panes');
+const { createScreenQuery } = require('./lib/screen');
 const { setTask } = require('./lib/md-tasks');
 const { createAddonStore, sampleUrl } = require('./lib/addons');
 const { writeJsonAtomic } = require('./lib/write-json-atomic');
@@ -4121,6 +4122,16 @@ app.get('/api/document/links', (req, res) => {
   res.json(sessionId ? { [sessionId]: linkedDocs.get(sessionId) } : linkedDocs.all());
 });
 
+// The browser's own links, newest first. No broadcast: the page has them already.
+app.post('/api/document/links/:sessionId', (req, res) => {
+  const { sessionId } = req.params;
+  if (!isSafeId(sessionId)) return res.status(400).json({ error: 'Invalid session ID' });
+  if (!Array.isArray(req.body?.paths)) return res.status(400).json({ error: 'paths is required' });
+  const paths = req.body.paths.map((p) => linkUrl(p) || resolvePreviewPath(p)).filter(Boolean);
+  linkedDocs.linkAll(sessionId, paths);
+  res.json({ linked: paths.length });
+});
+
 // The browser's own unlink: it already updated its list, so this only drops the server
 // copy that would bring the doc back on the next merge. No path clears the session.
 app.delete('/api/document/links/:sessionId', (req, res) => {
@@ -4916,6 +4927,19 @@ function broadcast(data) {
     client.write(message);
   }
 }
+
+const screenQuery = createScreenQuery({
+  ask: (id) => broadcast({ type: 'screen:query', id }),
+  pageCount: () => clients.size,
+});
+
+app.get('/api/screen', async (_req, res) => {
+  res.json(await screenQuery.query());
+});
+
+app.post('/api/screen/:id', (req, res) => {
+  res.status(screenQuery.answer(req.params.id, req.body) ? 204 : 404).end();
+});
 
 app.get('/api/context-status', (_req, res) => {
   res.json(Object.fromEntries(contextStatusCache));

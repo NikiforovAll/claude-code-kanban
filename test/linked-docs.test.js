@@ -37,6 +37,14 @@ describe('linked docs store', () => {
     assert.deepEqual(docs.get('s1'), ['c:/repo/a.md', '/repo/b.md']);
   });
 
+  it('links a list in its order, ahead of the older links', () => {
+    const docs = fileStore().open();
+    docs.link('s1', '/repo/old.md');
+    docs.link('s1', 'C:\\repo\\a.md');
+    docs.linkAll('s1', ['c:/repo/a.md', '/repo/b.md']);
+    assert.deepEqual(docs.get('s1'), ['c:/repo/a.md', '/repo/b.md', '/repo/old.md']);
+  });
+
   it('caps each session like the browser list', () => {
     const docs = fileStore().open();
     for (let i = 0; i <= MAX_LINKED_DOCS; i++) docs.link('s1', `/repo/${i}.md`);

@@ -310,6 +310,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
 
   for (const [args, cmd] of [
     [['session', 'search'], 'session search'],
+    [['session', 'view'], 'session view'],
     [['session', 'plan'], 'session plan'],
     [['session', 'agents'], 'session agents'],
     [['task', 'list'], 'task list'],
@@ -388,6 +389,49 @@ describe('CLI argument parsing', { concurrency: true }, () => {
     const { code, stderr } = await runCli(['doc', 'list'], { ...env(), PREVIEW_SESSION: '', CLAUDE_CODE_SESSION_ID: '' });
     assert.equal(code, 1);
     assert.match(stderr, /--session is required[\s\S]*help doc list/);
+  });
+
+  it('refuses a word the command has no use for', async () => {
+    const own = { ...env(), CLAUDE_CODE_SESSION_ID: 'aaaa1111' };
+    const [doc, group, value] = await Promise.all([
+      runCli(['doc', 'list', 'bbbb2222'], own),
+      runCli(['group', 'list', 'presales'], own),
+      runCli(['session', 'list', '--limit', '5'], own),
+    ]);
+    assert.equal(doc.code, 1);
+    assert.match(doc.stderr, /Unexpected argument bbbb2222; name a session with --session <id>/);
+    assert.equal(group.code, 1);
+    assert.match(group.stderr, /Unexpected argument presales\n/);
+    assert.match(value.stderr, /Cannot reach cck server/);
+  });
+
+  it('session view, plan and agents default to the calling session', async () => {
+    const seen = [];
+    const session = {
+      id: 'abcdef12-full',
+      autoCompact: { window: 250000, pct: null },
+      contextStatus: { context_window: { context_window_size: 1000000, used_percentage: 10, total_input_tokens: 100900 } },
+    };
+    const srv = http.createServer((req, res) => {
+      seen.push(req.url);
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url.startsWith('/api/session/resolve')) return res.end('{"id":"abcdef12-full"}');
+      if (req.url.endsWith('/plan')) return res.end('{"content":"# Plan"}');
+      if (req.url.endsWith('/agents')) return res.end('{"agents":[]}');
+      if (req.url.startsWith('/api/rate-limits')) return res.end('{}');
+      res.end(JSON.stringify([session]));
+    });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    try {
+      const own = { ...env(), PORT: String(srv.address().port), CLAUDE_CODE_SESSION_ID: 'abcdef' };
+      const [view, plan, agents] = await Promise.all(['view', 'plan', 'agents'].map((verb) => runCli(['session', verb], own)));
+      assert.match(view.stdout, /Context: 40% used · 100\.0k of 250\.0k before auto-compact \(model window 1M\)/);
+      assert.equal(plan.stdout, '# Plan\n');
+      assert.match(agents.stdout, /No agents for session abcdef12/);
+      assert.equal(seen.filter((u) => u.startsWith('/api/session/resolve?id=abcdef')).length, 3);
+    } finally {
+      srv.close();
+    }
   });
 
   it('pane verbs call the pane routes of the resolved session', async () => {
@@ -605,5 +649,35 @@ describe('CLI argument parsing', { concurrency: true }, () => {
     const file = JSON.parse(fs.readFileSync(path.join(configDir, '.cck', 'addons.json'), 'utf8'));
     assert.deepEqual(file.global, []);
     assert.deepEqual(file.sessions[sid]?.addons ?? [], []);
+  });
+
+  it('pane rm takes an id, a title, a file name or a part of one, and refuses a word that matches several', async () => {
+    const removed = [];
+    const panes = [
+      { id: 'p1', kind: 'markdown', title: 'Release plan', target: '/work/notes/plan.md' },
+      { id: 'p2', kind: 'markdown', title: 'Notes', target: '/work/notes/notes.md' },
+      { id: 'p3', kind: 'url', title: 'Old notes', target: 'https://x.test/plan' },
+    ];
+    const srv = http.createServer((req, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      if (req.method === 'DELETE') removed.push(req.url.split('/').pop());
+      res.end(JSON.stringify(req.url.startsWith('/api/session/resolve') ? { id: 'abcdef12-full' } : { rev: 1, panes }));
+    });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    try {
+      const env = { CCK_URL: `http://127.0.0.1:${srv.address().port}` };
+      const rm = (word) => runCli(['pane', 'rm', word, '--session', 'abcdef12'], env);
+      for (const word of ['p1', 'notes', 'PLAN.md', 'release', 'https://x.test/plan']) assert.equal((await rm(word)).code, 0, word);
+      assert.deepEqual(removed, ['p1', 'p2', 'p1', 'p1', 'p3']);
+      const several = await rm('ote');
+      assert.equal(several.code, 1);
+      assert.match(several.stderr, /matches 2 panes; use an id:\n {2}p2 {2}Notes/);
+      const none = await rm('zzz');
+      assert.equal(none.code, 1);
+      assert.match(none.stderr, /No pane matches "zzz" in session abcdef12\. It has: p1 Release plan/);
+      assert.equal(removed.length, 5);
+    } finally {
+      srv.close();
+    }
   });
 });

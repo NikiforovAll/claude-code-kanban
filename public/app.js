@@ -137,6 +137,9 @@ let hubActive = true;
 let onHubActive = () => {};
 let missedWhileHidden = false;
 const isOnScreen = () => hubActive && !document.hidden;
+// Picks between two board windows on screen. A click into a frame blurs the window, so a blur counts too.
+let lastFocusAt = document.hasFocus() ? Date.now() : 0;
+for (const type of ['focus', 'blur']) window.addEventListener(type, () => (lastFocusAt = Date.now()));
 function skipOffScreen() {
   if (isOnScreen()) return false;
   missedWhileHidden = true;
@@ -9001,8 +9004,7 @@ function _storagePreviewLinkedDoc(path) {
 }
 
 function _storageUnlinkDoc(sessionId, path) {
-  setSessionDocLink(sessionId, path, true);
-  forgetServerLinkedDoc(sessionId, path);
+  linkSessionDoc(sessionId, path, true);
 }
 
 function _storageClearLinkedDocs(sessionId) {
@@ -10680,6 +10682,7 @@ async function sendPreviewAction(frame, msg) {
 
 //#region MARKDOWN_PREVIEW
 const PREVIEW_STORAGE_PREFIX = 'preview-paths-';
+const LINKED_DOCS_SENT_KEY = 'linked-docs-sent';
 let currentPreviewPath = null;
 let currentPreviewContent = null;
 // The session a CLI preview was sent for, which need not be the one on screen.
@@ -10737,16 +10740,51 @@ function setSessionDocLink(sessionId, filePath, unlink) {
   afterLinkedDocsChanged(sessionId);
 }
 
+// The user's own link or unlink. The server copy follows, because agents read that one.
+function linkSessionDoc(sessionId, filePath, unlink) {
+  setSessionDocLink(sessionId, filePath, unlink);
+  if (unlink) forgetServerLinkedDoc(sessionId, filePath);
+  else sendLinkedDocs(sessionId, [filePath]).catch(() => {});
+}
+
+async function sendLinkedDocs(sessionId, paths) {
+  const res = await api(apiPath`/api/document/links/${sessionId}`, { method: 'POST', body: { paths } });
+  if (!res.ok) throw new Error(`Linked docs were not saved (${res.status})`);
+}
+
 // Links sent while no tab was open reach the browser only through the server copy.
 async function mergeServerLinkedDocs() {
-  const bySession = await getJson('/api/document/links', {});
-  for (const [sessionId, paths] of Object.entries(bySession || {})) {
+  const bySession = await getJson('/api/document/links');
+  if (!bySession) return;
+  for (const [sessionId, paths] of Object.entries(bySession)) {
     const local = getSessionPreviewPaths(sessionId);
-    const known = new Set(local.map(canonicalPath));
-    const missing = (paths || []).filter((p) => !known.has(canonicalPath(p)));
+    const missing = pathsNotIn(local, paths || []);
     if (!missing.length) continue;
     saveSessionPreviewPaths(sessionId, [...missing, ...local]);
     afterLinkedDocsChanged(sessionId);
+  }
+  await uploadLinkedDocsOnce(bySession);
+}
+
+function pathsNotIn(list, paths) {
+  const known = new Set(list.map(canonicalPath));
+  return paths.filter((p) => !known.has(canonicalPath(p)));
+}
+
+// Lists written before the page sent its links to the server. Once per browser: a repeat would
+// bring back what another browser has unlinked since.
+async function uploadLinkedDocsOnce(bySession) {
+  if (store.getItem(LINKED_DOCS_SENT_KEY)) return;
+  try {
+    for (const key of store.keys().filter((k) => k.startsWith(PREVIEW_STORAGE_PREFIX))) {
+      const sessionId = key.slice(PREVIEW_STORAGE_PREFIX.length);
+      const stored = readStoredList(key).filter((p) => typeof p === 'string');
+      const paths = pathsNotIn(bySession[sessionId] || [], stored);
+      if (paths.length) await sendLinkedDocs(sessionId, paths);
+    }
+    store.setItem(LINKED_DOCS_SENT_KEY, '1');
+  } catch (e) {
+    console.warn('[linked docs]', e);
   }
 }
 
@@ -10992,7 +11030,7 @@ function togglePreviewSessionLink() {
     return;
   }
   const unlink = isPreviewLinkedToSession();
-  setSessionDocLink(previewSessionId, currentPreviewPath, unlink);
+  linkSessionDoc(previewSessionId, currentPreviewPath, unlink);
   showToast(unlink ? 'Unlinked from session' : 'Linked to session');
 }
 
@@ -11744,9 +11782,7 @@ function bindLinkedDocsHandlers(container, sessionId) {
     } else if (hit.classList.contains('linked-doc-copy')) {
       copyWithFeedback(hit.dataset.path, hit);
     } else if (hit.classList.contains('linked-doc-remove')) {
-      removeSessionPreviewPath(sessionId, hit.dataset.path);
-      forgetServerLinkedDoc(sessionId, hit.dataset.path);
-      afterLinkedDocsChanged(sessionId);
+      linkSessionDoc(sessionId, hit.dataset.path, true);
     } else if (
       !(e.ctrlKey || e.metaKey) &&
       linkedDocOpener(hit.dataset.path) === 'scratch' &&
@@ -11830,7 +11866,7 @@ async function linkFileByPath(sessionId, raw, slot) {
   // Close the editor before the refresh: a sidebar panel defers its re-render while an
   // input is open, so leaving it up would hide the file that was just linked.
   if (slot) slot.innerHTML = '';
-  setSessionDocLink(sessionId, target, false);
+  linkSessionDoc(sessionId, target, false);
   showToast('Linked to session', 'success');
 }
 //#endregion
@@ -12025,6 +12061,10 @@ function setupEventSource() {
         handlePaneShowEvent(data);
       }
 
+      if (data.type === 'screen:query') {
+        api(apiPath`/api/screen/${data.id}`, { method: 'POST', body: screenSnapshot() }).catch(() => {});
+      }
+
       if (data.type === 'addon:changed') {
         dockAddonUp.clear();
         if (dockSid) fetchDockAddons(dockSid);
@@ -12152,20 +12192,11 @@ function formatTokens(k) {
 // bar's full scale, because the status line reports the model's full window regardless.
 function getCtx(session) {
   const raw = session?.contextStatus;
-  const autoCompact = session?.autoCompact;
   if (!raw) return null;
   const cw = raw.context_window || {};
-  const modelSize = cw.context_window_size || 0;
   const model = raw.model || {};
   const modelName = model.display_name || model.id || '';
-  const usedTokens = modelSize > 0 ? ((cw.used_percentage || 0) / 100) * modelSize : 0;
-  const compactAt =
-    modelSize > 0 && autoCompact
-      ? (Math.min(modelSize, autoCompact.window || modelSize) * (autoCompact.pct || 100)) / 100
-      : 0;
-  const compacts = compactAt > 0 && compactAt < modelSize;
-  const size = compacts ? compactAt : modelSize;
-  const pct = compacts ? Math.min(100, (usedTokens / size) * 100) : cw.used_percentage || 0;
+  const { modelSize, size, compacts, usedTokens, pct } = contextUse(cw, session.autoCompact);
   const redFrom = compacts ? 0.9 : 0.8;
   const softPct = size > 0 && contextSoftLimit > 0 ? (contextSoftLimit / size) * 100 : 0;
   const markers =
@@ -16733,8 +16764,7 @@ function togglePaneLink(id) {
   const sid = paneSessionId();
   if (!pane || !sid) return;
   const unlink = paneIsLinked(pane);
-  setSessionDocLink(sid, pane.target, unlink);
-  if (unlink) forgetServerLinkedDoc(sid, pane.target);
+  linkSessionDoc(sid, pane.target, unlink);
   showToast(unlink ? 'Unlinked from session' : 'Linked to session', 'success');
 }
 
@@ -20486,6 +20516,64 @@ function handlePaneShowEvent({ sessionId: sid, paneId, title }) {
   else if (paneId !== 'board') {
     showToast(`${title} is ready to view`, 'success', { label: 'Open', onClick: () => revealPane(sid, false) });
   }
+}
+
+// What the page shows now, for `claude-code-kanban screen` (formatScreen in lib/screen.js).
+function screenSnapshot() {
+  const sid = paneSessionId();
+  const terminal = wantsTerminal();
+  const split = sid ? getPaneSplit(sid) : null;
+  const dockId = terminal ? dockOnScreen() : null;
+  const dock = terminal ? dockItems().map(({ id, title }) => ({ id, title })) : [];
+  const task = detailPanel.classList.contains('visible') && currentTasks.find((t) => t.id === selectedTaskId);
+  return {
+    onScreen: isOnScreen(),
+    focusedAt: lastFocusAt,
+    session: sid ? sessionCardOf(sid) : null,
+    project: viewMode === 'project' ? currentProjectPath : null,
+    terminal: terminal ? 'shown' : sid && terminalAvailable() ? 'hidden' : null,
+    shown: split ? [split.l, split.r] : sid ? [getActivePaneId(sid)] : [],
+    panes: sid ? paneLayout(sid).panes.map(({ id, kind, title, target }) => ({ id, kind, title, target })) : [],
+    dock: {
+      open: dockId === 'show' ? { id: 'show', title: 'show card' } : dock.find((d) => d.id === dockId) || null,
+      others: dock.filter((d) => d.id !== dockId),
+    },
+    dialogs: visibleDialogs(),
+    drawer: !shellDrawerEl().hidden,
+    ask: terminal && isAskOnScreen(),
+    panels: [task && `task #${task.id} ${task.subject}`, messagePanelOpen && 'session log'].filter(Boolean),
+    sidebar: sidebarCardsInView(),
+  };
+}
+
+function visibleDialogs() {
+  const open = [...document.querySelectorAll('.modal-overlay.visible')];
+  if (!open.length) return [];
+  const top = topModalId();
+  return open
+    .sort((a, b) => (b.id === top) - (a.id === top))
+    .map((el) => ({
+      title:
+        el.querySelector('.modal-title, .confirm-title')?.textContent.trim() ||
+        el.id.replace(/-modal$/, '').replaceAll('-', ' '),
+      path: el.id === 'preview-modal' ? currentPreviewPath : null,
+    }));
+}
+
+function sidebarCardsInView() {
+  if (document.querySelector('.sidebar').classList.contains('collapsed')) return [];
+  const box = document.getElementById('sessions-list');
+  const { top, bottom } = box.getBoundingClientRect();
+  return [...box.querySelectorAll('.session-item[data-session-id]')]
+    .filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.height > 0 && r.bottom > top + r.height / 2 && r.top < bottom - r.height / 2;
+    })
+    .map((el) => sessionCardOf(el.dataset.sessionId));
+}
+
+function sessionCardOf(id) {
+  return { id, name: sessionDisplayName(sessions.find((s) => s.id === id) || { id }) };
 }
 
 function toastPaneAdded(sid, onScreen, label) {
