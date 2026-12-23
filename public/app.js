@@ -13011,8 +13011,12 @@ function mermaidConfig() {
     themeVariables[`pie${i + 1}`] = c;
     themeVariables[`cScale${i}`] = c;
   });
+  // Mermaid 12.0.0 wraps a label only when its measured width equals the limit exactly, and at some display
+  // scales (175%) Chrome measures 120.00002 for 120, so the label stays on one line and is cut.
+  const wrapCSS =
+    'foreignObject > div[style*="max-width"] { display: table !important; white-space: break-spaces !important; }';
   // ER labels are half see-through, so lines cross their text, and ER circles have a fixed white fill.
-  const themeCSS = `.relationshipLabelBox, .relationshipLabelBox rect { opacity: 1; } marker circle { fill: ${themeVariables.background}; }`;
+  const themeCSS = `.relationshipLabelBox, .relationshipLabelBox rect { opacity: 1; } marker circle { fill: ${themeVariables.background}; } ${wrapCSS}`;
   // The default neo look draws borders as an accent-to-gray gradient with a drop shadow.
   return { startOnLoad: false, theme: 'base', look: 'classic', themeVariables, themeCSS };
 }
@@ -13080,10 +13084,15 @@ function initMermaidBlocks(container) {
     return;
   }
   queueMermaid(async () => {
+    const mono = getComputedStyle(document.body).getPropertyValue('--mono').trim();
     // One block per render, so a bad diagram shows its own error and the others still render.
     // render, not run: run measures labels in place, and under a modal's CSS zoom the measured
     // widths are off, so node boxes clip their text.
     for (const b of stampPending()) {
+      // A weight or alphabet no text has used yet is not loaded, and its labels would be measured in the
+      // fallback font.
+      const loads = ['400', '700'].map((w) => document.fonts.load(`${w} 16px ${mono}`, b.textContent));
+      await Promise.all(loads).catch(() => {});
       try {
         const { svg, bindFunctions } = await mermaid.render(`mermaid-${++mermaidSeq}`, b.textContent.trim());
         b.innerHTML = svg;

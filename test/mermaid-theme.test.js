@@ -46,6 +46,7 @@ describe('mermaidConfig', () => {
     assert.equal(themeVariables.primaryBorderColor, 'v(--accent)');
     assert.equal(themeVariables.fontFamily, 'v(--mono)');
     assert.match(themeCSS, /marker circle \{ fill: v\(--bg-surface\); \}/);
+    assert.ok(themeCSS.includes('foreignObject > div[style*="max-width"] { display: table !important;'));
   });
 
   it('converts every theme color but not the font', () => {
@@ -119,14 +120,20 @@ describe('initMermaidBlocks', () => {
 
   function runBlocks(blocks, run) {
     const ran = [];
+    const loaded = [];
     let done;
     const context = vm.createContext({
       MERMAID_PENDING: appConst('MERMAID_PENDING'),
-      document: { querySelector: () => blocks[0], querySelectorAll: () => blocks },
+      document: {
+        querySelector: () => blocks[0],
+        querySelectorAll: () => blocks,
+        fonts: { load: async (font, text) => loaded.push([font, text]) },
+      },
+      getComputedStyle: () => ({ getPropertyValue: () => 'Mono' }),
       mermaidSeq: 0,
       mermaid: {
         render: async (_id, text) => {
-          await run?.(text);
+          await run?.(text, loaded);
           ran.push(text);
           return { svg: '<svg/>' };
         },
@@ -149,6 +156,17 @@ describe('initMermaidBlocks', () => {
     assert.deepEqual(ran, ['flowchart LR\n  A --> B', '<svg/>']);
     assert.equal(fresh.innerHTML, '<svg/>');
     assert.ok('data-processed' in fresh.attrs);
+  });
+
+  it('loads both font weights for the diagram text before a label is measured', async () => {
+    let seen;
+    await runBlocks([block('graph TD; A')], (_text, loaded) => {
+      seen = [...loaded];
+    });
+    assert.deepEqual(seen, [
+      ['400 16px Mono', 'graph TD; A'],
+      ['700 16px Mono', 'graph TD; A'],
+    ]);
   });
 
   it('shows the error in place of a bad diagram and still renders the next one', async () => {
