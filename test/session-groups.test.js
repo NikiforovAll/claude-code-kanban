@@ -355,23 +355,47 @@ describe('group tree', () => {
     'sgSearchGroupIds',
     'sgPickerRows',
     'fuzzyMatch',
+    'sgGroupAround',
+    'sgGroupOf',
+    'sgBareOf',
+    'sgMembersUnder',
+    'sgEnsureBare',
+    'sgLiftProjects',
+    'sgDetach',
+    'sgKeep',
+    'sgAssign',
+    'sgLevelOf',
+    'sgPlaceBlock',
+    'sgReorderProject',
+    'insertNear',
   ];
   const tree = (groups) => {
-    const ctx = vm.createContext({ saves: 0 });
+    const ctx = vm.createContext({ saves: 0, groupTree });
     vm.runInContext(
-      `let sessionGroups = ${JSON.stringify(groups.map((g) => ({ members: [], parent: null, ...g })))};
+      `let nextId = 0;
+      const sgNewId = () => 'n' + ++nextId;
+      const pathBasename = (p) => p.split('/').pop();
+      const sessions = [{ id: 's1', project: 'C:/api' }, { id: 's2', project: 'C:/web' }];
+      const sessionProjectKey = (s) => s?.project ?? null;
+      const sgMemberOf = (group, type, ref) => group?.members.find((m) => m.type === type && m.ref === ref);
+      let sessionGroups = ${JSON.stringify(groups.map((g) => ({ members: [], parent: null, ...g })))};
       const SG_MAX_DEPTH = 8;
       const SG_PICKER_MAX_ROWS = 50;
       const SECTION_GROUPS = '__section_groups__';
       const collapsedProjectGroups = new Set(['__section_groups__', 'sg:a']);
       const sgKey = (id) => 'sg:' + id;
       const persistCollapsedGroups = () => {};
-      const persistSessionGroups = () => saves++;
+      const persistSessionGroups = () => { sessionGroups = groupTree.settle(sessionGroups); saves++; };
       const sgSameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
       ${names.map(body).join('\n')}
       const paths = () => sgTreeRows().map((r) => sgPathOf(r.group));
       const picks = (q, opts) => sgPickerRows(q, opts).map((r) => r.create ? '+' + r.create : r.path);
-      const collapsed = () => [...collapsedProjectGroups];`,
+      const collapsed = () => [...collapsedProjectGroups];
+      const show = (parent = null) => sessionGroups.filter((g) => g.parent === parent).map((g) =>
+        (g.bare ? '' : g.name + '[') + g.members.map((m) => pathBasename(m.ref) + (m.under ? '<' + pathBasename(m.under) : '')).join(' ') +
+        (g.bare ? '' : ']') + (sessionGroups.some((c) => c.parent === g.id) ? '{' + show(g.id) + '}' : '')).join(', ');
+      const project = (ref) => ({ kind: 'project', ref });
+      const group = (ref) => ({ kind: 'group', ref });`,
       ctx,
     );
     return (code) => vm.runInContext(code, ctx);
@@ -443,6 +467,45 @@ describe('group tree', () => {
       'Frontend',
     ]);
     assert.equal(run(`sgEnsurePath('a//b')`), null);
+  });
+
+  const project = (ref) => ({ type: 'project', ref });
+  const session = (ref, more) => ({ type: 'session', ref, ...more });
+  const withProjects = [
+    { id: 'a', name: 'A', members: [project('C:/api'), project('C:/web'), session('x', { under: 'C:/web' }), session('y')] },
+    { id: 'k', name: 'Kid', parent: 'a' },
+    { id: 'b', name: 'B' },
+  ];
+
+  it('places a project between groups, and back into one, with the sessions under it', () => {
+    const run = tree(withProjects);
+    assert.equal(run(`sgPlaceBlock(project('C:/web'), { near: group('b') })`), '');
+    assert.equal(run('show()'), 'A[api y]{Kid[]}, web x<web, B[]');
+    assert.equal(run(`sgLevelOf(project('C:/web'))`), null);
+    run(`sgPlaceBlock(group('b'), { near: project('C:/web') })`);
+    assert.equal(run('show()'), 'A[api y]{Kid[]}, B[], web x<web');
+    run(`sgAssign('b', 'project', 'C:/web')`);
+    assert.equal(run('show()'), 'A[api y]{Kid[]}, B[web x<web]');
+  });
+
+  it('puts a group between the projects of a group and keeps the rest in order', () => {
+    const run = tree(withProjects);
+    run(`sgPlaceBlock(group('b'), { parent: 'a', near: project('C:/web') })`);
+    assert.equal(run('show()'), 'A[y]{api, B[], web x<web, Kid[]}');
+  });
+
+  it('orders the projects of one group without lifting them', () => {
+    const run = tree(withProjects);
+    run(`sgPlaceBlock(project('C:/api'), { parent: 'a', near: project('C:/web'), after: true })`);
+    assert.equal(run('show()'), 'A[web api x<web y]{Kid[]}, B[]');
+  });
+
+  it('lets a placed project share a name with a group, and names it when it becomes one', () => {
+    const run = tree([{ id: 'g', name: 'api' }, { id: 'p', name: 'api', bare: true, members: [project('C:/api')] }]);
+    assert.equal(run(`sgMoveProblem('p', null)`), '');
+    assert.deepEqual([...run('paths()')], ['api']);
+    run(`sgGroupAround('project', 'C:/api', '')`);
+    assert.deepEqual([...run('paths()')], ['api', 'api 2']);
   });
 
   it('offers the matches first, then a row that makes the typed path', () => {

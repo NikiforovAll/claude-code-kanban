@@ -439,6 +439,29 @@ describe('user groups', () => {
     assert.deepEqual(made.groups.at(-1).members.map((m) => m.ref), ['p4', 's1']);
   });
 
+  it('keeps a bare group only while it holds one project and no group', () => {
+    const { store } = harness();
+    const s = store();
+    const bare = (id, refs) => ({ id, name: id === 'p' ? 'api' : id, bare: true, members: refs.map((ref) => ({ type: 'project', ref })) });
+    s.replace({ rev: 0, groups: [bare('p', ['C:/api']), bare('two', ['C:/a', 'C:/b']), bare('none', []), { id: 'g', name: 'Api', members: [] }] });
+    const flags = () => store().state().groups.map((g) => [g.id, !!g.bare]);
+    assert.deepEqual(flags(), [['p', true], ['two', false], ['g', false]]);
+    assert.equal(s.groupSession('s1', { group: 'api' }).group, 'g');
+    s.update('p', { parent: 'g' });
+    s.place('g', { type: 'project', ref: 'C:/api' });
+    assert.deepEqual(flags(), [['two', false], ['g', false]]);
+  });
+
+  it('gives a bare group that takes a second project a name of its own', () => {
+    const { store } = harness();
+    const s = store();
+    const project = (ref) => ({ type: 'project', ref });
+    s.replace({ rev: 0, groups: [{ id: 'g', name: 'Api', members: [] }, { id: 'p', name: 'api', bare: true, members: [project('C:/api')] }] });
+    assert.throws(() => s.groupSession('s1', { group: 'none' }), /\(groups: Api\)/);
+    s.place('p', project('C:/web'));
+    assert.deepEqual(s.state().groups.map((g) => [g.name, !!g.bare]), [['Api', false], ['api 2', false]]);
+  });
+
   it('drops malformed data on load', () => {
     const { store } = harness({
       rev: 4,

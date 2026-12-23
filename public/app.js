@@ -115,7 +115,7 @@ const PROJECT_ORDER_KEY = 'project-order';
 const SESSION_ORDER_KEY = 'session-order';
 let stableGroupOrder = readStoredList(PROJECT_ORDER_KEY);
 let sessionOrder = readStoredList(SESSION_ORDER_KEY);
-let sessionGroups = []; // user-named groups: [{id, name, color, members:[{type,ref}]}]
+let sessionGroups = []; // user-named groups: [{id, name, color, members:[{type,ref}]}]; `bare`: a placed project, drawn with no group header
 let sgDrag = null; // in-flight sidebar drag: {kind:'session'|'project'|'group', ref}
 let searchQuery = ''; // Search query for fuzzy search
 let allTasksCache = []; // Cache all tasks for search
@@ -350,7 +350,8 @@ async function fetchSessions(includeTasks = true, focusId = currentSessionId) {
     const zenIds = zenGroup && sessionFilter !== 'active' ? sgSubtreeIds(zenGroup) : new Set();
     // A project's zen also holds the sessions of other projects placed `under` it in its group,
     // which its project filter would drop. The client's Active rule still applies to them.
-    const inZen = (g, m) => zenIds.has(g.id) || (zenProject && m.under === zenProject);
+    const inZen = (g, m) =>
+      zenIds.has(g.id) || (zenProject && (m.under === zenProject || groupTree.bareProject(g) === zenProject));
     const zenMembers = sessionGroups.flatMap((g) =>
       g.members.filter((m) => m.type === 'session' && inZen(g, m)).map((m) => m.ref),
     );
@@ -4995,6 +4996,7 @@ function renderSessions() {
     const subtree = sgSubtreeOf(group);
     if (subtree.length === 0 && sgFiltering && !sgNamed?.has(group.id)) return '';
     if (!groupPinned) bucket.sort(pinSort);
+    if (group.bare) return projectBlock(groupTree.bareProject(group), bucket, true);
     const collapsed = sgCollapsed(group.id);
     // Placed sessions follow the order the user dragged them into; a session that is here through
     // its project takes the project's slot.
@@ -5005,6 +5007,9 @@ function renderSessions() {
     };
     const byMemberOrder = (a, b) => (groupPinned ? 0 : pinSort(a, b)) || slotOf(a) - slotOf(b);
     let body = '';
+    const children = sgChildren.get(group.id) || [];
+    const [leading, rest] = flat ? [[], children] : groupTree.splitChildren(children);
+    const childrenHtml = (list) => list.map((c) => sgGroupHtml(c, flat)).join('');
     if (flat) {
       body = nestedCards([...bucket].sort(byMemberOrder));
     } else {
@@ -5019,8 +5024,8 @@ function renderSessions() {
           loose.push(s);
         }
       }
-      // Project members first (in the user's member order), then the individually placed
-      // sessions — one Pinned sub-section per group instead of one per interleaved run.
+      // Projects first (in the user's order), up to the first child group, then the individually
+      // placed sessions — one Pinned sub-section per group instead of one per interleaved run.
       for (const m of group.members) {
         if (m.type !== 'project') continue;
         const arr = byProject.get(m.ref);
@@ -5028,6 +5033,7 @@ function renderSessions() {
         // it is the drop target for putting a session back under it.
         if (arr?.length || !sgFiltering) body += projectBlock(m.ref, arr || [], true);
       }
+      body += childrenHtml(leading);
       if (loose.length) {
         loose.sort(byMemberOrder);
         // Label them, else a card sitting under the project blocks reads as stranded.
@@ -5035,9 +5041,7 @@ function renderSessions() {
         body += renderGroupSessions(loose, `__pinned_group_${group.id}__`);
       }
     }
-    let childHtml = '';
-    for (const child of sgChildren.get(group.id) || []) childHtml += sgGroupHtml(child, flat);
-    return `${sgHeaderHtml(group, countHtml(subtree))}<div class="session-group-sessions${collapsed ? ' collapsed' : ''}" data-group-id="${escapeHtml(group.id)}">${body}${childHtml}</div>`;
+    return `${sgHeaderHtml(group, countHtml(subtree))}<div class="session-group-sessions${collapsed ? ' collapsed' : ''}" data-group-id="${escapeHtml(group.id)}">${body}${childrenHtml(rest)}</div>`;
   };
 
   let html = '';
@@ -5785,6 +5789,7 @@ function onGroupChanged(data) {
   if (sgRev !== null && data.rev > sgRev) sgRefresh(data.rev);
 }
 
+// Keys in the order the server writes them, because sgTakeCleaned compares the JSON.
 function sgApplyState(saved) {
   const list = saved?.groups;
   sessionGroups = (Array.isArray(list) ? list : [])
@@ -5793,7 +5798,6 @@ function sgApplyState(saved) {
       id: g.id,
       name: typeof g.name === 'string' && g.name.trim() ? g.name : 'Group',
       parent: typeof g.parent === 'string' ? g.parent : null,
-      ...(g.transient === true ? { transient: true } : {}),
       members: (Array.isArray(g.members) ? g.members : [])
         .filter((m) => m && (m.type === 'project' || m.type === 'session') && typeof m.ref === 'string')
         .map((m) => {
@@ -5803,18 +5807,24 @@ function sgApplyState(saved) {
           if (typeof m.parent === 'string' && m.parent) out.parent = m.parent;
           return out;
         }),
+      ...(g.transient === true ? { transient: true } : {}),
+      ...(g.bare === true ? { bare: true } : {}),
     }));
 }
 
 function persistSessionGroups() {
+  sessionGroups = groupTree.settle(sessionGroups);
   if (sgRev === null) {
     showToast('Groups are not loaded from the server; this change is not saved', 'error');
     return;
   }
   sgDirty = true;
-  sgSaving ??= sgFlush().finally(() => {
-    sgSaving = null;
-  });
+  // In a microtask, so the edits of one action go out in one write.
+  sgSaving ??= Promise.resolve()
+    .then(sgFlush)
+    .finally(() => {
+      sgSaving = null;
+    });
 }
 
 // Writes run one at a time; edits made meanwhile go out in the next write. A 409 means another
@@ -5989,6 +5999,46 @@ function sgKeep(group) {
   delete group.transient;
 }
 
+function sgBareOf(projectPath) {
+  const group = sgGroupOf('project', projectPath);
+  return group?.bare ? group : null;
+}
+
+// The session members that render in a project's block of the group.
+function sgMembersUnder(group, projectPath) {
+  const sessionOf = (id) => sessions.find((s) => s.id === id) ?? { id };
+  return group.members.filter((m) => m.type === 'session' && groupTree.hostOf(group, sessionOf(m.ref)) === projectPath);
+}
+
+// The project's bare group; made at the end of its level when it has none.
+function sgEnsureBare(projectPath) {
+  const from = sgGroupOf('project', projectPath);
+  if (from?.bare) return from;
+  const carried = from ? sgMembersUnder(from, projectPath) : [];
+  if (from) from.members = from.members.filter((m) => m.ref !== projectPath && !carried.includes(m));
+  const group = {
+    id: sgNewId(),
+    name: pathBasename(projectPath),
+    parent: from?.id ?? null,
+    members: [{ type: 'project', ref: projectPath }, ...carried],
+    bare: true,
+  };
+  sessionGroups.push(group);
+  return group;
+}
+
+// A group's own projects draw before its child groups. To put one between them, they all become
+// children, in front of the others, so nothing else moves.
+function sgLiftProjects(groupId) {
+  const made = sgGroupById(groupId)
+    .members.filter((m) => m.type === 'project')
+    .map((m) => sgEnsureBare(m.ref));
+  const rest = sessionGroups.filter((g) => !made.includes(g));
+  const at = rest.findIndex((g) => g.parent === groupId);
+  rest.splice(at < 0 ? rest.length : at, 0, ...made);
+  sessionGroups = rest;
+}
+
 function sgDetach(type, ref) {
   for (const g of sessionGroups) {
     g.members = g.members.filter((m) => !(m.type === type && m.ref === ref));
@@ -6010,6 +6060,8 @@ function sgAssign(groupId, type, ref, opts = {}) {
   if (!group) return;
   sgKeep(group);
   const parent = opts.parent !== undefined ? opts.parent : sgMemberOf(group, type, ref)?.parent;
+  const bare = type === 'project' ? sgBareOf(ref) : null;
+  const carried = bare ? sgMembersUnder(bare, ref) : [];
   sgDetach(type, ref);
   // Pulling a whole project in supersedes the individual placements of its sessions.
   if (type === 'project') {
@@ -6030,6 +6082,7 @@ function sgAssign(groupId, type, ref, opts = {}) {
     if (parent) member.parent = parent;
     group.members.push(member);
   }
+  for (const { loose: _loose, ...m } of carried) group.members.push({ ...m, under: ref });
   persistSessionGroups();
 }
 
@@ -6042,6 +6095,8 @@ function sgDefaultFolder(group) {
   return sessionProjectKey(recent) || group.members.find((m) => m.type === 'project')?.ref || null;
 }
 
+const sgNewId = () => `g_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
 // `first` puts the group above its siblings, where the user's click was.
 function sgCreateGroup(name, parent = null, first = false) {
   const into = parent && sgCanNest(null, parent) ? parent : null;
@@ -6050,7 +6105,7 @@ function sgCreateGroup(name, parent = null, first = false) {
   for (let n = sgSiblings(into).length + 1; !title || sgSiblingNamed(title, into); n++)
     title = `${base || 'Group'} ${n}`;
   const group = {
-    id: `g_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    id: sgNewId(),
     name: title,
     parent: into,
     members: [],
@@ -6071,8 +6126,7 @@ function sgReveal(group, self = false) {
   if (changed) persistCollapsedGroups();
 }
 
-const sgMovedText = (group) =>
-  `Moved “${group.name}” to ${group.parent ? sgPathOf(sgGroupById(group.parent)) : 'the top level'}`;
+const sgMovedText = (name, parent) => `Moved “${name}” to ${parent ? sgPathOf(sgGroupById(parent)) : 'the top level'}`;
 
 const sgSnapshot = () => JSON.stringify(sessionGroups);
 
@@ -6114,7 +6168,20 @@ function sgSiblings(parent) {
 }
 
 function sgSiblingNamed(name, parent, except = null) {
-  return sgSiblings(parent).find((g) => g.id !== except && sgSameName(g.name, name));
+  return groupTree.siblingNamed(sessionGroups, name, parent, except);
+}
+
+// A named group around the item, for the user to rename; a placed project's bare group becomes it.
+function sgGroupAround(type, ref, name) {
+  const bare = type === 'project' ? sgBareOf(ref) : null;
+  if (bare) {
+    groupTree.unwrap(sessionGroups, bare);
+    persistSessionGroups();
+    return bare;
+  }
+  const group = sgCreateGroup(name);
+  sgAssign(group.id, type, ref);
+  return group;
 }
 
 // The steps of a typed path such as "Clients / Acme", or why it is not one.
@@ -6135,11 +6202,13 @@ function sgMoveProblem(id, parent) {
       : `Groups nest at most ${SG_MAX_DEPTH} deep`;
   }
   const where = parent ? `“${sgGroupById(parent).name}”` : 'The top level';
-  return sgSiblingNamed(group.name, parent, id) ? `${where} already has a group named “${group.name}”` : '';
+  return !group.bare && sgSiblingNamed(group.name, parent, id)
+    ? `${where} already has a group named “${group.name}”`
+    : '';
 }
 
 function sgFindPath(path) {
-  return sessionGroups.find((g) => sgSameName(sgPathOf(g), path)) || null;
+  return groupTree.named(sessionGroups).find((g) => sgSameName(sgPathOf(g), path)) || null;
 }
 
 // The group a typed path names, as the CLI reads it: each step is a child of the step before.
@@ -6155,12 +6224,13 @@ function sgEnsurePath(path) {
   return parent;
 }
 
-// Groups in the order the sidebar draws them, each with its depth.
+// Groups in the order the sidebar draws them, each with its depth. Bare ones hold nothing else, so
+// they are not a place to move to.
 function sgTreeRows(exclude = new Set()) {
   const ids = new Set(sessionGroups.map((g) => g.id));
   const rows = [];
   const walk = (parent, depth) => {
-    for (const g of sessionGroups) {
+    for (const g of groupTree.named(sessionGroups)) {
       const p = g.parent && ids.has(g.parent) ? g.parent : null;
       if (p !== parent || exclude.has(g.id) || depth >= SG_MAX_DEPTH) continue;
       rows.push({ group: g, depth });
@@ -6187,13 +6257,86 @@ function sgMoveGroup(id, { parent = null, near = null, after = false } = {}) {
   return '';
 }
 
+// A block is a group or a project header, {kind, ref}. Its level is the group it sits in: null is
+// the top, undefined a project that is not placed.
+function sgLevelOf({ kind, ref }) {
+  if (kind === 'group') return sgGroupById(ref)?.parent ?? null;
+  const group = sgGroupOf('project', ref);
+  return group ? (group.bare ? group.parent : group.id) : undefined;
+}
+
+// Puts a block next to the placed block `near`, or last in `parent`. Returns why it did not, or ''.
+function sgPlaceBlock({ kind, ref }, { parent = null, near = null, after = false }) {
+  const member = near?.kind === 'project' && !sgBareOf(near.ref);
+  if (kind === 'project' && member) {
+    if (sgGroupOf('project', ref)?.id !== parent) sgAssign(parent, 'project', ref);
+    sgReorderProject(parent, ref, near.ref, after);
+    return '';
+  }
+  const problem =
+    kind === 'group'
+      ? sgMoveProblem(ref, parent)
+      : sgCanNest(null, parent)
+        ? ''
+        : `Groups nest at most ${SG_MAX_DEPTH} deep`;
+  if (problem) return problem;
+  if (member) sgLiftProjects(parent);
+  const id = kind === 'group' ? ref : sgEnsureBare(ref).id;
+  const nearId = near?.kind === 'project' ? sgBareOf(near.ref).id : near?.ref;
+  return sgMoveGroup(id, { parent, near: nearId, after });
+}
+
+// The projects that are not placed keep their order in this browser.
+function sgOrderProject(ref, near, after) {
+  const order = insertNear(
+    stableGroupOrder.filter((p) => p !== ref),
+    (p) => p === near,
+    ref,
+    after,
+  );
+  if (order) stableGroupOrder = saveOrder(PROJECT_ORDER_KEY, stableGroupOrder, order);
+}
+
+const SG_BLOCK_HEADERS = '.session-group-header[data-group-id], .project-group-header[data-project-path]';
+
+function sgBlockHeader({ kind, ref }) {
+  return [...sessionsList.querySelectorAll(SG_BLOCK_HEADERS)].find((el) => {
+    const block = sgDragPayload(el);
+    return block.kind === kind && block.ref === ref;
+  });
+}
+
+// The block drawn before (-1) or after (1) this one on its level.
+function sgNeighbor(block, dir) {
+  const header = sgBlockHeader(block);
+  if (!header) return null;
+  const level = [...header.parentElement.children].filter((el) => el.matches(SG_BLOCK_HEADERS));
+  const next = level[level.indexOf(header) + dir];
+  return next ? sgDragPayload(next) : null;
+}
+
+function sgNudge(block, dir) {
+  const near = sgNeighbor(block, dir);
+  if (!near) return;
+  const parent = sgLevelOf(near);
+  if (parent === undefined) sgOrderProject(block.ref, near.ref, dir > 0);
+  else sgPlaceBlock(block, { parent, near, after: dir > 0 });
+  renderSessions();
+  sgFlashBlock(block);
+}
+
+// First on the top level, so the user sees it land.
+function sgTopSlot() {
+  const first = sgSiblings(null)[0];
+  return { parent: null, near: first ? { kind: 'group', ref: first.id } : null };
+}
+
 function sgDeleteGroup(id) {
   const parent = sgGroupById(id)?.parent ?? null;
   sessionGroups = sessionGroups.filter((g) => g.id !== id);
   for (const g of sessionGroups) {
     if (g.parent !== id) continue;
-    const base = g.name;
-    for (let n = 2; sgSiblingNamed(g.name, parent); n++) g.name = `${base} ${n}`;
+    if (!g.bare) g.name = groupTree.freeName(sessionGroups, g.name, parent);
     g.parent = parent;
   }
   if (collapsedProjectGroups.delete(sgKey(id))) persistCollapsedGroups();
@@ -6201,7 +6344,7 @@ function sgDeleteGroup(id) {
 }
 
 async function sgConfirmDelete(group) {
-  const kids = sessionGroups.filter((g) => g.parent === group.id).length;
+  const kids = groupTree.named(sessionGroups).filter((g) => g.parent === group.id).length;
   const up = group.parent ? `into “${sgGroupById(group.parent)?.name}”` : 'to the top level';
   const kidsNote = kids ? ` Its ${kids === 1 ? 'subgroup moves' : `${kids} subgroups move`} ${up}.` : '';
   const ok = await confirmModal({
@@ -6219,15 +6362,19 @@ async function sgConfirmDelete(group) {
   return ok;
 }
 
-// Move one member of a group in front of another — the user's own order inside the group.
-function sgReorderMember(groupId, drag, target) {
+// Move one project of a group next to another — the user's own order inside the group.
+function sgReorderProject(groupId, ref, near, after) {
   const group = sgGroupById(groupId);
-  if (!group) return;
-  const from = group.members.findIndex((m) => m.type === drag.kind && m.ref === drag.ref);
-  const to = group.members.findIndex((m) => m.type === target.type && m.ref === target.ref);
-  if (from < 0 || to < 0 || from === to) return;
-  const [member] = group.members.splice(from, 1);
-  group.members.splice(to, 0, member);
+  const member = sgMemberOf(group, 'project', ref);
+  if (!member || ref === near) return;
+  const members = insertNear(
+    group.members.filter((m) => m !== member),
+    (m) => m.type === 'project' && m.ref === near,
+    member,
+    after,
+  );
+  if (!members) return;
+  group.members = members;
   persistSessionGroups();
 }
 
@@ -6274,7 +6421,7 @@ function sgNewGroup(parent = null) {
 }
 
 function sgFoldAll(collapse) {
-  for (const g of sessionGroups) {
+  for (const g of groupTree.named(sessionGroups)) {
     if (collapse) collapsedProjectGroups.add(sgKey(g.id));
     else collapsedProjectGroups.delete(sgKey(g.id));
   }
@@ -6283,9 +6430,11 @@ function sgFoldAll(collapse) {
   renderSessions();
 }
 
-// Scrolls to a group and marks it for a moment, so a move shows where the item went.
-function sgFlashGroup(id) {
-  const header = sessionsList.querySelector(`.session-group-header[data-group-id="${CSS.escape(id)}"]`);
+// Scrolls to a block and marks it for a moment, so a move shows where the item went.
+const sgFlashGroup = (id) => sgFlashBlock({ kind: 'group', ref: id });
+
+function sgFlashBlock(block) {
+  const header = sgBlockHeader(block);
   if (!header) return;
   header.scrollIntoView({ block: 'nearest' });
   header.classList.add('sg-flash');
@@ -6420,38 +6569,56 @@ function sgParentEdgeHit(target, e, hit) {
   return up ? { ...up, zone: header, cls: 'sg-insert-parent' } : null;
 }
 
-// A dragged group goes into another group on the middle of its header, next to it on an edge,
-// and to the top level on the Groups label.
-function sgGroupDragHit(target, e) {
-  const id = sgDrag.ref;
-  const group = sgGroupById(id);
-  if (!group) return null;
+// A dragged group or project goes next to a block on the edge of its header, and to the top level
+// on the Groups label. The middle of a group's header takes a dragged group in; for a project,
+// sgGroupDropZone says what the middle does.
+function sgBlockDragHit(target, e) {
+  const { kind, ref: id } = sgDrag;
+  const isGroup = kind === 'group';
+  if (isGroup && !sgGroupById(id)) return null;
+  const from = sgLevelOf(sgDrag);
   const label = target.closest(SG_GROUPS_LABEL);
-  if (label) return group.parent ? { zone: label, groupMove: { parent: null } } : null;
-  const header = target.closest('.session-group-header[data-group-id]');
-  const to = header && sgGroupById(header.dataset.groupId);
-  if (!to || sgSubtreeIds(id).has(to.id)) return null;
+  if (label) {
+    if (!isGroup && label.matches('.sg-new-row')) return null;
+    return from === null ? null : { zone: label, blockMove: isGroup ? { parent: null } : sgTopSlot() };
+  }
+  const header = target.closest(SG_BLOCK_HEADERS);
+  const near = header && sgDragPayload(header);
+  if (!near || (near.kind === kind && near.ref === id)) return null;
+  const parent = sgLevelOf(near);
+  if (isGroup && parent === undefined) return null;
+  const onMember = near.kind === 'project' && parent !== undefined && !sgBareOf(near.ref);
+  let canInto;
+  if (near.kind === 'project') canInto = !isGroup && (!onMember || from !== parent);
+  else if (isGroup) canInto = from !== near.ref && sgCanNest(id, near.ref);
+  else canInto = sgGroupOf('project', id)?.id !== near.ref;
   const rect = header.getBoundingClientRect();
   const y = (e.clientY - rect.top) / rect.height;
-  const canInto = group.parent !== to.id && sgCanNest(id, to.id);
   const edge = canInto ? 0.3 : 0.5;
-  if (sgCanNest(id, to.parent) && (y < edge || y >= 1 - edge)) {
+  const allowed = (!isGroup && onMember) || sgCanNest(isGroup ? id : null, parent);
+  if (allowed && (y < edge || y >= 1 - edge)) {
     const after = y >= 0.5;
-    // Below an open group means below its whole body, so the line is drawn there.
+    // Below an open block means below its whole body, so the line is drawn there.
     const body = after && !header.classList.contains('collapsed') ? getGroupSessionsContainer(header) : null;
     return {
       zone: body || header,
       cls: after ? 'sg-insert-after' : 'sg-insert-before',
-      groupMove: { parent: to.parent, near: to.id, after },
+      ...(parent === undefined ? { listMove: { near: near.ref, after } } : { blockMove: { parent, near, after } }),
     };
   }
-  if (!canInto) return null;
+  if (!canInto || !isGroup) return null;
   // A drop the move rules refuse still lands, so its toast gives the reason.
-  return { zone: header, cls: sgMoveProblem(id, to.id) ? 'sg-drop-blocked' : undefined, groupMove: { parent: to.id } };
+  return {
+    zone: header,
+    cls: sgMoveProblem(id, near.ref) ? 'sg-drop-blocked' : undefined,
+    blockMove: { parent: near.ref },
+  };
 }
 
 function sgDropZone(target, e) {
-  if (sgDrag?.kind === 'group') return sgGroupDragHit(target, e);
+  if (sgDrag?.kind === 'group') return sgBlockDragHit(target, e);
+  const block = sgDrag?.kind === 'project' ? sgBlockDragHit(target, e) : null;
+  if (block) return block;
   const hit = sgGroupDropZone(target);
   const edge = sgParentEdgeHit(target, e, hit);
   if (edge) return edge;
@@ -6505,7 +6672,9 @@ function sgDragPayload(el) {
 function sgGroupDropZone(target) {
   if (!sgDrag || sgDrag.kind === 'group') return null;
   const label = target.closest(SG_GROUPS_LABEL);
-  if (label) return { zone: label, newGroup: true };
+  if (label) {
+    return sgDrag.kind === 'project' && !label.matches('.sg-new-row') ? null : { zone: label, newGroup: true };
+  }
   const base =
     '.sg-ungroup-zone, .session-group-header, .session-group-sessions, .project-group-header, .project-group-sessions';
   // A dragged project pairs with the project block it lands in, not with the card under the
@@ -6559,9 +6728,11 @@ function sgGroupDropZone(target) {
   const pathGroup = sgGroupOf('project', path);
   if (pathGroup) {
     if (!dragSession) {
-      return dragGroup?.id === pathGroup.id
-        ? { zone, groupId: pathGroup.id, reorder: { type: 'project', ref: path } }
-        : { zone, groupId: pathGroup.id };
+      if (pathGroup.bare) return { zone, pairWith: path };
+      if (dragGroup !== pathGroup) return { zone, groupId: pathGroup.id };
+      const at = (ref) => pathGroup.members.findIndex((m) => m.type === 'project' && m.ref === ref);
+      const near = { kind: 'project', ref: path };
+      return { zone, blockMove: { parent: pathGroup.id, near, after: at(sgDrag.ref) < at(path) } };
     }
     return fromHost === path && fromGroupId === pathGroup.id ? null : { zone, groupId: pathGroup.id, under: path };
   }
@@ -6571,8 +6742,10 @@ function sgGroupDropZone(target) {
 }
 
 function sgOnDragStart(e) {
-  const el = e.target.closest('.session-group-header, .project-group-header, .session-item');
-  if (!el || e.target.closest(SG_ACTION_SELECTOR)) {
+  // With text selected on the page, the browser starts the drag on the text node.
+  const target = e.target.closest ? e.target : e.target.parentElement;
+  const el = target.closest('.session-group-header, .project-group-header, .session-item');
+  if (!el || target.closest(SG_ACTION_SELECTOR)) {
     e.preventDefault();
     return;
   }
@@ -6586,6 +6759,7 @@ function sgOnDragStart(e) {
   el.classList.add('sg-dragging');
   sessionsList.classList.add('sg-dragging-active');
   sessionsList.classList.toggle('sg-dragging-group', payload.kind === 'group');
+  sessionsList.classList.toggle('sg-dragging-block', payload.kind !== 'session');
   e.dataTransfer.effectAllowed = 'move';
   try {
     e.dataTransfer.setData('text/plain', JSON.stringify(payload));
@@ -6611,17 +6785,21 @@ function sgOnDrop(e) {
   e.preventDefault();
   e.stopPropagation();
   const drag = sgDrag;
-  if (hit.groupMove) {
-    const before = sgSnapshot();
-    const group = sgGroupById(drag.ref);
-    const from = group?.parent ?? null;
-    const problem = sgMoveGroup(drag.ref, hit.groupMove);
-    sgFinishDrag();
-    if (problem) return showToast(problem, 'error');
-    sgFlashGroup(drag.ref);
-    // A reorder among siblings is undone by the same drag; a new parent may be off screen.
-    if (group.parent !== from) showToast(sgMovedText(group), null, sgUndo(before, drag.ref));
+  if (hit.blockMove) {
+    sgMoveBlock(drag, hit.blockMove, sgFinishDrag);
     return;
+  }
+  if (hit.listMove) {
+    const before = sgSnapshot();
+    const placed = sgGroupOf('project', drag.ref);
+    if (placed) {
+      sgDetach('project', drag.ref);
+      persistSessionGroups();
+    }
+    sgOrderProject(drag.ref, hit.listMove.near, hit.listMove.after);
+    sgFinishDrag();
+    if (placed) showToast(sgRemovedText('project', drag.ref, placed), null, sgUndo(before));
+    return sgFlashBlock(drag);
   }
   if (hit.insert) {
     sgInsertSession(drag.ref, hit.insert);
@@ -6656,8 +6834,7 @@ function sgOnDrop(e) {
           ref: hit.pairSession,
           path: sessionProjectKey(sessions.find((s) => s.id === hit.pairSession)),
         };
-    const group = sgCreateGroup(target.path ? target.path.split(/[/\\]/).pop() : '');
-    sgAssign(group.id, target.type, target.ref);
+    const group = sgGroupAround(target.type, target.ref, target.path ? pathBasename(target.path) : '');
     sgAssign(group.id, drag.kind, drag.ref);
     sgFinishDrag();
     sgBeginRename(group.id);
@@ -6667,31 +6844,47 @@ function sgOnDrop(e) {
   const from = sgGroupOf(drag.kind, drag.ref);
   let moved = '';
   if (hit.groupId) {
-    if (hit.reorder) sgReorderMember(hit.groupId, drag, hit.reorder);
-    else {
-      if (from?.id !== hit.groupId) moved = `Moved to ${sgPathOf(sgGroupById(hit.groupId))}`;
-      sgAssign(hit.groupId, drag.kind, drag.ref, {
-        under: hit.under,
-        loose: hit.loose,
-        parent: hit.parent,
-      });
-      // A drop shows where the card landed; a move from the context menu leaves the group as it was.
-      sgReveal(sgGroupById(hit.groupId), true);
-    }
+    if (from?.id !== hit.groupId) moved = `Moved to ${sgPathOf(sgGroupById(hit.groupId))}`;
+    sgAssign(hit.groupId, drag.kind, drag.ref, {
+      under: hit.under,
+      loose: hit.loose,
+      parent: hit.parent,
+    });
+    // A drop shows where the card landed; a move from the context menu leaves the group as it was.
+    sgReveal(sgGroupById(hit.groupId), true);
   } else {
     sgDetach(drag.kind, drag.ref);
     persistSessionGroups();
-    if (from) moved = `Removed from “${from.name}”`;
+    if (from) moved = sgRemovedText(drag.kind, drag.ref, from);
   }
   sgFinishDrag();
   if (moved) showToast(moved, null, sgUndo(before));
+}
+
+const sgRemovedText = (kind, ref, from) =>
+  kind === 'project' && from.bare
+    ? `Moved “${pathBasename(ref)}” back to the project list`
+    : `Removed from “${from.name}”`;
+
+// A reorder on one level is undone by the same move; a new level may be off screen, so it is told.
+function sgMoveBlock(block, to, render = renderSessions) {
+  const before = sgSnapshot();
+  const from = sgLevelOf(block);
+  const problem = sgPlaceBlock(block, to);
+  render();
+  if (problem) return showToast(problem, 'error');
+  sgFlashBlock(block);
+  const level = sgLevelOf(block);
+  if (level === from) return;
+  const name = block.kind === 'group' ? sgGroupById(block.ref).name : pathBasename(block.ref);
+  showToast(sgMovedText(name, level), null, sgUndo(before, block.kind === 'group' ? block.ref : null));
 }
 
 function sgFinishDrag() {
   sgDrag = null;
   sgDragEl = null;
   sgClearDropTargets();
-  sessionsList.classList.remove('sg-dragging-active', 'sg-dragging-group');
+  sessionsList.classList.remove('sg-dragging-active', 'sg-dragging-group', 'sg-dragging-block');
   // biome-ignore lint/suspicious/useIterableCallbackReturn: forEach side-effect
   document.querySelectorAll('.sg-dragging').forEach((el) => el.classList.remove('sg-dragging'));
   renderSessions();
@@ -6847,10 +7040,13 @@ function sgSectionMenuHtml() {
         ${sgMenuItem('data-sg-action="expand"', 'Expand all')}`;
 }
 
+function sgNudgeItemsHtml(block) {
+  return `${sgNeighbor(block, -1) ? sgMenuItem('data-sg-action="up"', 'Move up') : ''}
+        ${sgNeighbor(block, 1) ? sgMenuItem('data-sg-action="down"', 'Move down') : ''}`;
+}
+
 function sgGroupMenuHtml(group) {
   const targets = sgTreeRows(sgSubtreeIds(group.id)).filter((r) => sgCanNest(group.id, r.group.id));
-  const siblings = sgSiblings(group.parent);
-  const at = siblings.indexOf(group);
   const moves = targets.length
     ? `<div class="sg-menu-label" aria-hidden="true">Move group into</div>
         ${sgMenuItem(`data-sg-move="__top__"${group.parent ? '' : ' disabled'}`, `Top level${group.parent ? '' : SG_HERE}`)}
@@ -6862,8 +7058,8 @@ function sgGroupMenuHtml(group) {
         ${sgMenuItem('data-sg-action="rename" title="F2"', 'Rename')}
         ${terminalAvailable() ? sgMenuItem('data-sg-action="new"', 'New session here') : ''}
         ${group.transient ? sgMenuItem('data-sg-action="keep" title="Keep this group after its sessions end"', 'Keep') : ''}
-        ${at > 0 ? sgMenuItem('data-sg-action="up"', 'Move up') : ''}
-        ${at < siblings.length - 1 ? sgMenuItem('data-sg-action="down"', 'Move down') : ''}
+        ${groupTree.canBeBare(sessionGroups, group) ? sgMenuItem('data-sg-action="bare" title="Keep its place, without the group around it"', 'Show as a project') : ''}
+        ${sgNudgeItemsHtml({ kind: 'group', ref: group.id })}
         ${moves}
         <button class="sg-menu-item sg-menu-remove" role="menuitem" data-sg-action="delete" title="Ctrl+D">Delete group</button>`;
 }
@@ -6904,6 +7100,12 @@ function sgFillItemMenu(menu, kind, ref) {
   const current = sgGroupOf(kind, ref);
   const label = kind === 'project' ? 'project' : 'session';
   const rows = sgMoveRowsHtml(sgTreeRows().filter((r) => r.group.id !== current?.id));
+  const isTop = kind === 'project' && sgLevelOf({ kind, ref }) === null;
+  const blockItems =
+    kind === 'project'
+      ? `${sgNudgeItemsHtml({ kind, ref })}
+        ${sgMenuItem(`data-sg-move="__top__"${isTop ? ' disabled' : ''}`, `Top level${isTop ? SG_HERE : ''}`)}`
+      : '';
   const canFork = kind === 'session' && !!forkableSession(ref);
   const canEnd = kind === 'session' && runningTerminals.has(ref);
   const canShell = kind === 'session' && terminalAvailable() && !!getSessionBaseDir(ref);
@@ -6927,10 +7129,11 @@ function sgFillItemMenu(menu, kind, ref) {
   menu.setAttribute('aria-label', actions ? 'Session actions' : `Move ${label} to group`);
   menu.innerHTML = `
         ${actions ? `<div class="sg-menu-label" aria-hidden="true">Session</div>${actions}` : ''}
-        <div class="sg-menu-label" aria-hidden="true">Move ${label} to group</div>
+        <div class="sg-menu-label" aria-hidden="true">Move ${label}${kind === 'project' ? '' : ' to group'}</div>
+        ${blockItems}
         ${rows}
         <button class="sg-menu-item" role="menuitem" data-sg-move="__new__">+ New group…</button>
-        ${current ? `<button class="sg-menu-item sg-menu-remove" role="menuitem" data-sg-move="__none__">Remove from “${escapeHtml(current.name)}”</button>` : ''}`;
+        ${current ? `<button class="sg-menu-item sg-menu-remove" role="menuitem" data-sg-move="__none__">${kind === 'project' && current.bare ? 'Back to the project list' : `Remove from “${escapeHtml(current.name)}”`}</button>` : ''}`;
 }
 
 function sgGroupMenuPick(id, { sgAction: action, sgMove: move }, at) {
@@ -6940,18 +7143,16 @@ function sgGroupMenuPick(id, { sgAction: action, sgMove: move }, at) {
   if (action === 'sub') return sgNewGroup(id);
   if (action === 'rename') return sgBeginRename(id);
   if (action === 'delete') return sgConfirmDelete(group);
-  const into = (parent) => {
+  const into = (parent) => sgMoveBlock({ kind: 'group', ref: id }, { parent });
+  if (action === 'up' || action === 'down') return sgNudge({ kind: 'group', ref: id }, action === 'up' ? -1 : 1);
+  if (action === 'bare') {
     const before = sgSnapshot();
-    const problem = sgMoveGroup(id, { parent });
-    if (problem) return showToast(problem, 'error');
-    sgAfterMove(id, sgMovedText(group), before);
-  };
-  if (action === 'up' || action === 'down') {
-    const siblings = sgSiblings(group.parent);
-    const near = siblings[siblings.indexOf(group) + (action === 'up' ? -1 : 1)];
-    if (near) sgMoveGroup(id, { parent: group.parent, near: near.id, after: action === 'down' });
+    sgKeep(group);
+    group.bare = true;
+    persistSessionGroups();
     renderSessions();
-    return sgFlashGroup(id);
+    sgFlashBlock({ kind: 'project', ref: groupTree.bareProject(group) });
+    return showToast(`“${group.name}” now shows as a project`, null, sgUndo(before, id));
   }
   if (action === 'find') {
     return sgOpenPicker({
@@ -7046,17 +7247,22 @@ document.addEventListener('click', (e) => {
     setNestChild(sgRef, item.dataset.sgAction === 'nest');
     return renderSessions();
   }
+  if (sgKind === 'project') {
+    const block = { kind: 'project', ref: sgRef };
+    if (item.dataset.sgAction === 'up' || item.dataset.sgAction === 'down')
+      return sgNudge(block, item.dataset.sgAction === 'up' ? -1 : 1);
+    if (move === '__top__') return sgMoveBlock(block, sgTopSlot());
+  }
   if (sgKind === 'session') setNestChild(sgRef, false);
   if (move === '__none__') {
     const from = sgGroupOf(sgKind, sgRef);
     const before = sgSnapshot();
     sgDetach(sgKind, sgRef);
     persistSessionGroups();
-    if (from) showToast(`Removed from “${from.name}”`, null, sgUndo(before));
+    if (from) showToast(sgRemovedText(sgKind, sgRef, from), null, sgUndo(before));
   } else if (move === '__new__') {
     // Name it in place rather than through a modal prompt.
-    const group = sgCreateGroup(sgKind === 'project' ? sgRef.split(/[/\\]/).pop() : '');
-    sgAssign(group.id, sgKind, sgRef);
+    const group = sgGroupAround(sgKind, sgRef, sgKind === 'project' ? pathBasename(sgRef) : '');
     sgBeginRename(group.id);
     return;
   } else {
@@ -21071,7 +21277,7 @@ function newSessionGroupTarget() {
   if (ns.resume || !text) return null;
   const picked = ns.groupId ? sgGroupById(ns.groupId) : null;
   if (picked && sgSameName(sgPathOf(picked), text)) return { group: picked };
-  const named = sessionGroups.filter((g) => sgSameName(g.name, text));
+  const named = groupTree.named(sessionGroups).filter((g) => sgSameName(g.name, text));
   const hit = sgFindPath(text) || (named.length === 1 ? named[0] : null);
   if (hit) return { group: hit };
   const { steps, error } = sgParsePath(text);

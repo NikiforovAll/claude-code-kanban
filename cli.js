@@ -4,6 +4,7 @@ const { getClaudeDir, displayPath } = require('./lib/claude-dir');
 const { linkUrl } = require('./public/link-url');
 const { formatScreen } = require('./lib/screen');
 const { contextUse } = require('./public/context-window');
+const groupTree = require('./public/group-tree');
 const { buildSessionMap, findGroupNode, findRows, flatRows, projectCounts, sessionStatus, sessionTitle } = require('./lib/session-map');
 const { MODELS, UUID_RE } = require('./lib/terminal');
 
@@ -364,9 +365,9 @@ const COMMANDS = {
         usage: 'claude-code-kanban group list [--all] [--json]',
         flags: {
           '--all': 'Every member, active or not',
-          '--json': 'Output JSON ({rev, groups: [{id, name, parent, transient?, visible, total, members}]}); a session member has title, branch, status, pinned and age, or missing: true; a project member has sessions (its shown sessions)',
+          '--json': 'Output JSON ({rev, groups: [{id, name, parent, transient?, bare?, visible, total, members}]}); a session member has title, branch, status, pinned and age, or missing: true; a project member has sessions (its shown sessions)',
         },
-        notes: 'A project member shows when it has a session the Active view shows; `session map --group <group>` lists its sessions. visible/total counts the members shown. A group marked (transient) goes when the board\'s Active view shows none of its sessions; Keep or a rename on the board, or `group rename`, keeps it. `dispatch start --group` and `group create --transient` make transient groups. Pass a group\'s name, path (parent/child) or id to `session group`.',
+        notes: 'A project member shows when it has a session the Active view shows; `session map --group <group>` lists its sessions. visible/total counts the members shown. A group marked (transient) goes when the board\'s Active view shows none of its sessions; Keep or a rename on the board, or `group rename`, keeps it. `dispatch start --group` and `group create --transient` make transient groups. A group marked (project) is one project the user placed among the groups; the sidebar shows it as a plain project. Pass a group\'s name, path (parent/child) or id to `session group`.',
         examples: ['claude-code-kanban group list', 'claude-code-kanban group list --all --json'],
         run: runGroupListCli,
       },
@@ -1618,7 +1619,7 @@ async function runGroupListCli(args) {
   const add = (parent, depth) => {
     const pad = '  '.repeat(depth);
     for (const g of groups.filter((x) => x.parent === parent)) {
-      rows.push([g.id, '', '', '', `${pad}${g.name}${g.transient ? ' (transient)' : ''} (${g.visible}/${g.total})`]);
+      rows.push([g.id, '', '', '', `${pad}${g.name}${g.transient ? ' (transient)' : ''}${g.bare ? ' (project)' : ''} (${g.visible}/${g.total})`]);
       for (const m of g.members) {
         if (m.type === 'project') rows.push(['project', '', '', '', `${pad}  ${m.ref} (${m.sessions} sessions${m.sessions ? `, see session map --group ${g.id}${activeOnly ? '' : ' --all'}` : ''})`]);
         else if (m.missing) rows.push([m.ref.slice(0, 8), 'gone', '-', '', `${pad}  (no such session)`]);
@@ -1750,15 +1751,17 @@ async function runSessionMapCli(args) {
     for (const t of tasksBy.get(r.id) || []) lines.push({ depth: depth + 1, text: `task #${t.id} ${t.status}  ${t.subject || ''}` });
   };
   const addGroup = (g, depth) => {
-    lines.push({ depth, text: `${g.name}${g.transient ? ' (transient)' : ''} ${g.active}/${g.total}` });
+    if (!g.bare) lines.push({ depth, text: `${g.name}${g.transient ? ' (transient)' : ''} ${g.active}/${g.total}` });
+    const under = g.bare ? depth : depth + 1;
+    const [lead, rest] = groupTree.splitChildren(g.groups);
     for (const m of g.members) {
-      if (m.type === 'session') addRow(m, depth + 1);
-      else {
-        lines.push({ depth: depth + 1, text: `project ${m.ref} ${m.sessions.length}` });
-        for (const r of m.sessions) addRow(r, depth + 2);
-      }
+      if (m.type !== 'project') continue;
+      lines.push({ depth: under, text: `project ${m.ref} ${m.sessions.length}` });
+      for (const r of m.sessions) addRow(r, under + 1);
     }
-    for (const c of g.groups) addGroup(c, depth + 1);
+    for (const c of lead) addGroup(c, under);
+    for (const m of g.members) if (m.type === 'session') addRow(m, under);
+    for (const c of rest) addGroup(c, under);
   };
   for (const g of map.groups) addGroup(g, 0);
   if (map.ungrouped.length) {

@@ -17,7 +17,7 @@ A group can hold whole projects, single sessions and other groups. Groups show i
 Use one of these methods:
 
 - Select **+** on the **Groups** label. When you have no groups, select the **+ New group** row at the top of the list.
-- Drag a session or a project onto the **Groups** label, or onto the **+ New group** row. The new group holds that item.
+- Drag a session onto the **Groups** label, or a session or a project onto the **+ New group** row. The new group holds that item.
 - Drag a session or a project onto another session or project that is not in a group. The new group holds both.
 - Right-click a session card or a project header and choose **+ New group…**. On a touch screen, press and hold for about half a second to open the same menu. With the keyboard, move the sidebar cursor to the item and press <kbd>Shift+F10</kbd> or the <kbd>Menu</kbd> key.
 - With the keyboard, move the sidebar cursor to the **Groups** label, press <kbd>Shift+F10</kbd> and choose **New group**.
@@ -37,11 +37,23 @@ A group can hold other groups, up to 8 levels deep.
 
 The message after a move to another parent has an **Undo** button.
 
+## Put projects and groups in one order
+
+A project can stand next to your groups, with no group around it. Use this to keep the projects you work on at the top, above the ones you do not need now.
+
+- Drag a project onto the **Groups** label, or to the top or bottom edge of a group header. A line shows where it goes. As an alternative, right-click the project and choose **Top level**.
+- Drag a group or a project to the edge of any other header to put it before or after that one. This works at each level, so a project can also stand between two subgroups. As an alternative, choose **Move up** or **Move down** in the menu.
+- To put a project back in the list below, choose **Back to the project list**, or drag it onto the **Projects** label.
+- When a group holds one project and no subgroup, choose **Show as a project** in the group menu. The project takes the group's place, and the sessions of the group show in the project.
+- To make a group from a project you placed, drag another item onto the middle of its header, or choose **+ New group…** in its menu.
+
+The projects in the **Projects** section keep their own order in this browser; you can drag them too.
+
 ## Move an item to a group
 
 Drag a session or a project onto a group header. As an alternative, right-click the item and choose a group. A message names the group the item went to, and the list scrolls to that group. The message has an **Undo** button that puts the item back.
 
-Inside a group, a project shows a folder icon before its name, so you can tell it from a subgroup. A group shows its projects first, then its own sessions, then its subgroups.
+Inside a group, a project shows a folder icon before its name, so you can tell it from a subgroup. A group shows its projects first, then its own sessions, then its subgroups, until you put a project or a subgroup in another place.
 
 When you have more than 12 groups, the menu shows **Find a group…** in place of the list. It opens a field that filters the groups as you type. The words can match any part of a group's path, for example `pay ops` for the group **Ops** in **Payments**. In a move of a group, a target that already has a group with the same name shows "has a group with this name". When no group has the typed path, the last row makes it. A path such as `Clients/Acme` makes **Acme** in **Clients**, and makes **Clients** when it does not exist.
 
@@ -59,7 +71,7 @@ The group header has these controls:
 - **Rename** (pencil icon) opens the name field in place. You can also double-click the name, or press <kbd>F2</kbd> with the sidebar cursor on the group header.
 - **More** (the ⋯ button) opens the group menu. Right-click the header, or press <kbd>Shift+F10</kbd> with the sidebar cursor on it, to open the same menu.
 
-The group menu has **New subgroup**, **Rename**, **New session here**, **Move up**, **Move down**, **Move group into** and **Delete group**.
+The group menu has **New subgroup**, **Rename**, **New session here**, **Show as a project**, **Move up**, **Move down**, **Move group into** and **Delete group**.
 
 **Delete group** (or <kbd>Ctrl</kbd>+<kbd>D</kbd> with the sidebar cursor on the group header) removes the group after you confirm. Its sessions and projects go back to the list below the groups, and its subgroups move up one level. The message that follows has an **Undo** button.
 

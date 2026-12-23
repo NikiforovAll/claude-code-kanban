@@ -899,7 +899,8 @@ body::before {
 .sessions-list {
   flex: 1;
   overflow-y: auto;
-  padding: 0 14px 12px;
+  padding: 0 14px 24px;
+  scroll-padding-bottom: 24px;
 }
 
 .sessions-list.zen {
@@ -11608,7 +11609,7 @@ pre.mermaid[data-mermaid-error]::before {
 .sg-section-toggle.kb-selected,
 .session-group-header.kb-selected {
   color: var(--text-primary);
-  background: var(--session-active-bg);
+  background: var(--sidebar-bg, var(--bg-surface));
   box-shadow: 0 1px 3px color-mix(in srgb, var(--text-primary) 18%, transparent);
   border-radius: 4px;
 }
@@ -12017,7 +12018,8 @@ pre.mermaid[data-mermaid-error]::before {
 }
 
 /* A top-level group header stays in view while what it holds scrolls. */
-:where(.sg-section-body) > .session-group-header {
+:where(.sg-section-body) > .session-group-header,
+:where(.sg-section-body) > .project-group-header.sg-nested {
   position: sticky;
   top: 0;
   z-index: 2;
@@ -12028,10 +12030,6 @@ pre.mermaid[data-mermaid-error]::before {
   outline: 1px dashed var(--danger);
   outline-offset: -1px;
   cursor: not-allowed;
-}
-
-.sg-section-body .session-group-header.kb-selected {
-  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .sg-picker .ns-option:hover:not(.active),
@@ -12049,7 +12047,8 @@ pre.mermaid[data-mermaid-error]::before {
   overflow-wrap: anywhere;
 }
 
-.session-group-header.sg-flash {
+.session-group-header.sg-flash,
+.project-group-header.sg-flash {
   animation: sg-flash 1.2s ease-out;
 }
 
@@ -12078,7 +12077,7 @@ pre.mermaid[data-mermaid-error]::before {
   color: var(--accent);
 }
 
-.sessions-list.sg-dragging-active.sg-dragging-group .sg-section-add::before {
+.sessions-list.sg-dragging-active.sg-dragging-block .sg-section-add::before {
   content: 'drop here: top level ';
 }
 
@@ -12108,9 +12107,9 @@ pre.mermaid[data-mermaid-error]::before {
 /* Centered in the 6px gap between cards (.session-item margin-bottom). */
 .session-item.sg-insert-before::after,
 .session-item.sg-insert-after::after,
-.session-group-header.sg-insert-before::after,
-.session-group-header.sg-insert-after::after,
-.session-group-sessions.sg-insert-after::after {
+:is(.session-group-header, .project-group-header).sg-insert-before::after,
+:is(.session-group-header, .project-group-header).sg-insert-after::after,
+:is(.session-group-sessions, .project-group-sessions).sg-insert-after::after {
   content: '';
   position: absolute;
   left: 4px;
@@ -12125,19 +12124,19 @@ pre.mermaid[data-mermaid-error]::before {
   top: -5px;
 }
 
-/* A dragged group lands before a group's header, or after its header or open body. */
-.session-group-header.sg-insert-before,
-.session-group-header.sg-insert-after,
-.session-group-sessions.sg-insert-after {
+/* A dragged block lands before another's header, or after its header or open body. `:where` lets a
+   sticky header keep its position, else it leaves the pointer as soon as the line shows. */
+:where(.session-group-header, .project-group-header):where(.sg-insert-before, .sg-insert-after),
+:where(.session-group-sessions, .project-group-sessions):where(.sg-insert-after) {
   position: relative;
 }
 
-.session-group-header.sg-insert-before::after {
+:is(.session-group-header, .project-group-header).sg-insert-before::after {
   top: -2px;
 }
 
-.session-group-header.sg-insert-after::after,
-.session-group-sessions.sg-insert-after::after {
+:is(.session-group-header, .project-group-header).sg-insert-after::after,
+:is(.session-group-sessions, .project-group-sessions).sg-insert-after::after {
   bottom: -2px;
 }
 
