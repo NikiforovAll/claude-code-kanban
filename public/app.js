@@ -4914,13 +4914,10 @@ function renderSessions() {
     );
   };
 
-  // Renders one project block. `nested` = it sits inside a named group, so it is indented and
-  // its own drag payload still resolves to the project path.
-  const projectBlock = (projectPath, projectSessions, nested) => {
+  const projectBlock = (projectPath, projectSessions) => {
     const folderName = projectPath.split(/[/\\]/).pop();
     const isCollapsed = collapsedProjectGroups.has(projectPath);
     const escapedPath = escapeHtml(projectPath);
-    const nestedCls = nested ? ' sg-nested' : '';
     const breadcrumbParts = projectPath
       .replace(/^\/home\/[^/]+/, '~')
       .split(/[/\\]/)
@@ -4930,9 +4927,9 @@ function renderSessions() {
       .join('');
 
     return `
-            <div class="project-group-header${isCollapsed ? ' collapsed' : ''}${nestedCls}${projectPath === zenProject ? ' sg-zen' : ''}" draggable="true" data-group-path="${escapedPath}" data-project-path="${escapedPath}">
+            <div class="project-group-header${isCollapsed ? ' collapsed' : ''}${projectPath === zenProject ? ' sg-zen' : ''}" draggable="true" data-group-path="${escapedPath}" data-project-path="${escapedPath}">
               ${groupChevronSvg()}
-              ${nested ? FOLDER_SVG : ''}
+              ${FOLDER_SVG}
               <span class="group-name">${escapeHtml(folderName)}</span>
               ${terminalAvailable() ? `<span class="project-new-btn" data-project-path="${escapedPath}" title="New session in ${escapeHtml(folderName)}">${PLUS_SVG}</span>` : ''}
               ${headerPadBtnHtml(_projectScratchpadKey(projectPath), folderName)}
@@ -4941,8 +4938,8 @@ function renderSessions() {
               </span>
               ${countHtml(projectSessions)}
             </div>
-            <div class="project-group-breadcrumb${nestedCls}" data-full-path="${escapedPath}" title="Click to copy path">${breadcrumbHtml}</div>
-            <div class="project-group-sessions${isCollapsed ? ' collapsed' : ''}${nestedCls}" data-project-path="${escapedPath}">
+            <div class="project-group-breadcrumb" data-full-path="${escapedPath}" title="Click to copy path">${breadcrumbHtml}</div>
+            <div class="project-group-sessions${isCollapsed ? ' collapsed' : ''}" data-project-path="${escapedPath}">
               ${renderGroupSessions(projectSessions, pinKey(projectPath), projectPath)}
             </div>
           `;
@@ -4996,7 +4993,7 @@ function renderSessions() {
     const subtree = sgSubtreeOf(group);
     if (subtree.length === 0 && sgFiltering && !sgNamed?.has(group.id)) return '';
     if (!groupPinned) bucket.sort(pinSort);
-    if (group.bare) return projectBlock(groupTree.bareProject(group), bucket, true);
+    if (group.bare) return projectBlock(groupTree.bareProject(group), bucket);
     const collapsed = sgCollapsed(group.id);
     // Placed sessions follow the order the user dragged them into; a session that is here through
     // its project takes the project's slot.
@@ -5031,7 +5028,7 @@ function renderSessions() {
         const arr = byProject.get(m.ref);
         // A member project with nothing left in it still renders: it shows the membership, and
         // it is the drop target for putting a session back under it.
-        if (arr?.length || !sgFiltering) body += projectBlock(m.ref, arr || [], true);
+        if (arr?.length || !sgFiltering) body += projectBlock(m.ref, arr || []);
       }
       body += childrenHtml(leading);
       if (loose.length) {
@@ -5059,7 +5056,7 @@ function renderSessions() {
       `${sgHeaderHtml(group, countHtml([]))}<div class="sg-empty">No sessions match the filters</div>`;
   } else if (zenProject) {
     sessionsList.innerHTML =
-      projectBlock(zenProject, filteredSessions, false) +
+      projectBlock(zenProject, filteredSessions) +
       (filteredSessions.length || sessionFilter !== 'active'
         ? ''
         : '<div class="sg-empty">No active sessions. Select "All Sessions" to see all</div>');
@@ -5107,7 +5104,7 @@ function renderSessions() {
     let projectsHtml = '';
     if (!sectioned || !collapsedProjectGroups.has(SECTION_PROJECTS)) {
       for (const [projectPath, projectSessions] of sortedGroups) {
-        projectsHtml += projectBlock(projectPath, projectSessions, false);
+        projectsHtml += projectBlock(projectPath, projectSessions);
       }
 
       if (ungrouped.length > 0 && sortedGroups.length > 0) {

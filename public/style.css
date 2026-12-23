@@ -11587,8 +11587,8 @@ pre.mermaid[data-mermaid-error]::before {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
-  margin-top: 8px;
+  padding: 4px 10px 6px;
+  margin-top: 4px;
   cursor: pointer;
   user-select: none;
   font-size: 11px;
@@ -12017,9 +12017,9 @@ pre.mermaid[data-mermaid-error]::before {
   text-align: center;
 }
 
-/* A top-level group header stays in view while what it holds scrolls. */
+/* A top-level group or project header stays in view while what it holds scrolls. */
 :where(.sg-section-body) > .session-group-header,
-:where(.sg-section-body) > .project-group-header.sg-nested {
+:where(.sg-section-body) > .project-group-header[data-project-path] {
   position: sticky;
   top: 0;
   z-index: 2;
@@ -12079,11 +12079,6 @@ pre.mermaid[data-mermaid-error]::before {
 
 .sessions-list.sg-dragging-active.sg-dragging-block .sg-section-add::before {
   content: 'drop here: top level ';
-}
-
-.project-group-header.sg-nested {
-  margin-top: 4px;
-  padding-top: 4px;
 }
 
 .sg-project-icon {
