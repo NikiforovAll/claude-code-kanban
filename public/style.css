@@ -5945,6 +5945,13 @@ body.show-resizing iframe {
   white-space: nowrap;
 }
 
+.pane-pop-row .pane-pop-open {
+  flex: none;
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 11px;
+}
+
 .pane-pop-row svg {
   flex: none;
   width: 13px;

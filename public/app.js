@@ -10811,6 +10811,16 @@ function isAbsolutePath(p) {
   return /^([a-zA-Z]:[\\/]|[\\/])/.test(p);
 }
 
+function resolvePath(base, p) {
+  if (isAbsolutePath(p)) return p;
+  const parts = [];
+  for (const part of `${base}/${p}`.split(/[\\/]/)) {
+    if (part === '..') parts.pop();
+    else if (part !== '.' && (part || !parts.length)) parts.push(part);
+  }
+  return parts.join('/');
+}
+
 function isUrlRef(s) {
   return /^[a-z][a-z0-9+.-]*:/i.test(s) || s.startsWith('//');
 }
@@ -10925,6 +10935,8 @@ function openPreviewModal(filePath, content, kind, sessionId, assetBase) {
   previewFromTerminal ||= terminalPaneFocused();
   document.querySelector('#preview-modal .modal').focus();
   updatePreviewLinkBtn();
+  syncPreviewPaneBtn();
+  if (sessionId && sessionId !== paneSessionId()) fetchPaneLayout(sessionId);
   const panelEl = document.getElementById('preview-review-panel');
   const opts = fileReviewOpts(filePath, kind, bodyEl, isHtml ? bodyEl.querySelector('iframe') : null);
   if (!opts) return unmountReview(panelEl);
@@ -10961,8 +10973,6 @@ function isPreviewLinkedToSession() {
 }
 
 function updatePreviewLinkBtn() {
-  const paneBtn = document.getElementById('preview-pane-btn');
-  if (paneBtn) paneBtn.style.display = previewSessionId ? '' : 'none';
   const btn = document.getElementById('preview-link-btn');
   if (!btn) return;
   if (!previewSessionId) {
@@ -15115,6 +15125,7 @@ function openPlanModal() {
     document.querySelector('#plan-modal .modal-footer').prepend(controls);
   }
   syncPlanPaneBtn();
+  if (_planSessionId && _planSessionId !== paneSessionId()) fetchPaneLayout(_planSessionId);
   document.getElementById('plan-modal').classList.add('visible');
   mountPlanReview();
   const keyHandler = (e) => {
@@ -15397,7 +15408,10 @@ function applyPaneLayout(sid, layout) {
   }
   if (!targets.has(getActivePaneId(sid))) setActivePaneId(sid, 'board');
   if (sid === dockSid) renderDockRail();
+  if (sid === previewSessionId) syncPreviewPaneBtn();
+  if (sid === _planSessionId) syncPlanPaneBtn();
   if (sid !== paneSessionId()) return;
+  syncMsgDetailPaneBtn();
   syncPanes();
 }
 
@@ -16394,8 +16408,7 @@ function closeFocusedPane() {
   return true;
 }
 
-async function closePane(paneId) {
-  const sid = paneSessionId();
+async function closePane(paneId, sid = paneSessionId()) {
   if (!sid) return;
   const split = getPaneSplit(sid);
   const side = split && splitSideOf(split, paneId);
@@ -16828,29 +16841,56 @@ function markSourceLine(bodyEl, line) {
   band.scrollIntoView({ block: 'center', inline: 'nearest' });
 }
 
+const FILE_PANE_KINDS = new Set(['file', 'markdown', 'html', 'text', 'image']);
+
+// Same rule as `targetKey` in lib/panes.js, which decides that an add returns the existing pane.
+function paneKey(kind, target) {
+  return FILE_PANE_KINDS.has(kind) ? `file:${canonicalPath(target)}` : `${kind}:${target}`;
+}
+
+function findPane(sid, kind, target) {
+  if (!sid || !target) return null;
+  const key = paneKey(kind, target);
+  return paneLayout(sid).panes.find((p) => paneKey(p.kind, p.target) === key) || null;
+}
+
+function syncPaneBtn(btnId, shown, pane) {
+  const btn = document.getElementById(btnId);
+  btn.style.display = shown ? '' : 'none';
+  btn.title = pane ? 'Close its pane' : 'Open in a pane';
+  btn.style.color = pane ? 'var(--accent)' : '';
+  btn.setAttribute('aria-pressed', String(!!pane));
+}
+
+function syncFilePaneBtn(btnId, sid, filePath) {
+  syncPaneBtn(btnId, sid && filePath, findPane(sid, 'file', filePath));
+}
+
+// Closing the pane keeps the dialog open; opening one closes it, so the pane is in view.
+function toggleFilePane(sid, target, closeDialog, label) {
+  if (!sid || !target) return;
+  const pane = findPane(sid, 'file', target);
+  if (pane) {
+    closePane(pane.id, sid);
+    return;
+  }
+  closeDialog();
+  addPane(target, { sid, label: label || pathBasename(target) });
+}
+
+const syncPreviewPaneBtn = () => syncFilePaneBtn('preview-pane-btn', previewSessionId, currentPreviewPath);
+
 // biome-ignore lint/correctness/noUnusedVariables: used in HTML
-function openPreviewInPane() {
-  if (!currentPreviewPath || !previewSessionId) return;
-  const sid = previewSessionId;
-  const target = currentPreviewPath;
-  closePreviewModal();
-  addPane(target, { sid, label: pathBasename(target) });
+function togglePreviewPane() {
+  toggleFilePane(previewSessionId, currentPreviewPath, closePreviewModal);
 }
 
 // The plan modal also opens other sessions' plans; the pane goes to the plan's session, wherever it is.
-const planPaneAllowed = () => !!_pendingPlanPath && !!_planSessionId;
-
-function syncPlanPaneBtn() {
-  document.getElementById('plan-pane-btn').style.display = planPaneAllowed() ? '' : 'none';
-}
+const syncPlanPaneBtn = () => syncFilePaneBtn('plan-pane-btn', _planSessionId, _pendingPlanPath);
 
 // biome-ignore lint/correctness/noUnusedVariables: used in HTML
-function openPlanInPane() {
-  if (!planPaneAllowed()) return;
-  const sid = _planSessionId;
-  const target = _pendingPlanPath;
-  closePlanModal();
-  addPane(target, { sid, label: 'Plan' });
+function togglePlanPane() {
+  toggleFilePane(_planSessionId, _pendingPlanPath, closePlanModal, 'Plan');
 }
 
 function msgDetailPaneSource() {
@@ -16861,14 +16901,21 @@ function msgDetailPaneSource() {
 }
 
 function syncMsgDetailPaneBtn() {
-  document.getElementById('msg-detail-pane-btn').style.display = msgDetailPaneSource()?.timestamp ? '' : 'none';
+  const m = msgDetailPaneSource();
+  const shown = !!m?.timestamp;
+  syncPaneBtn('msg-detail-pane-btn', shown, shown && findPane(paneSessionId(), 'message', getPinId(m)));
 }
 
 // biome-ignore lint/correctness/noUnusedVariables: used in HTML
-async function openMsgInPane() {
+async function toggleMsgPane() {
   const m = msgDetailPaneSource();
   if (!m?.timestamp) return;
   const sid = paneSessionId();
+  const pane = findPane(sid, 'message', getPinId(m));
+  if (pane) {
+    closePane(pane.id, sid);
+    return;
+  }
   const d = new Date(m.timestamp);
   const title = `${msgDetailTitle(m) || 'Message'} ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
   closeMsgDetailModal();
@@ -16879,19 +16926,25 @@ let panePopMatches = [];
 // -1 means Enter adds the typed value.
 let panePopIdx = -1;
 
+function linkedDocPane(sid, doc) {
+  const url = linkUrl(doc);
+  return url ? findPane(sid, 'url', url) : findPane(sid, 'file', resolvePath(getSessionBaseDir(sid), doc));
+}
+
 function describePaneInput() {
   const doc = panePopMatches[panePopIdx];
   const t = doc ? null : paneTargetFrom(panePopInput.value);
   panePopDetect.classList.toggle('error', !!t?.error);
   panePopDetect.textContent = doc
-    ? `Enter opens ${linkedDocLabel(doc)}`
+    ? `Enter ${linkedDocPane(paneSessionId(), doc) ? 'switches to' : 'opens'} ${linkedDocLabel(doc)}`
     : !t
       ? 'Search linked docs · http(s) → url pane · a file path → file pane'
       : t.error || (t.kind === 'url' ? 'Kind: url · framed live' : 'Kind: file · rendered like the preview');
 }
 
 function renderPanePopDocs() {
-  const docs = getSessionPreviewPaths(paneSessionId());
+  const sid = paneSessionId();
+  const docs = getSessionPreviewPaths(sid);
   const query = panePopInput.value.trim();
   panePopMatches = query ? rankFolders(docs, query) : docs;
   panePopIdx = query && panePopMatches.length ? 0 : -1;
@@ -16899,7 +16952,7 @@ function renderPanePopDocs() {
     ? panePopMatches
         .map(
           (d, i) =>
-            `<button class="pane-pop-row${i === panePopIdx ? ' active' : ''}" data-doc="${escapeHtml(d)}" title="${escapeHtml(d)}">${linkUrl(d) ? PANE_ICONS.url : PANE_ICONS.file}<span>${escapeHtml(linkedDocLabel(d))}</span></button>`,
+            `<button class="pane-pop-row${i === panePopIdx ? ' active' : ''}" data-doc="${escapeHtml(d)}" title="${escapeHtml(d)}">${linkUrl(d) ? PANE_ICONS.url : PANE_ICONS.file}<span>${escapeHtml(linkedDocLabel(d))}</span>${linkedDocPane(sid, d) ? '<span class="pane-pop-open">open</span>' : ''}</button>`,
         )
         .join('')
     : `<div class="pane-pop-empty">${docs.length ? 'No linked doc matches. Enter adds what you typed.' : 'This session has no linked docs.'}</div>`;

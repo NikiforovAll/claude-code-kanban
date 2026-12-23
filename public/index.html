@@ -474,7 +474,7 @@
           <button id="msg-detail-agent-btn" class="icon-btn" aria-label="View Agent" title="View Agent" style="display:none" onclick="closeMsgDetailModal();showAgentModal(this.dataset.agentId)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16"><rect x="4" y="10" width="16" height="10" rx="2"/><circle cx="9" cy="15" r="1"/><circle cx="15" cy="15" r="1"/><path d="M12 2v4"/><path d="M2 14h2"/><path d="M20 14h2"/></svg>
           </button>
-          <button id="msg-detail-pane-btn" class="icon-btn" aria-label="Open in a pane" title="Open in a pane" style="display:none" onclick="openMsgInPane()">
+          <button id="msg-detail-pane-btn" class="icon-btn" aria-label="Open in a pane" title="Open in a pane" aria-pressed="false" style="display:none" onclick="toggleMsgPane()">
             <svg fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><use href="#icon-pane"/></svg>
           </button>
           <button id="msg-detail-pin-btn" class="icon-btn" aria-label="Pin message" title="Pin message" onclick="togglePinFromModal()">
@@ -514,7 +514,7 @@
           <div id="preview-modal-meta" title="Click to copy path" onclick="copyPreviewPath(this)"></div>
         </div>
         <div style="display:flex;gap:4px;align-items:center;">
-          <button id="preview-pane-btn" class="icon-btn" aria-label="Open in a pane" title="Open in a pane" onclick="openPreviewInPane()">
+          <button id="preview-pane-btn" class="icon-btn" aria-label="Open in a pane" title="Open in a pane" aria-pressed="false" onclick="togglePreviewPane()">
             <svg fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><use href="#icon-pane"/></svg>
           </button>
           <button id="preview-link-btn" class="icon-btn" aria-label="Link to the session" title="Link to the session" onclick="togglePreviewSessionLink()">
@@ -679,7 +679,7 @@
       <div class="modal-header">
         <h3 id="plan-modal-title" class="modal-title">Plan</h3>
         <div style="display:flex;align-items:center;gap:4px;">
-          <button id="plan-pane-btn" class="icon-btn" aria-label="Open in a pane" title="Open in a pane" style="display:none" onclick="openPlanInPane()">
+          <button id="plan-pane-btn" class="icon-btn" aria-label="Open in a pane" title="Open in a pane" aria-pressed="false" style="display:none" onclick="togglePlanPane()">
             <svg fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><use href="#icon-pane"/></svg>
           </button>
           <button class="icon-btn" aria-label="Open in editor" title="Open in editor" onclick="openPlanInEditor()">
