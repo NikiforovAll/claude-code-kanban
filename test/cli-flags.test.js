@@ -27,6 +27,23 @@ function run(args) {
   });
 }
 
+describe('CLI help', () => {
+  it('names a command or subcommand it does not know', async () => {
+    const [noun, verb, known] = await Promise.all([run(['help', 'pan']), run(['help', 'pane', 'remove']), run(['help', 'pane', 'rm'])]);
+    assert.equal(noun.code, 1);
+    assert.match(noun.out, /^Unknown command: pan$/m);
+    assert.equal(verb.code, 1);
+    assert.match(verb.out, /^Unknown subcommand: pane remove$/m);
+    assert.equal(known.code, 0);
+  });
+
+  it('uses a session id variable that a session has', () => {
+    for (const entry of leaves()) {
+      for (const example of entry.examples || []) assert.doesNotMatch(example, /\$CLAUDE_SESSION_ID/, entry.name);
+    }
+  });
+});
+
 describe('CLI flag keys', () => {
   it('every help key is a flag, a positional or the -- separator', () => {
     for (const entry of leaves()) {

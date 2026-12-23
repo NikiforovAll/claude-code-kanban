@@ -305,7 +305,7 @@ describe('CLI help', { concurrency: true }, () => {
 });
 
 describe('CLI argument parsing', { concurrency: true }, () => {
-  const env = () => ({ CLAUDE_CONFIG_DIR: tempConfigDir(), PORT: '1' });
+  const env = () => ({ CLAUDE_CONFIG_DIR: tempConfigDir(), PORT: '1', PREVIEW_SESSION: '', CLAUDE_CODE_SESSION_ID: '' });
   const usage = (cmd) => new RegExp(`Usage: claude-code-kanban ${cmd}`);
 
   for (const [args, cmd] of [
@@ -337,6 +337,35 @@ describe('CLI argument parsing', { concurrency: true }, () => {
     const { code, stderr } = await runCli(['task', 'list', 'abc', '--all'], env());
     assert.equal(code, 1);
     assert.match(stderr, /one of <session>, --project or --all[\s\S]*help task list/);
+  });
+
+  it('lists the tasks of the calling session by default', async () => {
+    const hits = [];
+    const srv = http.createServer((req, res) => {
+      hits.push(req.url);
+      res.setHeader('Content-Type', 'application/json');
+      res.end(req.url.startsWith('/api/session/resolve') ? '{"id":"aaaa1111-full"}' : '[{"id":"1","status":"pending","subject":"Fix login"}]');
+    });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    try {
+      const own = { ...env(), PORT: String(srv.address().port), CLAUDE_CODE_SESSION_ID: 'aaaa1111-full' };
+      const { code, stdout } = await runCli(['task', 'list'], own);
+      assert.equal(code, 0);
+      assert.match(stdout, /^Session aaaa1111\n[\s\S]*Fix login/);
+      assert.deepEqual(hits, ['/api/session/resolve?id=aaaa1111-full', '/api/sessions/aaaa1111-full']);
+      assert.equal(JSON.parse((await runCli(['task', 'list', '--json'], own)).stdout).length, 1);
+      hits.length = 0;
+      await runCli(['task', 'list', '--all'], own);
+      assert.deepEqual(hits, ['/api/tasks/all']);
+    } finally {
+      srv.close();
+    }
+  });
+
+  it('does not fall back to the calling session when --project has no path', async () => {
+    const { code, stderr } = await runCli(['task', 'list', '--project'], { ...env(), CLAUDE_CODE_SESSION_ID: 'aaaa1111' });
+    assert.equal(code, 1);
+    assert.match(stderr, /--project needs a path/);
   });
 
   it('wants a value for --status', async () => {

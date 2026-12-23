@@ -12,7 +12,7 @@ const SESSION_FLAG_HELP = 'Session, full id or unique prefix (default: $PREVIEW_
 
 const COMMANDS = {
   doc: {
-    summary: 'Show documents to the user: link them to a session, or open the preview',
+    summary: 'Link documents to a session for later, or preview one when the user says "preview". To put a file on the screen, use `pane add --show`',
     verbs: {
       link: {
         summary: 'Link a file or URL to a session, with no modal',
@@ -48,24 +48,24 @@ const COMMANDS = {
         run: runDocListCli,
       },
       preview: {
-        summary: 'Open a markdown or HTML file in the preview modal on connected browser tabs',
+        summary: 'Cover the user\'s screen with a modal of one file. Only when the user says "preview"; else use `pane add --show`',
         usage: 'claude-code-kanban doc preview <file.md|file.html|url> [--session <id>]',
         flags: {
           [SESSION_FLAG]: 'Switch focused session in the browser (does not link the file; default: $PREVIEW_SESSION). For a URL, the session it links to (default: $PREVIEW_SESSION, else $CLAUDE_CODE_SESSION_ID).',
         },
         notes: 'The modal opens on the user\'s screen: the only command that does. HTML renders in a sandboxed iframe; local stylesheets, scripts and images are inlined. Relative paths resolve against the current dir. An http(s) URL is linked to the session instead, and the tab on screen shows an Open button.',
         examples: [
-          'claude-code-kanban doc preview ./notes.md --session $CLAUDE_SESSION_ID',
+          'claude-code-kanban doc preview ./notes.md --session $CLAUDE_CODE_SESSION_ID',
         ],
         run: runPreviewCli,
       },
     },
   },
   pane: {
-    summary: 'Add live panes (URLs, local files or a shell) to a session\'s view, and switch to them',
+    summary: 'Put files, web pages or a shell on the user\'s screen, as tabs in the session\'s view',
     verbs: {
       add: {
-        summary: 'Add panes to a session as tabs next to Board; --show switches to the first one',
+        summary: 'Open files or URLs as tabs next to Board; --show switches to the first one',
         usage: 'claude-code-kanban pane add <url|file>... | --shell [<folder>] [--run <cmd>] [--show] [--group <name>] [--title <text>] [--session <id>] [--json]',
         flags: {
           '<url|file>': 'An http(s) URL, a local HTML, markdown, text or image file, or a scratchpad (its folder or scratchpad.json; needs the scratch CLI). Relative paths resolve against the current dir. Several give one pane each',
@@ -250,7 +250,7 @@ const COMMANDS = {
         flags: {
           '<id>': 'Full session id, or a unique prefix',
         },
-        examples: ['claude-code-kanban session open $CLAUDE_SESSION_ID'],
+        examples: ['claude-code-kanban session open $CLAUDE_CODE_SESSION_ID'],
         run: runSessionOpenCli,
       },
       cost: {
@@ -272,7 +272,7 @@ const COMMANDS = {
           '--json': 'Output JSON instead of formatted sections',
         },
         notes: 'To learn what a session did, read its transcript (a .jsonl file, newest lines last).',
-        examples: ['claude-code-kanban session view $CLAUDE_SESSION_ID'],
+        examples: ['claude-code-kanban session view $CLAUDE_CODE_SESSION_ID'],
         run: runSessionViewCli,
       },
       plan: {
@@ -293,7 +293,7 @@ const COMMANDS = {
           '--json': 'Output JSON ({agents, waitingForUser})',
         },
         notes: 'Needs the cck hooks in this config dir (claude-code-kanban --install); without them the list is empty.',
-        examples: ['claude-code-kanban session agents $CLAUDE_SESSION_ID'],
+        examples: ['claude-code-kanban session agents $CLAUDE_CODE_SESSION_ID'],
         run: runSessionAgentsCli,
       },
       pin: {
@@ -305,8 +305,8 @@ const COMMANDS = {
           '--unpin': 'Clear pin/sticky state',
         },
         examples: [
-          'claude-code-kanban session pin $CLAUDE_SESSION_ID --sticky',
-          'claude-code-kanban session pin $CLAUDE_SESSION_ID --unpin',
+          'claude-code-kanban session pin $CLAUDE_CODE_SESSION_ID --sticky',
+          'claude-code-kanban session pin $CLAUDE_CODE_SESSION_ID --unpin',
         ],
         run: runSessionPinCli,
       },
@@ -324,10 +324,10 @@ const COMMANDS = {
         },
         notes: 'The session leaves the group it was in. In a group that holds its project, it shows in that project\'s block.',
         examples: [
-          'claude-code-kanban session group $CLAUDE_SESSION_ID "Auth refactor"',
+          'claude-code-kanban session group $CLAUDE_CODE_SESSION_ID "Auth refactor"',
           'claude-code-kanban session group 3fa9c1 auth-refactor/swarm-1 --create',
-          'claude-code-kanban session group 3fa9c1 --with $CLAUDE_SESSION_ID --create',
-          'claude-code-kanban session group 3fa9c1 --parent $CLAUDE_SESSION_ID',
+          'claude-code-kanban session group 3fa9c1 --with $CLAUDE_CODE_SESSION_ID --create',
+          'claude-code-kanban session group 3fa9c1 --parent $CLAUDE_CODE_SESSION_ID',
         ],
         run: runSessionGroupCli,
       },
@@ -339,7 +339,7 @@ const COMMANDS = {
           '--json': 'Output JSON ({left, rev})',
         },
         notes: 'A session whose project is in a group still shows there; move the project on the board.',
-        examples: ['claude-code-kanban session ungroup $CLAUDE_SESSION_ID'],
+        examples: ['claude-code-kanban session ungroup $CLAUDE_CODE_SESSION_ID'],
         run: runSessionUngroupCli,
       },
     },
@@ -410,16 +410,16 @@ const COMMANDS = {
     verbs: {
       list: {
         summary: 'List the tasks of a session, a project, or every session',
-        usage: 'claude-code-kanban task list (<session> | --project <path> | --all) [--status <s>] [--json]',
+        usage: 'claude-code-kanban task list [<session> | --project <path> | --all] [--status <s>] [--json]',
         flags: {
-          '<session>': 'Full session id, or a unique prefix',
+          '<session>': 'Session, full id or unique prefix (default: $PREVIEW_SESSION, else $CLAUDE_CODE_SESSION_ID)',
           '--project <path>': 'Every task of the sessions in this project (absolute path, as in `project list`)',
           '--all': 'Every task on the board',
           '--status <s>': 'Only tasks in this status: pending, in_progress or completed',
           '--json': 'Output JSON instead of a table',
         },
         examples: [
-          'claude-code-kanban task list $CLAUDE_SESSION_ID',
+          'claude-code-kanban task list',
           'claude-code-kanban task list --all --status in_progress',
         ],
         run: runTaskListCli,
@@ -613,7 +613,12 @@ function runCli(argv) {
 function resolveCliCommand(argv) {
   const noun = argv[2] && !argv[2].startsWith('-') ? argv[2] : null;
   if (!noun) return hasHelp(argv) ? { kind: 'help' } : { kind: 'server' };
-  if (noun === 'help') return { kind: 'help', target: argv[3], verb: argv[4] };
+  if (noun === 'help') {
+    const [target, verb] = argv.slice(3).filter((x) => !x.startsWith('-'));
+    if (target && target !== 'help' && !Object.hasOwn(COMMANDS, target)) return { kind: 'unknown-noun', noun: target };
+    if (verb && COMMANDS[target]?.verbs && !Object.hasOwn(COMMANDS[target].verbs, verb)) return { kind: 'unknown-verb', noun: target, verb };
+    return { kind: 'help', target, verb };
+  }
   if (!Object.hasOwn(COMMANDS, noun)) return { kind: 'unknown-noun', noun };
   const entry = COMMANDS[noun];
   if (!entry.verbs) return { kind: 'leaf', name: noun, entry, args: argv.slice(3) };
@@ -1873,8 +1878,10 @@ async function runTaskListCli(args) {
   const project = getArgValue(args, 'project');
   const all = args.includes('--all');
   const status = getArgValue(args, 'status');
+  if (args.includes('--project') && !project) return usageError(entry, '--project needs a path, as in `project list`');
   const sources = [sessionArg, project, all || null].filter(Boolean).length;
-  if (sources === 0) {
+  const session = sources === 0 ? process.env.PREVIEW_SESSION || process.env.CLAUDE_CODE_SESSION_ID : sessionArg;
+  if (sources === 0 && !session) {
     printLeafHelp(entry);
     return 1;
   }
@@ -1883,8 +1890,8 @@ async function runTaskListCli(args) {
   let tasks;
   let resolved = null;
   try {
-    if (sessionArg) {
-      resolved = await resolveSessionByIdOrPrefix(sessionArg);
+    if (session) {
+      resolved = await resolveSessionByIdOrPrefix(session);
       if (!resolved) return 1;
       tasks = await cliGetJson(`/api/sessions/${resolved.id}`, 'Task list');
     } else if (project) {
@@ -1899,6 +1906,7 @@ async function runTaskListCli(args) {
     console.log(JSON.stringify(tasks, null, 2));
     return 0;
   }
+  if (session && !sessionArg) console.log(`Session ${resolved.id.slice(0, 8)}`);
   if (!tasks.length) {
     console.log('No tasks match.');
     return 0;

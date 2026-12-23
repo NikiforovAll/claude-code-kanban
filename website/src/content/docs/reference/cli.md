@@ -437,10 +437,10 @@ Removes every empty group. A group is empty when no member is live and every chi
 ## task list
 
 ```bash
-claude-code-kanban task list (<session> | --project <path> | --all) [--status <s>] [--json]
+claude-code-kanban task list [<session> | --project <path> | --all] [--status <s>] [--json]
 ```
 
-Lists tasks. Give one source: a session id or unique prefix, `--project` with a project path (as `project list` prints it), or `--all` for every task on the board. `--status` keeps only tasks in that status, for example `in_progress`. The table has the columns `ID`, `STATUS` and `SUBJECT`, plus `SESSION` for `--project` and `--all`. The command only reads; to change a task, use the board.
+Lists tasks. With no source, it lists the tasks of the session that runs the command (`$PREVIEW_SESSION`, else `$CLAUDE_CODE_SESSION_ID`); outside a session it prints its help. Or give one source: a session id or unique prefix, `--project` with a project path (as `project list` prints it), or `--all` for every task on the board. `--status` keeps only tasks in that status, for example `in_progress`. The table has the columns `ID`, `STATUS` and `SUBJECT`, plus `SESSION` for `--project` and `--all`. The command only reads; to change a task, use the board.
 
 ## project list
 
