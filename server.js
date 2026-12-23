@@ -63,7 +63,7 @@ const { inlineHtmlAssets, MIME_BY_EXT } = require('./lib/inline-assets');
 const previewAssets = require('./lib/preview-assets').createPreviewAssets();
 const { buildDecision, decisionFileName, isDecisionFile, approvalsFrom, boardRefusal } = require('./lib/approvals');
 const { getClaudeDir, getArgValue, storageNamespace, isDefaultClaudeDir } = require('./lib/claude-dir');
-const { readTerminalConfig, STRIP_ENV, expandFolder, expandTilde } = require('./lib/terminal');
+const { readTerminalConfig, boardEnv, expandFolder, expandTilde } = require('./lib/terminal');
 const { createTerminalClient } = require('./lib/terminal-client');
 const { kanbotOn, kanbotModel, createKanbot, findKanbotApps, readCostServer } = require('./lib/kanbot');
 const { AGENT_ID_RE } = require('./cli');
@@ -4627,13 +4627,7 @@ app.delete('/api/panes/:sessionId/:paneId', (req, res) => {
 // CCK_ADDON_ID is the entry that started it; entries that start it the same way share it.
 const addonRunner = createAddonRunner({
   logDir: path.join(CCK_DIR, 'addons'),
-  env: (entry) => {
-    const env = { ...process.env };
-    for (const k of STRIP_ENV) delete env[k];
-    if (boardPort) env.CCK_URL = `http://127.0.0.1:${boardPort}`;
-    env.CCK_ADDON_ID = entry.id;
-    return env;
-  },
+  env: (entry) => ({ ...boardEnv(boardPort && `http://127.0.0.1:${boardPort}`), CCK_ADDON_ID: entry.id }),
 });
 process.on('exit', addonRunner.shutdown);
 const addons = createAddonStore({

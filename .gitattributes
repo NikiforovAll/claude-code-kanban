@@ -1,1 +1,3 @@
 .github/workflows/*.lock.yml linguist-generated=true merge=ours
+bin/claude-code-kanban text eol=lf
+bin/*.cmd text eol=crlf

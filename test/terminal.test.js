@@ -1,6 +1,6 @@
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -557,6 +557,29 @@ describe('ptyEnv', () => {
     } finally {
       if (saved === undefined) delete process.env.HUB_APP_SETTINGS;
       else process.env.HUB_APP_SETTINGS = saved;
+    }
+  });
+
+  it('puts the launcher of this board first on PATH, under one key', () => {
+    const env = ptyEnv({ claudeDir: '/c', isDefaultDir: true });
+    const keys = Object.keys(env).filter((k) => k.toUpperCase() === 'PATH');
+    assert.equal(keys.length, 1);
+    const [first, ...rest] = env[keys[0]].split(path.delimiter);
+    assert.equal(first, path.join(__dirname, '..', 'bin'));
+    assert.equal(rest.join(path.delimiter), process.env.PATH);
+    const run = spawnSync('claude-code-kanban help screen', { env, shell: true, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /screen/);
+  });
+
+  it('drops an inherited ORIGINAL_PATH, which a Git Bash login shell takes over PATH', () => {
+    const saved = process.env.ORIGINAL_PATH;
+    process.env.ORIGINAL_PATH = '/old';
+    try {
+      assert.equal(ptyEnv({ claudeDir: '/c', isDefaultDir: true }).ORIGINAL_PATH, undefined);
+    } finally {
+      if (saved === undefined) delete process.env.ORIGINAL_PATH;
+      else process.env.ORIGINAL_PATH = saved;
     }
   });
 

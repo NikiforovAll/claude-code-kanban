@@ -54,6 +54,7 @@
   },
   "files": [
     "server.js",
+    "bin/**/*",
     "hub-app.json",
     "mod-surface.json",
     "cli.js",
