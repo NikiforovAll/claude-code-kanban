@@ -37,10 +37,9 @@ const inbox = (() => {
   }
 
   // Map of each matching row to its { score, hits }.
-  function matchRows(rows, query, projectKey) {
+  function matchRows(rows, query) {
     const found = new Map();
     for (const row of rows) {
-      if (projectKey !== null && row.projectKey !== projectKey) continue;
       const match = matchFields(
         {
           name: { text: row.name, weight: 3 },
@@ -70,7 +69,7 @@ const inbox = (() => {
       else byKey.set(row.projectKey, { key: row.projectKey, name: row.project, rows: [row] });
     }
     return [...byKey.values()]
-      .map((p) => ({ ...p, at: Math.max(...p.rows.map((r) => r.at)), marks: countMarks(p.rows) }))
+      .map((p) => ({ ...p, at: Math.max(...p.rows.map((r) => r.at)) }))
       .map((p) => ({ ...p, quiet: now - p.at > WEEK_MS }))
       .sort((a, b) => b.at - a.at);
   }

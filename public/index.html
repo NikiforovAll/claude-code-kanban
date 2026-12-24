@@ -1062,7 +1062,14 @@
     <div class="modal inbox" role="dialog" aria-modal="true" aria-label="Session Inbox" onclick="event.stopPropagation()">
       <div class="ib-head">
         <h3 class="modal-title">Inbox</h3>
-        <input type="text" id="inbox-input" class="form-input sp-input ib-input" placeholder="Filter by name, project or branch..." aria-label="Filter sessions" autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true" spellcheck="false">
+        <div class="ib-filter">
+          <input type="text" id="inbox-input" class="form-input sp-input ib-input" placeholder="Filter by name, project or branch..." aria-label="Filter sessions" autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true" spellcheck="false">
+          <button type="button" id="inbox-clear" class="search-clear" tabindex="-1" title="Clear the filter" aria-label="Clear the filter">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 6L6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
         <div id="inbox-legend" class="ib-legend"></div>
         <button class="modal-close" aria-label="Close dialog" onclick="closeInbox()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -1077,7 +1084,7 @@
         <div id="inbox-rail-resize" class="panel-resize-handle" title="Drag to resize · double-click to reset"></div>
         <div id="inbox-list-resize" class="panel-resize-handle" title="Drag to resize · double-click to reset"></div>
       </div>
-      <div class="sp-hint ib-foot"><kbd>&uarr;</kbd><kbd>&darr;</kbd> session &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd> project &middot; <kbd>Enter</kbd> open &middot; <kbd>Ctrl</kbd><kbd>S</kbd> snooze &middot; <kbd>Esc</kbd> close <span id="inbox-count" class="ib-count"></span></div>
+      <div class="sp-hint ib-foot"><kbd>&uarr;</kbd><kbd>&darr;</kbd> session &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd> project &middot; <span id="inbox-open-hint"><kbd>Enter</kbd> open &middot; </span><span id="inbox-snooze-hint"><kbd>Ctrl</kbd><kbd>S</kbd> <span></span> &middot; </span><kbd>Esc</kbd> close <span id="inbox-count" class="ib-count"></span></div>
     </div>
   </div>
 

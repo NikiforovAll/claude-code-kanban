@@ -12427,8 +12427,10 @@ function contextLevel(usedTokens, size, softLimit, redFrom) {
   return 'neutral';
 }
 
+const ctxLevel = (ctx) => contextLevel(ctx.usedTokens, ctx.size, contextSoftLimit, ctx.redFrom);
+
 function getContextColor(ctx) {
-  const level = contextLevel(ctx.usedTokens, ctx.size, contextSoftLimit, ctx.redFrom);
+  const level = ctxLevel(ctx);
   return level === 'red' ? CONTEXT_COLORS.red : level === 'amber' ? CONTEXT_COLORS.yellow : CONTEXT_NEUTRAL;
 }
 
@@ -15263,6 +15265,8 @@ async function openInboxSession(id) {
   await revealSession(id);
 }
 
+const ibAge = (at) => (Date.now() - at < JUST_NOW_MS ? 'now' : shortAge(at));
+
 const ibDot = (mark) => `<span class="ib-dot ${escapeHtml(mark)}"></span>`;
 
 function ibMarksHtml(marks) {
@@ -15273,45 +15277,55 @@ function ibMarksHtml(marks) {
 
 function ibRowHtml(row, groupId, hits) {
   const mark = inbox.markOf(row);
-  const where = [
-    highlightHits(row.project, hits.project),
+  const said = groupId === 'work' && row.prompt ? `You asked: ${row.prompt}` : (row.reply?.line ?? row.prompt ?? '');
+  const text = [
+    inbox.isSnoozed(row) && 'Snoozed',
     hits.worktree && `worktree ${highlightHits(row.worktree, hits.worktree)}`,
     hits.branch && `branch ${highlightHits(row.branch, hits.branch)}`,
-    inbox.isSnoozed(row) && 'snoozed',
+    groupId !== 'old' && escapeHtml(said),
   ].filter(Boolean);
-  const text = groupId === 'work' && row.prompt ? `You asked: ${row.prompt}` : (row.reply?.line ?? row.prompt ?? '');
   return `<div class="ib-row ${escapeHtml(groupId)}" role="option" id="ib-${escapeHtml(row.id)}" data-id="${escapeHtml(row.id)}" aria-selected="false">
       ${ibDot(mark)}
       <div class="ib-main">
-        <div class="ib-line"><span class="ib-name">${highlightHits(row.name, hits.name)}</span><span class="ib-project">${where.join(' &middot; ')}</span></div>
-        ${text ? `<div class="ib-text">${escapeHtml(text)}</div>` : ''}
+        <div class="ib-line"><span class="ib-name">${highlightHits(row.name, hits.name)}</span><span class="ib-project" style="--len:${row.project.length}">${highlightHits(row.project, hits.project)}</span><span class="ib-age">${ibAge(row.at)}${spPinHtml(row.session)}</span></div>
+        ${text.length ? `<div class="ib-text">${text.join(' &middot; ')}</div>` : ''}
       </div>
-      <span class="ib-age">${formatDate(row.at)}${spPinHtml(row.session)}</span>
     </div>`;
+}
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function inboxEmptyHtml(rows, query, found) {
+  if (!ibRows) return 'Loading sessions…';
+  if (!rows.length) return 'No active or pinned sessions';
+  const next = found ? `${found} in other projects` : `Clear the filter to see all ${plural(rows.length, 'session')}`;
+  return `<b>No session matches "${escapeHtml(query)}"</b>${next}`;
 }
 
 function renderInbox() {
   const list = document.getElementById('inbox-list');
   const rows = ibRows ?? [];
+  const query = document.getElementById('inbox-input').value.trim();
+  const matches = inbox.matchRows(rows, query);
   const projects = inbox.projectsOf(rows, Date.now());
   document.getElementById('inbox-legend').innerHTML = Object.entries(inbox.countMarks(rows))
     .filter(([, n]) => n)
     .map(([mark, n]) => `<span>${ibDot(mark)}<b>${n}</b> ${INBOX_LEGEND[mark]}</span>`)
     .join('');
-  document.getElementById('inbox-rail').innerHTML = [{ key: null, name: 'All projects', rows, marks: {} }, ...projects]
+  document.getElementById('inbox-rail').innerHTML = [{ key: null, name: 'All projects', rows }, ...projects]
+    .map((p) => ({ ...p, found: p.rows.filter((r) => matches.has(r)) }))
     .map(
       (
         p,
         i,
-      ) => `<button type="button" tabindex="-1" class="ib-pj${p.quiet ? ' quiet' : ''}" data-idx="${i - 1}" aria-pressed="${escapeHtml(String(p.key === ibProject))}" title="${escapeHtml(p.at ? `${p.key ?? p.name} · last work ${formatDate(p.at)}` : p.name)}">
-        <span class="ib-pj-name">${escapeHtml(p.name)}</span>${ibMarksHtml(p.marks)}<span class="ib-pj-count">${p.rows.length}</span>
+      ) => `<button type="button" tabindex="-1" class="ib-pj${p.quiet ? ' quiet' : ''}${p.found.length ? '' : ' none'}" data-idx="${i - 1}" aria-pressed="${escapeHtml(String(p.key === ibProject))}" title="${escapeHtml(p.at ? `${p.key ?? p.name} · last work ${formatDate(p.at)}` : p.name)}">
+        <span class="ib-pj-name">${escapeHtml(p.name)}</span>${p.key === null ? '' : ibMarksHtml(inbox.countMarks(p.found))}<span class="ib-pj-count">${p.found.length}</span>
       </button>`,
     )
     .join('');
-  const matches = inbox.matchRows(rows, document.getElementById('inbox-input').value, ibProject);
-  const groups = inbox.groupRows([...matches.keys()], Date.now(), (row) => matches.get(row).score);
+  const shown = [...matches.keys()].filter((r) => ibProject === null || r.projectKey === ibProject);
+  const groups = inbox.groupRows(shown, Date.now(), (row) => matches.get(row).score);
   ibShown = groups.flatMap((g) => g.rows);
-  const empty = !ibRows ? 'Loading sessions…' : rows.length ? 'No session matches' : 'No active or pinned sessions';
   list.innerHTML = groups.length
     ? groups
         .map(
@@ -15319,8 +15333,7 @@ function renderInbox() {
             `<div class="ib-group">${g.title} <span>${g.rows.length}</span></div>${g.rows.map((r) => ibRowHtml(r, g.id, matches.get(r).hits)).join('')}`,
         )
         .join('')
-    : `<div class="sp-empty">${empty}</div>`;
-  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    : `<div class="sp-empty ib-empty">${inboxEmptyHtml(rows, query, matches.size)}</div>`;
   const total = `${plural(rows.length, 'session')} in ${plural(projects.length, 'project')}`;
   document.getElementById('inbox-count').textContent =
     ibShown.length === rows.length ? total : `${ibShown.length} of ${total}`;
@@ -15364,8 +15377,20 @@ function stepInboxProject(step) {
   setInboxProject(keys[Math.min(Math.max(keys.indexOf(ibProject) + step, 0), keys.length - 1)]);
 }
 
+// Marks the paragraph or list item that holds the question, which can sit under a long report.
+function markInboxAsk(reply, quote) {
+  const flat = (text) => text.replace(/\s+/g, ' ').trim();
+  const start = flat(quote).slice(0, 40);
+  const block = [...reply.querySelectorAll('p, li')].findLast((b) => flat(b.textContent).includes(start));
+  block?.classList.add('ib-ask');
+}
+
 function renderInboxDetail(row) {
   const el = document.getElementById('inbox-detail');
+  const hint = document.getElementById('inbox-snooze-hint');
+  document.getElementById('inbox-open-hint').hidden = !row;
+  hint.hidden = !row || !inbox.canSnooze(row);
+  if (!hint.hidden) hint.querySelector('span').textContent = inbox.isSnoozed(row) ? 'wake' : 'snooze';
   if (!row) {
     el.innerHTML = '';
     return;
@@ -15373,9 +15398,13 @@ function renderInboxDetail(row) {
   const s = row.session;
   const pin = getSessionPinState(s.id);
   const mark = inbox.markOf(row);
+  const ctx = getCtx(s);
   const facts = [
     s.taskCount ? `<span>Tasks <b>${s.completed}/${s.taskCount}</b></span>` : '',
-    getCtx(s) ? `<span>Context ${renderContextPercent(s)}</span>` : '',
+    // Yellow means "waits for you" in the Inbox, so only the red level keeps its color.
+    ctx
+      ? `<span title="${escapeHtml(contextTitle(ctx))}">Context <b${ctxLevel(ctx) === 'red' ? ' class="full"' : ''}>${Math.round(ctx.pct)}%</b></span>`
+      : '',
   ].join('');
   const meta = [
     row.project,
@@ -15392,6 +15421,7 @@ function renderInboxDetail(row) {
       ${row.reply ? `<div class="ib-label">${row.reply.kind === 'ask' ? 'Claude asked' : 'Claude said last'}</div><div class="ib-reply rendered-md${mark === 'need' ? ' need' : ''}">${renderMarkdown(row.reply.text)}</div>` : ''}
     </div>
     <div class="ib-actions"><button type="button" tabindex="-1" class="btn btn-primary" data-open>Open session</button>${inbox.canSnooze(row) ? `<button type="button" tabindex="-1" class="btn btn-secondary" data-snooze title="Ctrl+S">${inbox.isSnoozed(row) ? 'Wake' : 'Snooze'}</button>` : ''}</div>`;
+  if (row.reply?.kind === 'ask') markInboxAsk(el.querySelector('.ib-reply'), row.reply.quote);
 }
 
 const INBOX_PAGE = 8;
@@ -15402,6 +15432,11 @@ function initInbox() {
   input.addEventListener('input', () => {
     ibPicked = false;
     renderInbox();
+  });
+  document.getElementById('inbox-clear').addEventListener('click', () => {
+    input.value = '';
+    input.dispatchEvent(new Event('input'));
+    input.focus();
   });
   // On the dialog, not the input: a click in the reply, to select text, moves the focus there.
   modal.addEventListener('keydown', (e) => {

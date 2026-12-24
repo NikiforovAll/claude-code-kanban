@@ -10422,18 +10422,44 @@ select.form-input option:checked {
   border-bottom: 1px solid var(--border);
 }
 
-.ib-input {
+.ib-filter {
+  position: relative;
   flex: 0 1 340px;
   min-width: 140px;
-  padding: 7px 10px;
+}
+
+.ib-input {
+  width: 100%;
+  padding: 7px 32px 7px 10px;
   font-size: 13px;
 }
 
+.ib-filter .search-clear {
+  top: 50%;
+  right: 5px;
+  width: 24px;
+  height: 24px;
+  transform: translateY(-50%);
+}
+
+.ib-filter .search-clear:not(:hover) {
+  color: var(--text-muted);
+}
+
+.ib-filter .search-clear svg {
+  width: 14px;
+  height: 14px;
+}
+
+.ib-input:not(:placeholder-shown) + .search-clear {
+  display: flex;
+}
+
 .ib-legend {
+  flex: none;
   margin-left: auto;
   display: flex;
   gap: 14px;
-  overflow: hidden;
   color: var(--text-muted);
   font-size: 12px;
   white-space: nowrap;
@@ -10465,8 +10491,8 @@ select.form-input option:checked {
 }
 
 .ib-dot.unread {
-  background: var(--accent);
-  border-color: var(--accent);
+  border: 0;
+  background: color-mix(in srgb, var(--accent) 82%, var(--text-primary));
 }
 
 .ib-dot.work {
@@ -10475,8 +10501,10 @@ select.form-input option:checked {
 }
 
 .ib-dot.closed {
-  background: var(--border);
-  border-color: var(--border);
+  height: 2px;
+  border: 0;
+  border-radius: 1px;
+  background: var(--text-muted);
 }
 
 .ib-body {
@@ -10509,7 +10537,7 @@ select.form-input option:checked {
 .ib-pj {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   width: 100%;
   height: 32px;
   padding: 0 12px 0 13px;
@@ -10547,7 +10575,7 @@ select.form-input option:checked {
   white-space: nowrap;
 }
 
-.ib-pj.quiet:not([aria-pressed='true']) .ib-pj-name {
+.ib-pj:is(.quiet, .none):not([aria-pressed='true']) .ib-pj-name {
   color: var(--text-muted);
 }
 
@@ -10575,7 +10603,7 @@ select.form-input option:checked {
 }
 
 .ib-pj-count {
-  min-width: calc(2ch + 4px);
+  min-width: 2ch;
   font-weight: 400;
   text-align: right;
 }
@@ -10589,29 +10617,47 @@ select.form-input option:checked {
 
 .ib-group {
   position: sticky;
-  top: 0;
+  top: -1px;
   z-index: 1;
-  padding: 12px 16px 6px;
-  background: var(--bg-surface);
+  padding: 6px 16px;
+  border: solid var(--border);
+  border-width: 1px 0;
+  background: color-mix(in srgb, var(--border) 45%, var(--bg-surface));
   color: var(--text-primary);
   font-size: 13px;
   font-weight: 600;
 }
 
+.ib-group:first-child {
+  border-top: 0;
+}
+
 .ib-group span {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-weight: 400;
 }
 
 .ib-row {
+  position: relative;
   display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto;
+  grid-template-columns: 8px minmax(0, 1fr);
   gap: 12px;
   align-items: start;
-  padding: 7px 16px 7px 13px;
-  border-top: 1px solid var(--border);
+  padding: 8px 16px 7px 13px;
   border-left: 3px solid transparent;
   cursor: pointer;
+}
+
+.ib-row + .ib-row::before {
+  content: '';
+  position: absolute;
+  inset: 0 16px auto 33px;
+  border-top: 1px solid var(--border);
+}
+
+.ib-row[aria-selected='true']::before,
+.ib-row[aria-selected='true'] + .ib-row::before {
+  display: none;
 }
 
 .ib-row:hover {
@@ -10627,13 +10673,23 @@ select.form-input option:checked {
   margin-top: 6px;
 }
 
+.ib-row .ib-dot.closed {
+  margin-top: 9px;
+}
+
+.ib-row .sp-pin svg {
+  fill: var(--text-muted);
+  stroke: var(--text-muted);
+}
+
 .ib-line {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 12px;
 }
 
 .ib-name {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--text-primary);
@@ -10644,14 +10700,16 @@ select.form-input option:checked {
 }
 
 .ib-age {
+  flex: none;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
+  min-width: calc(3ch + 20px);
 }
 
 .ib-project,
 .ib-age {
-  flex: none;
   color: var(--text-muted);
   font-size: 11.5px;
   line-height: 20px;
@@ -10659,9 +10717,22 @@ select.form-input option:checked {
 }
 
 .ib-project {
-  max-width: 60%;
+  flex: none;
+  max-width: 16ch;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.ib-empty {
+  padding: 16px;
+  text-align: left;
+}
+
+.ib-empty b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-primary);
+  font-size: 13px;
 }
 
 .ib-text {
@@ -10679,10 +10750,6 @@ select.form-input option:checked {
   -webkit-line-clamp: 2;
   color: var(--text-secondary);
   white-space: normal;
-}
-
-.ib-row.old .ib-text {
-  display: none;
 }
 
 .ib-detail {
@@ -10713,6 +10780,10 @@ select.form-input option:checked {
 .ib-facts b {
   color: var(--text-primary);
   font-weight: 600;
+}
+
+.ib-facts b.full {
+  color: color-mix(in srgb, var(--danger) 80%, var(--text-primary));
 }
 
 .ib-title {
@@ -10768,8 +10839,20 @@ select.form-input option:checked {
   border-left-color: var(--warning);
 }
 
+.ib-ask {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.ib-reply > p.ib-ask:not(:first-child) {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
 .ib-actions {
   display: flex;
+  flex-direction: row-reverse;
   gap: 8px;
   padding: 12px 16px;
   border-top: 1px solid var(--border);
@@ -10778,6 +10861,10 @@ select.form-input option:checked {
 .ib-foot {
   padding: 8px 24px 8px 16px;
   border-top: 1px solid var(--border);
+}
+
+:is(#inbox-open-hint, #inbox-snooze-hint):not([hidden]) {
+  display: contents;
 }
 
 .ib-count {
@@ -10795,6 +10882,13 @@ select.form-input option:checked {
     --rail-default: 180px;
     --list-default: 400px;
   }
+
+  /* The name needs the room here: the project shrinks first, down to 10 characters. */
+  .ib-project {
+    flex: 0 1000 auto;
+    min-width: min(10ch, var(--len) * 1ch);
+    max-width: none;
+  }
 }
 
 @container (max-width: 880px) {
@@ -10808,12 +10902,8 @@ select.form-input option:checked {
 
   .ib-detail,
   #inbox-list-resize,
-  .ib-legend {
+  .ib-legend > span:has(> .ib-dot:is(.idle, .closed)) {
     display: none;
-  }
-
-  .ib-head .modal-close {
-    margin-left: auto;
   }
 }
 
@@ -10829,8 +10919,13 @@ select.form-input option:checked {
   }
 
   .ib-rail,
-  #inbox-rail-resize {
+  #inbox-rail-resize,
+  .ib-legend {
     display: none;
+  }
+
+  .ib-head .modal-close {
+    margin-left: auto;
   }
 }
 /* #endregion */

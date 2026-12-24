@@ -24,7 +24,7 @@ async function last(...records) {
 
 describe('replySummary', () => {
   it('takes the question a reply ends on', () => {
-    assert.deepEqual(replySummary('Done. All **tests** pass.\n\nShould I commit it?'), { kind: 'ask', line: 'Should I commit it?' });
+    assert.deepEqual(replySummary('Done. All **tests** pass.\n\nShould I commit it?'), { kind: 'ask', line: 'Should I commit it?', quote: 'Should I commit it?' });
     assert.equal(replySummary('Two ways.\n\nPush now? It takes a minute.').line, 'Push now?');
     assert.equal(replySummary('A is fast.\nB is small.\n\nYour call.').kind, 'ask');
     assert.equal(replySummary('It is posted. I left the order open, because it\'s your decision.').kind, 'ask');
@@ -39,7 +39,7 @@ describe('replySummary', () => {
       'Two questions from the review are still open.',
       'Tell me when the server is back, and I\'ll run the check.',
     ];
-    for (const line of asks) assert.deepEqual(replySummary(`Built the page.\n\n${line}`), { kind: 'ask', line });
+    for (const line of asks) assert.deepEqual(replySummary(`Built the page.\n\n${line}`), { kind: 'ask', line, quote: line });
     const opening = 'I put two cards up for you to decide.';
     assert.equal(replySummary(`${opening}\n\nCard A is small.\n\nCard B is fast.\n\nBoth work.\n\nTests pass.`).line, opening);
     assert.equal(replySummary('Done.\n\nIf the color looks wrong, tell me and I\'ll change it.').kind, 'said');
@@ -47,7 +47,7 @@ describe('replySummary', () => {
 
   it('finds the question above a list of options', () => {
     assert.equal(replySummary('Ready.\n\nShould I build it? It needs:\n- a setting\n- a color\n- a marker\n- tests').line, 'Should I build it?');
-    assert.equal(replySummary('Built.\n\nOne decision for you:\n1. Keep the old name.\n2. Rename it.').line, 'One decision for you: Keep the old name.');
+    assert.deepEqual(replySummary('Built.\n\nOne decision for you:\n1. Keep the old name.\n2. Rename it.'), { kind: 'ask', line: 'One decision for you: Keep the old name.', quote: 'One decision for you:' });
   });
 
   it('adds the sentence before a question that is too short alone', () => {
@@ -144,17 +144,16 @@ describe('inbox groups', () => {
 
   it('puts the best match first in a group, and the newest first among equal ones', () => {
     const rows = [row('Search', 'idle', 0, { branch: 'login' }), row('Fix login', 'idle', 3), row('Add login', 'idle', 2)];
-    const found = matchRows(rows, 'login', null);
+    const found = matchRows(rows, 'login');
     const [group] = groupRows([...found.keys()], now, (r) => found.get(r).score);
     assert.deepEqual(group.rows.map((r) => r.name), ['Add login', 'Fix login', 'Search']);
   });
 
-  it('filters by every word and by project, and orders projects by last work', () => {
+  it('filters by every word, and orders projects by last work', () => {
     const rows = [row('Fix login', 'idle', 3), row('Search', 'idle', 1, { project: 'docs', projectKey: '/docs', branch: 'login-page', prompt: 'index it', ...ask })];
-    const names = (query, project = null) => [...matchRows(rows, query, project).keys()].map((r) => r.name);
+    const names = (query) => [...matchRows(rows, query).keys()].map((r) => r.name);
     assert.deepEqual(names('LOGIN'), ['Fix login', 'Search']);
     assert.deepEqual(names('login docs'), ['Search']);
-    assert.deepEqual(names('login', '/shop'), ['Fix login']);
     assert.deepEqual([names('index'), names('ship')], [[], []]);
     assert.deepEqual(projectsOf(rows, now).map((p) => [p.name, p.quiet]), [['docs', false], ['shop', false]]);
   });
