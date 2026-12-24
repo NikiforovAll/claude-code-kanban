@@ -74,6 +74,7 @@ const { createProcStats } = require('./lib/proc-stats');
 const { createUserGroupStore } = require('./lib/user-groups');
 const { createSessionPinStore } = require('./lib/session-pins');
 const { stampedJsonFile } = require('./lib/stamped-json-file');
+const { topBarHidden, saveTopBar } = require('./lib/top-bar');
 const { ownerLinks, moveRecipients } = require('./lib/owner-routing');
 const { parseReviewSource, parseActionBody, formatActionMarkdown } = require('./lib/preview-action');
 const { createDispatchedStore, scanTranscripts, pruneSessionDirs, pruneContextStatus, pruneTaskMaps, retentionMs } = require('./lib/retention');
@@ -323,6 +324,8 @@ function kanbotModelSetting() {
   return cachedByMtime(cckConfigCache, 'kanbotModel', CCK_CONFIG_FILE,
     () => kanbotModel(readCckConfig()), kanbotModel(null));
 }
+// Not cachedByMtime: its TTL would show the old state on a reload right after an edit.
+const openCckConfig = () => stampedJsonFile(CCK_CONFIG_FILE, writeJsonAtomic);
 // Kanbot's transcripts all land in one project folder, which the board never lists (docs/kanbot.md).
 const kanbot = createKanbot({ cckDir: CCK_DIR, projectsDir: PROJECTS_DIR });
 
@@ -3238,7 +3241,12 @@ app.get('/api/config', (_req, res) => {
     scratchAvailable: !!whichSync('scratch'),
     terminal: terminal.clientConfig(),
     kanbot: kanbotEnabled(),
+    topBar: { hidden: topBarHidden(openCckConfig().load()) },
   });
+});
+
+app.post('/api/config/top-bar', (req, res) => {
+  res.json(saveTopBar(openCckConfig(), req.body?.hidden));
 });
 
 // #endregion

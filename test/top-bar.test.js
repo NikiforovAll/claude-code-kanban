@@ -1,30 +1,33 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const { topBarHidden, saveTopBar } = require('../lib/top-bar');
+const { stampedJsonFile } = require('../lib/stamped-json-file');
+const { writeJsonAtomic } = require('../lib/write-json-atomic');
 
-const src = readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
-const fn = (name) => new RegExp(`^function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(src)[0];
+const src = fs.readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
+const fn = (name) => new RegExp(`^(?:async )?function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(src)[0];
 
-function board(saved = {}, { drawerOpen = false } = {}) {
-  const stored = new Map(Object.entries(saved));
+function board({ drawerOpen = false, respond = (body) => ({ ok: true, json: async () => body }) } = {}) {
   const classes = new Set();
   const placed = [];
+  const toasts = [];
+  const sent = [];
   const context = vm.createContext({
     sessionView: {
       classList: {
-        toggle(c, on = !classes.has(c)) {
-          if (on) classes.add(c);
-          else classes.delete(c);
-          return on;
-        },
+        contains: (c) => classes.has(c),
+        toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
       },
     },
-    store: {
-      getItem: (k) => stored.get(k) ?? null,
-      setItem: (k, v) => stored.set(k, String(v)),
+    api: async (url, { method, body }) => {
+      sent.push({ url, method, body: { ...body } });
+      return respond(body);
     },
+    showToast: (msg) => toasts.push(msg),
     shellDrawerEl: () => ({ hidden: !drawerOpen }),
     shellDrawer: { frame: drawerOpen ? { session: 's1' } : null },
     placeShellDrawer: (session) => placed.push(session),
@@ -32,42 +35,95 @@ function board(saved = {}, { drawerOpen = false } = {}) {
     openTerminalManager() {},
   });
   const commands = /^const SP_COMMANDS = \[[\s\S]*?^\];/m.exec(src)[0];
-  const key = /^const TOP_BAR_HIDDEN_KEY = .*$/m.exec(src)[0];
-  const fns = ['toggleTopBar', 'loadTopBarState'].map(fn).join('\n');
-  vm.runInContext(`${key}\n${fns}\n${commands}\nloadTopBarState();`, context);
+  vm.runInContext(`${['setTopBarHidden', 'toggleTopBar'].map(fn).join('\n')}\n${commands}`, context);
   const command = vm.runInContext('SP_COMMANDS', context).find((c) => c.id === 'view.toggleTopBar');
   return {
-    stored,
     placed,
+    toasts,
+    sent,
     offered: () => command.general && command.when(null),
     run: () => command.run(null),
     hidden: () => classes.has('top-bar-hidden'),
   };
 }
 
-describe('top bar', () => {
-  it('shows by default and one command toggles it, with no session open', () => {
+describe('top bar command', () => {
+  it('saves and applies each toggle, with no session open', async () => {
     const b = board();
-    assert.equal(b.hidden(), false);
     assert.equal(b.offered(), true);
-    b.run();
+    await b.run();
     assert.equal(b.hidden(), true);
-    b.run();
+    await b.run();
     assert.equal(b.hidden(), false);
+    assert.deepEqual(b.sent, [true, false].map((hidden) => ({ url: '/api/config/top-bar', method: 'POST', body: { hidden } })));
+    assert.deepEqual(b.toasts, []);
   });
 
-  it('keeps the state for the next load', () => {
-    const b = board();
-    b.run();
-    const next = board(Object.fromEntries(b.stored));
-    assert.equal(next.hidden(), true);
-    next.run();
-    assert.equal(board(Object.fromEntries(next.stored)).hidden(), false);
+  it('leaves the bar as it is and shows a toast when the save fails', async () => {
+    const refused = board({ respond: () => ({ ok: false, status: 503, json: async () => ({ error: 'config.json cannot be read' }) }) });
+    await refused.run();
+    assert.equal(refused.hidden(), false);
+    assert.match(refused.toasts[0], /config\.json cannot be read/);
+
+    const offline = board({
+      respond: () => {
+        throw new Error('Failed to fetch');
+      },
+    });
+    await offline.run();
+    assert.equal(offline.hidden(), false);
+    assert.equal(offline.toasts.length, 1);
   });
 
-  it('moves an open shell drawer', () => {
-    const b = board({}, { drawerOpen: true });
-    b.run();
+  it('moves an open shell drawer', async () => {
+    const b = board({ drawerOpen: true });
+    await b.run();
     assert.deepEqual(b.placed, ['s1']);
+  });
+});
+
+describe('top bar config', () => {
+  function configDir(t, text) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cck-top-bar-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, '.cck', 'config.json');
+    fs.mkdirSync(path.dirname(file));
+    if (text !== undefined) fs.writeFileSync(file, text);
+    return {
+      file,
+      save: (hidden) => saveTopBar(stampedJsonFile(file, writeJsonAtomic), hidden),
+      read: () => JSON.parse(fs.readFileSync(file, 'utf8')),
+    };
+  }
+
+  it('hides only on an explicit true', () => {
+    assert.equal(topBarHidden({ topBar: { hidden: true } }), true);
+    for (const cfg of [null, [], {}, { topBar: null }, { topBar: { hidden: 'true' } }]) assert.equal(topBarHidden(cfg), false);
+  });
+
+  it('creates the file', (t) => {
+    const c = configDir(t);
+    assert.deepEqual(c.save(true), { hidden: true });
+    assert.deepEqual(c.read(), { topBar: { hidden: true } });
+  });
+
+  it('keeps the other sections', (t) => {
+    const c = configDir(t, '{"approvals":{"enabled":false},"topBar":{"other":1}}');
+    c.save(true);
+    assert.deepEqual(c.read(), { approvals: { enabled: false }, topBar: { other: 1, hidden: true } });
+  });
+
+  it('does not replace a file that is not a JSON object', (t) => {
+    for (const text of ['{"approvals": {', '', '[1]', '"x"']) {
+      const c = configDir(t, text);
+      assert.throws(() => c.save(true), { status: 503, expose: true });
+      assert.equal(fs.readFileSync(c.file, 'utf8'), text);
+    }
+  });
+
+  it('refuses a bad value and writes nothing', (t) => {
+    const c = configDir(t);
+    for (const bad of [undefined, null, 'true', 1, {}]) assert.throws(() => c.save(bad), { status: 400 });
+    assert.equal(fs.existsSync(c.file), false);
   });
 });

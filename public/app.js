@@ -18,7 +18,6 @@ const STICKY_SESSIONS_KEY = 'sticky-sessions';
 const GROUP_PINNED_KEY = 'groupPinnedSessions';
 const SIDEBAR_COLLAPSED_KEY = 'sidebar-collapsed';
 const SIDEBAR_WIDTH_KEY = 'sidebar-width';
-const TOP_BAR_HIDDEN_KEY = 'top-bar-hidden';
 const PINNED_MESSAGES_PREFIX = 'pinned-messages-';
 const pinsKey = (sessionId) => PINNED_MESSAGES_PREFIX + sessionId;
 const modalFullscreenKey = (modalId) => `modal-fullscreen-${modalId}`;
@@ -14162,13 +14161,22 @@ function loadSidebarState() {
   }
 }
 
-function toggleTopBar() {
-  store.setItem(TOP_BAR_HIDDEN_KEY, sessionView.classList.toggle('top-bar-hidden'));
+function setTopBarHidden(hidden) {
+  sessionView.classList.toggle('top-bar-hidden', hidden);
   if (!shellDrawerEl().hidden) placeShellDrawer(shellDrawer.frame.session);
 }
 
-function loadTopBarState() {
-  sessionView.classList.toggle('top-bar-hidden', store.getItem(TOP_BAR_HIDDEN_KEY) === 'true');
+async function toggleTopBar() {
+  const hidden = !sessionView.classList.contains('top-bar-hidden');
+  let error;
+  try {
+    const res = await api('/api/config/top-bar', { method: 'POST', body: { hidden } });
+    if (res.ok) return setTopBarHidden(hidden);
+    error = (await res.json().catch(() => null))?.error || `HTTP ${res.status}`;
+  } catch (e) {
+    error = e.message;
+  }
+  showToast(`Top bar not changed (${error})`, 'error');
 }
 
 // Shared drag-session lifecycle for every resize grip (sidebar, panels, modal) and the agent view pan:
@@ -22455,7 +22463,6 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 loadSidebarState();
-loadTopBarState();
 for (const p of readStoredList(COLLAPSED_GROUPS_KEY)) collapsedProjectGroups.add(p);
 setZenScope(zenGroup, zenProject);
 syncSessionGroups();
@@ -22673,6 +22680,8 @@ if (urlState.search) {
 getJson('/api/config')
   .then((c) => {
     if (c) appConfig = c;
+    // Before the first session opens, so a hidden bar never shows on load.
+    setTopBarHidden(!!appConfig.topBar?.hidden);
     syncTerminalOptions();
     renderHomeKeys();
     if (appConfig.kanbot && footerState.version) renderSidebarFooter(footerState.rl);
