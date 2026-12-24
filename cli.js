@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { getClaudeDir, displayPath } = require('./lib/claude-dir');
 const { linkUrl } = require('./public/link-url');
-const { formatScreen } = require('./lib/screen');
+const { formatScreen, formatClosed } = require('./lib/screen');
 const { contextUse } = require('./public/context-window');
 const groupTree = require('./public/group-tree');
 const { buildSessionMap, findGroupNode, findRows, flatRows, projectCounts, sessionStatus, sessionTitle } = require('./lib/session-map');
@@ -15,7 +15,7 @@ const SESSION_FLAG_HELP = 'Session, full id or unique prefix (default: $PREVIEW_
 
 const COMMANDS = {
   doc: {
-    summary: 'Link documents to a session for later, or preview one when the user says "preview". To put a file on the screen, use `pane add --show`',
+    summary: 'Link documents to a session for later, or preview one when the user says "preview" (`doc preview --close` closes it). To put a file on the screen, use `pane add --show`',
     verbs: {
       link: {
         summary: 'Link a file or URL to a session, with no modal',
@@ -51,15 +51,18 @@ const COMMANDS = {
         run: runDocListCli,
       },
       preview: {
-        summary: 'Cover the user\'s screen with a modal of one file. Only when the user says "preview"; else use `pane add --show`',
-        usage: 'claude-code-kanban doc preview <file.md|file.html|url> [--session <id>]',
+        summary: 'Cover the user\'s screen with a modal of one file. Only when the user says "preview"; else use `pane add --show`. `--close` closes the modal',
+        usage: 'claude-code-kanban doc preview <file.md|file.html|url> [--session <id>]\n       claude-code-kanban doc preview --close [--force]',
         flags: {
           '<file|url>': 'A markdown or HTML file, or an http(s) URL',
           [SESSION_FLAG]: 'Switch focused session in the browser (does not link the file; default: $PREVIEW_SESSION). For a URL, the session it links to (default: $PREVIEW_SESSION, else $CLAUDE_CODE_SESSION_ID).',
+          '--close': 'Close the open preview in every board tab, when the user asks. Takes no file',
+          '--force': 'With --close: close it even when it holds comments the user has not sent',
         },
-        notes: 'The modal opens on the user\'s screen: the only command that does. HTML renders in a sandboxed iframe; local stylesheets, scripts and images are inlined. Relative paths resolve against the current dir. An http(s) URL is linked to the session instead, and the tab on screen shows an Open button.',
+        notes: 'The modal opens on the user\'s screen: the only command that does. HTML renders in a sandboxed iframe; local stylesheets, scripts and images are inlined. Relative paths resolve against the current dir. An http(s) URL is linked to the session instead, and the tab on screen shows an Open button. `--close` closes no other dialog; it exits 1 when unsent comments keep the preview open.',
         examples: [
           'claude-code-kanban doc preview ./notes.md --session $CLAUDE_CODE_SESSION_ID',
+          'claude-code-kanban doc preview --close',
         ],
         run: runPreviewCli,
       },
@@ -128,6 +131,7 @@ const COMMANDS = {
           '<pane>': 'Its id, title or file name, as `pane list` prints them',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
         },
+        notes: 'Removing a shell pane ends its shell and what runs in it.',
         examples: ['claude-code-kanban pane rm p3', 'claude-code-kanban pane rm notes.md'],
         run: runPaneRmCli,
       },
@@ -828,6 +832,7 @@ function reportCliError(e) {
 }
 
 async function runPreviewCli(args) {
+  if (args.includes('--close')) return closePreviewCli(args);
   const [filePathArg] = positionals(args, ['--session']);
   if (!filePathArg) {
     printLeafHelp(COMMANDS.doc.verbs.preview);
@@ -846,6 +851,15 @@ async function runPreviewCli(args) {
     if (!await cliPostJson('/api/preview', { path: abs, sessionId }, 'Preview')) return 1;
     console.log(`Preview opened: ${abs}${sessionId ? ` (session ${sessionId.slice(0, 8)})` : ''}`);
     return 0;
+  } catch (e) { reportCliError(e); return 1; }
+}
+
+async function closePreviewCli(args) {
+  try {
+    const answer = await cliPostJson('/api/preview/close', { force: args.includes('--force') }, 'Preview close');
+    if (!answer) return 1;
+    console.log(formatClosed(answer));
+    return answer.status === 'no_answer' || answer.kept?.length ? 1 : 0;
   } catch (e) { reportCliError(e); return 1; }
 }
 

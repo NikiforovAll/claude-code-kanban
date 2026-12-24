@@ -10251,9 +10251,20 @@ function anchorReviewItems(root) {
   }
 }
 
+const typedReviewText = () => (reviewPopMode === 'editor' ? reviewPopEl().querySelector('textarea').value : '');
+
+// "2 comments", "comment in the editor", or null when closing the review loses nothing.
+function unsentReview(sessionId, source) {
+  const key = reviewKey(sessionId, source);
+  const added = reviewDrafts.get(key)?.length;
+  if (added) return `${added} comment${added === 1 ? '' : 's'}`;
+  const typing = reviewUnsent.has(key) || (activeReview?.key === key && typedReviewText().trim());
+  return typing ? 'comment in the editor' : null;
+}
+
 function keepUnsentReview() {
   const { key, picked, editing } = activeReview;
-  const text = reviewPopMode === 'editor' ? reviewPopEl().querySelector('textarea').value : '';
+  const text = typedReviewText();
   if (text.trim()) reviewUnsent.set(key, { picked, text });
   else if (editing) reviewUnsent.set(key, { editing });
 }
@@ -11478,6 +11489,18 @@ async function handlePreviewOpenEvent(data) {
   openPreviewByPath(filePath, undefined, undefined, currentSessionId);
 }
 
+function answerPageQuery(id, body) {
+  api(apiPath`/api/screen/${id}`, { method: 'POST', body }).catch(() => {});
+}
+
+// `doc preview --close`. `path` is the preview that was open; `unsent` says why it stays.
+function closePreviewForCli(force) {
+  const path = currentPreviewPath;
+  const unsent = path && !force ? unsentReview(previewSessionId, { kind: 'file', path }) : null;
+  if (path && !unsent) closePreviewModal();
+  return { onScreen: isOnScreen(), path, unsent };
+}
+
 // Linked docs live in localStorage, so the CLI can only reach them through a tab:
 // the server broadcasts the resolved path and every tab applies it idempotently.
 function handleDocumentLinkEvent(data) {
@@ -12263,6 +12286,10 @@ function setupEventSource() {
         handlePreviewOpenEvent(data);
       }
 
+      if (data.type === 'preview:close') {
+        answerPageQuery(data.id, closePreviewForCli(data.force));
+      }
+
       if (data.type === 'document:link') {
         handleDocumentLinkEvent(data);
       }
@@ -12302,7 +12329,7 @@ function setupEventSource() {
       }
 
       if (data.type === 'screen:query') {
-        api(apiPath`/api/screen/${data.id}`, { method: 'POST', body: screenSnapshot() }).catch(() => {});
+        answerPageQuery(data.id, screenSnapshot());
       }
 
       if (data.type === 'addon:changed') {

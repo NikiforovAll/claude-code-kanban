@@ -14,7 +14,7 @@ This session id is `${CLAUDE_SESSION_ID}`. `--session` defaults to it through `$
 
 | Command | Subcommands |
 |---|---|
-| `doc` | `link`, `unlink` a file or URL to the session · `list` its links · `preview` a file in a modal |
+| `doc` | `link`, `unlink` a file or URL to the session · `list` its links · `preview` a file in a modal, or close it with --close |
 | `screen` | none: prints what the user sees on the board now |
 | `pane` | `add` URLs or local files as tabs · `show` one · `rename` · `rm` · `list` |
 | `session` | `map` the sidebar's tree, start here · `list` · `search <text>` · `open <id>` focuses it · `view <id>` stats and transcript path · `plan <id>` · `agents <id>` · `cost <id> [--agent <agent id>]` opens its costs · `pin <id>` · `group <id> <group>`, `ungroup <id>` in the sidebar |

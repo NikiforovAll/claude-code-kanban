@@ -85,7 +85,7 @@ const { readGitBranch, sessionGitBranch } = require('./lib/git-branch');
 const { createLinkedDocStore, linkUrl } = require('./lib/linked-docs');
 const { oneLine } = require('./lib/one-line');
 const { createPaneStore, isOwnOrigin } = require('./lib/panes');
-const { createScreenQuery } = require('./lib/screen');
+const { createPageQuery, pickScreen, pickClosed } = require('./lib/screen');
 const { setTask } = require('./lib/md-tasks');
 const { createAddonStore, sampleUrl } = require('./lib/addons');
 const { writeJsonAtomic } = require('./lib/write-json-atomic');
@@ -4945,17 +4945,23 @@ function broadcast(data) {
   }
 }
 
-const screenQuery = createScreenQuery({
-  ask: (id) => broadcast({ type: 'screen:query', id }),
+const pageQuery = createPageQuery({
+  ask: broadcast,
   pageCount: () => clients.size,
 });
 
 app.get('/api/screen', async (_req, res) => {
-  res.json(await screenQuery.query());
+  res.json(await pageQuery.query({ type: 'screen:query' }, pickScreen));
 });
 
+// The page's answer to any page query, by its id.
 app.post('/api/screen/:id', (req, res) => {
-  res.status(screenQuery.answer(req.params.id, req.body) ? 204 : 404).end();
+  res.status(pageQuery.answer(req.params.id, req.body) ? 204 : 404).end();
+});
+
+app.post('/api/preview/close', async (req, res) => {
+  const event = { type: 'preview:close', force: req.body?.force === true };
+  res.json(await pageQuery.query(event, pickClosed, { all: true }));
 });
 
 app.get('/api/context-status', (_req, res) => {

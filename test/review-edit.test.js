@@ -40,6 +40,31 @@ function ctrlEnter(value) {
   return { key: 'Enter', ctrlKey: true, target, stopPropagation() {} };
 }
 
+describe('unsent review', () => {
+  const source = { kind: 'file', path: 'a.md' };
+  const unsent = (over) => {
+    const ctx = appFunctions(['reviewKey', 'unsentReview'], {
+      canonicalPath: (p) => p,
+      reviewDrafts: new Map(),
+      reviewUnsent: new Map(),
+      activeReview: null,
+      typedReviewText: () => '',
+      ...over,
+    });
+    return ctx.unsentReview('s1', source);
+  };
+
+  it('counts added comments, and finds one still in the editor', () => {
+    const key = 's1|file|a.md';
+    assert.equal(unsent({}), null);
+    assert.equal(unsent({ reviewDrafts: new Map([[key, [{}]]]) }), '1 comment');
+    assert.equal(unsent({ reviewDrafts: new Map([[key, [{}, {}]]]) }), '2 comments');
+    assert.equal(unsent({ activeReview: { key }, typedReviewText: () => 'half' }), 'comment in the editor');
+    assert.equal(unsent({ activeReview: { key: 'other' }, typedReviewText: () => 'half' }), null);
+    assert.equal(unsent({ reviewUnsent: new Map([[key, {}]]) }), 'comment in the editor');
+  });
+});
+
 describe('review comment edit', () => {
   it('shows an edit button on each card and a textarea with the draft on the one in edit', () => {
     const a = { quote: 'first', comment: 'keep <b>' };

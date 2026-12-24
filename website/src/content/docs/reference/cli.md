@@ -157,6 +157,20 @@ Put the file path first. The CLI reads the first argument that does not start wi
 
 The preview cannot show a web page. With an `http://` or `https://` URL, `doc preview` links it to the session, the same as `doc link`, and prints `URL linked to session <id>: <url>`. A browser opens a new tab only after a click, so the board tab on screen shows a message with an **Open** button for 8 seconds. Tabs that are not on screen show the message without the button.
 
+#### Close the preview
+
+```bash
+claude-code-kanban doc preview --close [--force]
+```
+
+Closes the preview on every connected board tab and prints `Preview closed: <absolute path>`. It closes no other dialog. With no preview open, it prints `No preview is open.`
+
+| Flag | What it does |
+| --- | --- |
+| `--force` | Closes the preview even when it holds comments that you have not sent. Comments you added come back when the file opens again in the same tab. Text that you typed but did not add is lost. |
+
+Without `--force`, a preview with unsent comments stays open. The command says so and exits with 1.
+
 ## screen
 
 ```bash
@@ -169,7 +183,7 @@ Prints what the board shows now, so an agent can act on "close this" or "open th
 The user is looking at session 4343eea0 "api-worker". This is not your session: add --session 4343eea0 to pane commands.
 
 Visible now:
-  on top: dialog "risks.md" of C:\work\risks.md (only the user can close it)
+  on top: dialog "risks.md" of C:\work\risks.md (`doc preview --close` closes it)
   under that: terminal
 
 Not visible:

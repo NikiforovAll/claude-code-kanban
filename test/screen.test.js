@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createScreenQuery, formatScreen } = require('../lib/screen');
+const { createPageQuery, pickScreen, formatScreen, pickClosed, formatClosed } = require('../lib/screen');
 
 const ME = '9e036ae8-f9e4-4386-a3c4-864470974843';
 const OTHER = '4343eea0-0000-4000-8000-000000000001';
@@ -21,9 +21,9 @@ const screenOf = (over) => ({
 const print = (over, caller = ME, status = 'ok') => formatScreen({ status, screen: screenOf(over) }, caller);
 const sections = (out) => Object.fromEntries(out.split('\n\n').slice(1).map((s) => [s.split('\n')[0], s.split('\n').slice(1).map((l) => l.trim())]));
 
-function pages(answers, opts = {}) {
-  const q = createScreenQuery({
-    ask: (id) => {
+function pages(answers, { pick = pickScreen, all, ...opts } = {}) {
+  const q = createPageQuery({
+    ask: ({ id }) => {
       for (const [ms, a] of answers) if (a) setTimeout(() => q.answer(id, a), ms);
     },
     pageCount: () => answers.length,
@@ -31,7 +31,7 @@ function pages(answers, opts = {}) {
     restMs: 20,
     ...opts,
   });
-  return q.query();
+  return q.query({ type: 'x' }, pick, { all });
 }
 
 describe('screen query', () => {
@@ -56,9 +56,41 @@ describe('screen query', () => {
   });
 
   it('drops an answer to a query that is over', async () => {
-    const q = createScreenQuery({ ask: () => {}, pageCount: () => 1, answerMs: 5 });
-    await q.query();
+    const q = createPageQuery({ ask: () => {}, pageCount: () => 1, answerMs: 5 });
+    await q.query({ type: 'x' }, pickScreen);
     assert.equal(q.answer('gone', {}), false);
+  });
+});
+
+describe('preview close', () => {
+  const plan = { path: 'C:\\work\\plan.md', unsent: null };
+  const kept = { path: 'C:\\work\\risks.md', unsent: '2 comments' };
+  const close = async (answers) => formatClosed(await pages(answers, { pick: pickClosed, all: true }));
+
+  it('names a preview once when several pages closed it', async () => {
+    assert.equal(await close([[0, plan], [0, plan], [0, { path: null }]]), 'Preview closed: C:\\work\\plan.md');
+  });
+
+  it('says why a preview stays open and how to close it', async () => {
+    const out = await close([[0, plan], [0, kept]]);
+    assert.match(out, /^Preview closed: C:\\work\\plan\.md\nPreview kept open, the user has not sent their 2 comments: C:\\work\\risks\.md\n.*--force/);
+  });
+
+  it('tells no preview from no page and no answer', async () => {
+    assert.equal(await close([[0, { path: null, unsent: null }]]), 'No preview is open.');
+    assert.equal(await close([]), 'No board page is open.');
+    assert.match(await close([[0, null]]), /did not answer/);
+  });
+
+  it('waits for a slow page behind the one on screen', async () => {
+    assert.match(await close([[0, { onScreen: true, path: null }], [60, plan]]), /^Preview closed/);
+  });
+
+  it('sends the page the event with an id', async () => {
+    let seen;
+    const q = createPageQuery({ ask: (event) => { seen = event; q.answer(event.id, { path: null }); }, pageCount: () => 1 });
+    await q.query({ type: 'preview:close', force: true }, pickClosed, { all: true });
+    assert.deepEqual([seen.type, seen.force, typeof seen.id], ['preview:close', true, 'string']);
   });
 });
 
@@ -70,7 +102,7 @@ describe('screen text', () => {
 
   it('puts what covers the terminal first and what is behind it under Not visible', () => {
     const s = sections(print({ terminal: 'shown', shown: ['p3'], dialogs: [{ title: 'risks.md', path: 'C:\\work\\risks.md' }], dock: { open: { id: 'a8', title: 'Changes' }, others: [{ id: 'a4', title: 'Files' }] } }));
-    assert.deepEqual(s['Visible now:'], ['on top: dialog "risks.md" of C:\\work\\risks.md (only the user can close it)', 'under that: terminal', 'next to the terminal: Changes']);
+    assert.deepEqual(s['Visible now:'], ['on top: dialog "risks.md" of C:\\work\\risks.md (`doc preview --close` closes it)', 'under that: terminal', 'next to the terminal: Changes']);
     assert.deepEqual(s['Not visible:'], ['pane p3 "Plan"  C:\\work\\plan.md  (shows when the terminal is hidden)', 'board (tasks)', 'pane p4 "Notes"  C:\\work\\notes.md', 'dock pages: Files']);
   });
 
