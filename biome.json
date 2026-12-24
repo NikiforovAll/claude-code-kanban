@@ -32,6 +32,7 @@
       "public/context-window.js",
       "public/group-tree.js",
       "public/text-match.js",
+      "public/inbox.js",
       "public/tree-highlight.js",
       "public/terminal-frame.js",
       "public/style.css",
@@ -64,6 +65,7 @@
           "linkUrl",
           "MAX_LINKED_DOCS",
           "groupTree",
+          "inbox",
           "textMatch"
         ]
       }

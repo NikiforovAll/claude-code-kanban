@@ -8224,6 +8224,13 @@ const SHORTCUT_TABS = [
         rows: [
           { keys: ['P'], label: 'Open plan' },
           { keys: ['Ctrl', 'Shift', 'P'], combo: true, label: 'Session picker' },
+          {
+            keys: ['Ctrl', 'Alt', 'Shift', 'P'],
+            combo: true,
+            hubMod: true,
+            label: 'Session Inbox',
+            cmd: 'sessions.inbox',
+          },
           { keys: ['Shift', 'P'], combo: true, label: 'Project picker (this board)' },
           { keys: ['I'], label: 'Session info' },
           { keys: ['.'], label: 'Pin / unpin' },
@@ -9523,6 +9530,7 @@ const MODAL_CLOSERS = {
   'help-modal': () => closeHelpModal(),
   'session-picker-modal': () => closeSessionPicker(),
   'project-picker-modal': () => closeProjectPicker(),
+  'inbox-modal': () => closeInbox(),
   'terminal-manager-modal': () => closeTerminalManager(),
   'new-session-modal': () => closeNewSession(),
   'task-modal': () => closeTaskDialog(),
@@ -14163,8 +14171,8 @@ function initSidebarResize() {
   });
 }
 
-function initPanelResize(panelId, handleId, cssVar) {
-  initResize(document.getElementById(panelId), document.getElementById(handleId), cssVar, panelWidthKey(panelId), 200);
+function initPanelResize(panelId, handleId, cssVar, min = 200) {
+  initResize(document.getElementById(panelId), document.getElementById(handleId), cssVar, panelWidthKey(panelId), min);
 }
 
 // The sidebar side setting moves grips between edges, so the drag direction comes from where the grip is.
@@ -14196,6 +14204,8 @@ function loadPanelWidths() {
   [
     ['detail-panel', '--detail-panel-width'],
     ['message-panel', '--message-panel-width'],
+    ['inbox-rail', '--ib-rail'],
+    ['inbox-list', '--ib-list'],
   ].forEach(([id, cssVar]) => {
     const w = store.getItem(panelWidthKey(id));
     if (w) document.getElementById(id).style.setProperty(cssVar, w);
@@ -14595,6 +14605,13 @@ const SP_COMMANDS = [
     run: (_s, opts) => showAgentViews(opts),
   },
   {
+    id: 'sessions.inbox',
+    title: 'Open session inbox',
+    general: true,
+    when: () => true,
+    run: (_s, opts) => openInbox(opts),
+  },
+  {
     id: 'board.deleteCompleted',
     title: 'Delete completed tasks',
     when: (s) => !!s && s.id === paneSessionId() && currentTasks.some((t) => t.status === 'completed'),
@@ -14939,6 +14956,22 @@ async function spOpen(idx) {
   await revealSession(session.id);
 }
 
+// Vimium eats Escape inside a text input and only blurs it, so the page never sees the key.
+// A blur that no click in the dialog caused, while the window keeps focus, is that Escape.
+function onVimiumEscape(modalId, input, onEscape) {
+  const modal = document.getElementById(modalId);
+  let pointerDown = false;
+  modal.addEventListener('mousedown', () => {
+    pointerDown = true;
+  });
+  document.addEventListener('mouseup', () => {
+    pointerDown = false;
+  });
+  input.addEventListener('blur', () => {
+    if (!pointerDown && modal.classList.contains('visible') && document.hasFocus()) onEscape();
+  });
+}
+
 function initSessionPicker() {
   const input = document.getElementById('session-picker-input');
   input.addEventListener('input', () => {
@@ -14970,19 +15003,7 @@ function initSessionPicker() {
     if (scope) spSetScope(scope);
     input.focus();
   });
-  // Vimium eats Escape inside a text input and only blurs it, so the page never sees the key.
-  // A blur that no click in the picker caused, while the window keeps focus, is that Escape.
-  const modal = document.getElementById('session-picker-modal');
-  let pointerDown = false;
-  modal.addEventListener('mousedown', () => {
-    pointerDown = true;
-  });
-  document.addEventListener('mouseup', () => {
-    pointerDown = false;
-  });
-  input.addEventListener('blur', () => {
-    if (!pointerDown && modal.classList.contains('visible') && document.hasFocus()) closeSessionPicker();
-  });
+  onVimiumEscape('session-picker-modal', input, closeSessionPicker);
 }
 //#endregion
 
@@ -15087,17 +15108,329 @@ function initProjectPicker() {
     const row = e.target.closest('.sp-row');
     if (row) ppApply(Number(row.dataset.idx));
   });
-  // Vimium's Escape only blurs the input; see initSessionPicker.
-  const modal = document.getElementById('project-picker-modal');
-  let pointerDown = false;
-  modal.addEventListener('mousedown', () => {
-    pointerDown = true;
+  onVimiumEscape('project-picker-modal', input, closeProjectPicker);
+}
+//#endregion
+
+//#region INBOX
+// A snapshot of the active and pinned sessions, taken on open. The last reply and prompt of each come
+// after the list, in batches, because the server reads them from the transcripts.
+const INBOX_BATCH = 50;
+const INBOX_STATES = {
+  need: 'Waits for your answer',
+  unread: 'Finished, not read yet',
+  work: 'Working now',
+  idle: 'Open, idle',
+  closed: 'Closed',
+};
+const INBOX_LEGEND = { need: 'wait for you', unread: 'unread', work: 'working', idle: 'idle', closed: 'closed' };
+let ibRows = null;
+let ibShown = [];
+let ibProject = null;
+let ibSelectedId = null;
+// Until the user picks a row, the first one stays selected while the questions load and move up.
+let ibPicked = false;
+let ibReturnFocus = null;
+let ibOpenToken = 0;
+const INBOX_SNOOZED_KEY = 'inbox-snoozed';
+const INBOX_SNOOZED_MAX = 300;
+
+function inboxState(s) {
+  if (isWaitingSession(s)) return 'need';
+  if (isActiveSession(s)) return 'work';
+  if (sessionBarClass(s)) return 'unread';
+  return s.running ? 'idle' : 'closed';
+}
+
+// [session id, reply id] pairs, oldest first.
+const inboxSnoozes = () => new Map(readStoredList(INBOX_SNOOZED_KEY));
+
+function toggleInboxSnooze() {
+  const idx = ibShown.findIndex((r) => r.id === ibSelectedId);
+  const row = ibShown[idx];
+  if (!row || !inbox.canSnooze(row)) return;
+  const snooze = !inbox.isSnoozed(row);
+  const next = snooze ? (ibShown[idx + 1] ?? ibShown[idx - 1] ?? row) : row;
+  const snoozes = inboxSnoozes();
+  snoozes.delete(row.id);
+  if (snooze) snoozes.set(row.id, row.reply.id);
+  if (!store.writeJson(INBOX_SNOOZED_KEY, [...snoozes].slice(-INBOX_SNOOZED_MAX))) {
+    showToast('Could not save the snooze: the browser storage is full', 'error');
+    return;
+  }
+  row.snoozedReply = snooze ? row.reply.id : undefined;
+  ibPicked = true;
+  ibSelectedId = next.id;
+  renderInbox();
+}
+
+function inboxRow(s) {
+  const projectKey = sessionProjectKey(s);
+  return {
+    id: s.id,
+    session: s,
+    name: sessionDisplayName(s),
+    projectKey,
+    project: projectKey ? pathBasename(projectKey) : 'No project',
+    worktree: s.worktree && s.project ? pathBasename(s.project) : '',
+    branch: s.gitBranch ?? '',
+    state: inboxState(s),
+    at: Date.parse(s.modifiedAt) || 0,
+  };
+}
+
+async function openInbox({ returnFocus } = {}) {
+  const token = ++ibOpenToken;
+  const input = document.getElementById('inbox-input');
+  ibReturnFocus = returnFocus;
+  ibRows = null;
+  ibProject = null;
+  ibSelectedId = null;
+  ibPicked = false;
+  input.value = '';
+  renderInbox();
+  document.getElementById('inbox-modal').classList.add('visible');
+  input.focus();
+  const list = await getJson('/api/sessions', null, { query: { filter: 'active', limit: 'all' } });
+  if (token !== ibOpenToken) return;
+  if (!list) {
+    document.getElementById('inbox-list').innerHTML = '<div class="sp-empty">Could not load the sessions</div>';
+    return;
+  }
+  const snoozes = inboxSnoozes();
+  ibRows = list
+    .filter((s) => !dismissedSessionIds.has(s.id) || isAnyPinned(s.id))
+    .map((s) => ({ ...inboxRow(s), snoozedReply: snoozes.get(s.id) }));
+  renderInbox();
+  for (let i = 0; i < ibRows.length; i += INBOX_BATCH) {
+    const batch = ibRows.slice(i, i + INBOX_BATCH);
+    const found = await getJson('/api/inbox', {}, { query: { ids: batch.map((r) => r.id).join(',') } });
+    if (token !== ibOpenToken) return;
+    for (const row of batch) Object.assign(row, found[row.id]);
+    renderInbox();
+  }
+}
+
+function closeInbox({ refocus = true } = {}) {
+  ibOpenToken++;
+  ibRows = null;
+  hideModalOverlay('inbox-modal');
+  if (refocus) returnFocusTo(ibReturnFocus);
+  ibReturnFocus = null;
+}
+
+function toggleInbox() {
+  if (document.getElementById('inbox-modal').classList.contains('visible')) return closeInbox();
+  let returnFocus = focusOrigin();
+  if (isSessionPickerOpen()) {
+    returnFocus = spFromTerminal ? 'terminal' : null;
+    closeSessionPicker({ refocus: false });
+  }
+  openInbox({ returnFocus });
+}
+
+async function openInboxSession(id) {
+  if (!id) return;
+  if (ibReturnFocus === 'terminal') termState.focusNext = true;
+  closeInbox({ refocus: false });
+  await revealSession(id);
+}
+
+const ibDot = (mark) => `<span class="ib-dot ${escapeHtml(mark)}"></span>`;
+
+function ibMarksHtml(marks) {
+  return ['need', 'unread', 'work']
+    .map((m) => (marks[m] ? `<span class="ib-pj-mark ${m}" title="${INBOX_STATES[m]}">${marks[m]}</span>` : ''))
+    .join('');
+}
+
+function ibRowHtml(row, groupId, hits) {
+  const mark = inbox.markOf(row);
+  const where = [
+    highlightHits(row.project, hits.project),
+    hits.worktree && `worktree ${highlightHits(row.worktree, hits.worktree)}`,
+    hits.branch && `branch ${highlightHits(row.branch, hits.branch)}`,
+    inbox.isSnoozed(row) && 'snoozed',
+  ].filter(Boolean);
+  const text = groupId === 'work' && row.prompt ? `You asked: ${row.prompt}` : (row.reply?.line ?? row.prompt ?? '');
+  return `<div class="ib-row ${escapeHtml(groupId)}" role="option" id="ib-${escapeHtml(row.id)}" data-id="${escapeHtml(row.id)}" aria-selected="false">
+      ${ibDot(mark)}
+      <div class="ib-main">
+        <div class="ib-line"><span class="ib-name">${highlightHits(row.name, hits.name)}</span><span class="ib-project">${where.join(' &middot; ')}</span></div>
+        ${text ? `<div class="ib-text">${escapeHtml(text)}</div>` : ''}
+      </div>
+      <span class="ib-age">${formatDate(row.at)}${spPinHtml(row.session)}</span>
+    </div>`;
+}
+
+function renderInbox() {
+  const list = document.getElementById('inbox-list');
+  const rows = ibRows ?? [];
+  const projects = inbox.projectsOf(rows, Date.now());
+  document.getElementById('inbox-legend').innerHTML = Object.entries(inbox.countMarks(rows))
+    .filter(([, n]) => n)
+    .map(([mark, n]) => `<span>${ibDot(mark)}<b>${n}</b> ${INBOX_LEGEND[mark]}</span>`)
+    .join('');
+  document.getElementById('inbox-rail').innerHTML = [{ key: null, name: 'All projects', rows, marks: {} }, ...projects]
+    .map(
+      (
+        p,
+        i,
+      ) => `<button type="button" tabindex="-1" class="ib-pj${p.quiet ? ' quiet' : ''}" data-idx="${i - 1}" aria-pressed="${escapeHtml(String(p.key === ibProject))}" title="${escapeHtml(p.at ? `${p.key ?? p.name} · last work ${formatDate(p.at)}` : p.name)}">
+        <span class="ib-pj-name">${escapeHtml(p.name)}</span>${ibMarksHtml(p.marks)}<span class="ib-pj-count">${p.rows.length}</span>
+      </button>`,
+    )
+    .join('');
+  const matches = inbox.matchRows(rows, document.getElementById('inbox-input').value, ibProject);
+  const groups = inbox.groupRows([...matches.keys()], Date.now(), (row) => matches.get(row).score);
+  ibShown = groups.flatMap((g) => g.rows);
+  const empty = !ibRows ? 'Loading sessions…' : rows.length ? 'No session matches' : 'No active or pinned sessions';
+  list.innerHTML = groups.length
+    ? groups
+        .map(
+          (g) =>
+            `<div class="ib-group">${g.title} <span>${g.rows.length}</span></div>${g.rows.map((r) => ibRowHtml(r, g.id, matches.get(r).hits)).join('')}`,
+        )
+        .join('')
+    : `<div class="sp-empty">${empty}</div>`;
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const total = `${plural(rows.length, 'session')} in ${plural(projects.length, 'project')}`;
+  document.getElementById('inbox-count').textContent =
+    ibShown.length === rows.length ? total : `${ibShown.length} of ${total}`;
+  const keep = ibPicked && ibShown.some((r) => r.id === ibSelectedId);
+  selectInbox(keep ? ibSelectedId : ibShown[0]?.id);
+}
+
+function selectInbox(id) {
+  const list = document.getElementById('inbox-list');
+  list.querySelector('[aria-selected="true"]')?.setAttribute('aria-selected', 'false');
+  ibSelectedId = id ?? null;
+  const row = ibShown.find((r) => r.id === id);
+  renderInboxDetail(row);
+  const input = document.getElementById('inbox-input');
+  if (!row) return input.removeAttribute('aria-activedescendant');
+  const el = document.getElementById(`ib-${id}`);
+  el.setAttribute('aria-selected', 'true');
+  input.setAttribute('aria-activedescendant', el.id);
+  if (row === ibShown[0]) list.scrollTop = 0;
+  else el.scrollIntoView({ block: 'nearest' });
+}
+
+function pickInbox(id) {
+  ibPicked = true;
+  selectInbox(id);
+}
+
+function moveInbox(step) {
+  const from = ibShown.findIndex((r) => r.id === ibSelectedId);
+  pickInbox(ibShown[Math.min(Math.max(from + step, 0), ibShown.length - 1)]?.id);
+}
+
+function setInboxProject(key) {
+  ibProject = key;
+  renderInbox();
+  document.querySelector('#inbox-rail [aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
+}
+
+function stepInboxProject(step) {
+  const keys = [null, ...inbox.projectsOf(ibRows ?? [], Date.now()).map((p) => p.key)];
+  setInboxProject(keys[Math.min(Math.max(keys.indexOf(ibProject) + step, 0), keys.length - 1)]);
+}
+
+function renderInboxDetail(row) {
+  const el = document.getElementById('inbox-detail');
+  if (!row) {
+    el.innerHTML = '';
+    return;
+  }
+  const s = row.session;
+  const pin = getSessionPinState(s.id);
+  const mark = inbox.markOf(row);
+  const facts = [
+    s.taskCount ? `<span>Tasks <b>${s.completed}/${s.taskCount}</b></span>` : '',
+    getCtx(s) ? `<span>Context ${renderContextPercent(s)}</span>` : '',
+  ].join('');
+  const meta = [
+    row.project,
+    row.worktree && `worktree ${row.worktree}`,
+    row.branch && `branch ${row.branch}`,
+    pin !== 'none' && pin,
+  ].filter(Boolean);
+  el.innerHTML = `<div class="ib-scroll">
+      <div class="ib-state">${ibDot(mark)}<b>${INBOX_STATES[mark]}</b>${inbox.isSnoozed(row) ? ' &middot; snoozed' : ''} &middot; last work ${formatDate(row.at)}</div>
+      <h2 class="ib-title">${escapeHtml(row.name)}</h2>
+      <div class="ib-meta">${escapeHtml(meta.join(' · '))}</div>
+      ${facts ? `<div class="ib-facts">${facts}</div>` : ''}
+      ${row.prompt ? `<div class="ib-label">Your last prompt</div><div class="ib-prompt">${escapeHtml(row.prompt)}</div>` : ''}
+      ${row.reply ? `<div class="ib-label">${row.reply.kind === 'ask' ? 'Claude asked' : 'Claude said last'}</div><div class="ib-reply rendered-md${mark === 'need' ? ' need' : ''}">${renderMarkdown(row.reply.text)}</div>` : ''}
+    </div>
+    <div class="ib-actions"><button type="button" tabindex="-1" class="btn btn-primary" data-open>Open session</button>${inbox.canSnooze(row) ? `<button type="button" tabindex="-1" class="btn btn-secondary" data-snooze title="Ctrl+S">${inbox.isSnoozed(row) ? 'Wake' : 'Snooze'}</button>` : ''}</div>`;
+}
+
+const INBOX_PAGE = 8;
+
+function initInbox() {
+  const modal = document.getElementById('inbox-modal');
+  const input = document.getElementById('inbox-input');
+  input.addEventListener('input', () => {
+    ibPicked = false;
+    renderInbox();
   });
-  document.addEventListener('mouseup', () => {
-    pointerDown = false;
+  // On the dialog, not the input: a click in the reply, to select text, moves the focus there.
+  modal.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeInbox();
+    else if (matchKey(e, 'ArrowDown') || comboIs(e, 'ctrl+n', 'ctrl+shift+n')) moveInbox(1);
+    else if (matchKey(e, 'ArrowUp') || comboIs(e, 'ctrl+p')) moveInbox(-1);
+    else if (matchKey(e, 'PageDown')) moveInbox(INBOX_PAGE);
+    else if (matchKey(e, 'PageUp')) moveInbox(-INBOX_PAGE);
+    // With text in the filter, these keys move the caret.
+    else if (matchKey(e, 'ArrowRight') && !input.value) stepInboxProject(1);
+    else if (matchKey(e, 'ArrowLeft') && !input.value) stepInboxProject(-1);
+    else if (matchKey(e, 'Enter')) {
+      if (!e.target.closest('button, a')) openInboxSession(ibSelectedId);
+      else return;
+    } else if (comboIs(e, 'ctrl+s')) toggleInboxSnooze();
+    else if (e.key === 'Tab') input.focus();
+    else {
+      if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) input.focus();
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
   });
-  input.addEventListener('blur', () => {
-    if (!pointerDown && modal.classList.contains('visible') && document.hasFocus()) closeProjectPicker();
+  // Clicks outside the reply keep the focus in the filter.
+  modal.addEventListener('mousedown', (e) => {
+    if (e.target !== input && !e.target.closest('.ib-scroll')) e.preventDefault();
+  });
+  const list = document.getElementById('inbox-list');
+  list.addEventListener('click', (e) => {
+    const id = e.target.closest('.ib-row')?.dataset.id;
+    if (id) pickInbox(id);
+  });
+  list.addEventListener('dblclick', (e) => openInboxSession(e.target.closest('.ib-row')?.dataset.id));
+  document.getElementById('inbox-rail').addEventListener('click', (e) => {
+    const idx = e.target.closest('.ib-pj')?.dataset.idx;
+    if (idx === undefined) return;
+    const key = inbox.projectsOf(ibRows ?? [], Date.now())[idx]?.key ?? null;
+    setInboxProject(key === ibProject ? null : key);
+  });
+  document.getElementById('inbox-detail').addEventListener('click', (e) => {
+    if (e.target.closest('[data-open]')) openInboxSession(ibSelectedId);
+    else if (e.target.closest('[data-snooze]')) toggleInboxSnooze();
+  });
+  makeModalResizable('inbox-modal', _modalEl('inbox-modal'));
+  for (const [id, cssVar, min] of [
+    ['inbox-rail', '--ib-rail', 120],
+    ['inbox-list', '--ib-list', 280],
+  ]) {
+    initPanelResize(id, `${id}-resize`, cssVar, min);
+    document.getElementById(`${id}-resize`).addEventListener('dblclick', () => {
+      document.getElementById(id).style.removeProperty(cssVar);
+      store.removeItem(panelWidthKey(id));
+    });
+  }
+  onVimiumEscape('inbox-modal', input, () => {
+    if (!modal.contains(document.activeElement)) closeInbox();
   });
 }
 //#endregion
@@ -17775,6 +18108,7 @@ function terminalShortcut(e, probe = false) {
     return () => toggleShellDrawer(!e.shiftKey);
   }
   if (ctrlAltShift && e.code === 'KeyS') return nextNeedsYou;
+  if (ctrlAltShift && e.code === 'KeyP') return toggleInbox;
   if (matchKey(e, 'KeyR') && terminalConnectSlow() && wantsTerminal() && !inPageField(e)) return reconnectTerminal;
   // Cancelling the default also stops Chrome's system print dialog, which this page has no use for.
   if (ctrlShift && e.code === 'KeyP') return toggleSessionPicker;
@@ -22035,6 +22369,7 @@ syncSessionGroups();
 initSessionGroupsDnd();
 initSessionPicker();
 initProjectPicker();
+initInbox();
 initShowCard();
 initDockRail();
 initAsk();

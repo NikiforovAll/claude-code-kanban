@@ -96,6 +96,7 @@ const { loadSessionCache, saveSessionCache } = require('./lib/session-cache');
 const { countTaskDir } = require('./lib/task-counts');
 const { readTaskDir } = require('./lib/task-dir');
 const { foldAgentLines } = require('./lib/agent-log');
+const { readLastExchange } = require('./lib/inbox');
 const { projectMatcher, normalizeProjectPath, sessionProjectKey } = require('./public/project-match');
 const { getParentVerdict, setParentVerdict, peekParentVerdict } = require('./lib/parent-cache');
 
@@ -716,8 +717,8 @@ const TASK_MAPS_DIR = path.join(AGENT_ACTIVITY_DIR, '_task-maps');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function isUUID(s) { return UUID_RE.test(s); }
 
-function evictStaleCache(cache) {
-  if (cache.size <= MAX_CACHE_ENTRIES) return;
+function evictStaleCache(cache, max = MAX_CACHE_ENTRIES) {
+  if (cache.size <= max) return;
   const oldest = cache.keys().next().value;
   if (oldest !== undefined) cache.delete(oldest);
 }
@@ -838,7 +839,7 @@ function taskDirBeats(candMtime, candCount, curMtime, curCount) {
 
 // A promise from loadFn is cached as is, so concurrent callers share one read, and a newer
 // mtime starts no second read while it is pending: full-transcript scans stream for seconds.
-function cachedByMtime(cache, cacheKey, filePath, loadFn, fallback) {
+function cachedByMtime(cache, cacheKey, filePath, loadFn, fallback, maxEntries) {
   try {
     const cached = cache.get(cacheKey);
     if (cached && (cached.pending || Date.now() - cached.ts < MESSAGE_CACHE_TTL)) return cached.data;
@@ -859,7 +860,7 @@ function cachedByMtime(cache, cacheKey, filePath, loadFn, fallback) {
       });
     }
     cache.set(cacheKey, entry);
-    evictStaleCache(cache);
+    evictStaleCache(cache, maxEntries);
     return entry.data;
   } catch (_) { return fallback; }
 }
@@ -1676,6 +1677,24 @@ app.get('/api/sessions/search', (req, res) => {
   hits.sort((a, b) => b.mtime - a.mtime);
   res.json(hits.slice(0, SESSION_SEARCH_MAX).map((h) => h.id));
 });
+
+// The Inbox dialog's last reply and prompt per session. The page asks in batches of INBOX_BATCH.
+const INBOX_BATCH = 50;
+// An Inbox with more rows than the cache holds would read every transcript again on each open.
+const INBOX_CACHE_MAX = 2000;
+const inboxCache = new Map();
+app.get('/api/inbox', asyncRoute(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const ids = String(req.query.ids || '').split(',').filter(Boolean);
+  if (ids.length > INBOX_BATCH) return res.status(400).json({ error: `At most ${INBOX_BATCH} ids` });
+  const metadata = loadSessionMetadata();
+  const none = { reply: null, prompt: null };
+  const found = await Promise.all(ids.map(async (id) => {
+    const file = Object.hasOwn(metadata, id) ? metadata[id].jsonlPath : null;
+    return [id, file ? await cachedByMtime(inboxCache, file, file, () => readLastExchange(file), none, INBOX_CACHE_MAX) : none];
+  }));
+  res.json(Object.fromEntries(found));
+}));
 
 app.get('/api/sessions/known', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');

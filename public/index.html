@@ -31,6 +31,7 @@
   <script defer src="/context-window.js"></script>
   <script defer src="/group-tree.js"></script>
   <script defer src="/text-match.js"></script>
+  <script defer src="/inbox.js"></script>
   <script defer src="/app.js"></script>
 </head>
 <body class="booting">
@@ -1054,6 +1055,29 @@
       </div>
       <div class="sp-hint sp-hint-sessions"><kbd>&uarr;</kbd><kbd>&darr;</kbd> move &middot; <kbd>Enter</kbd> open &middot; <kbd>Tab</kbd> board / all &middot; <kbd>Ctrl</kbd><kbd>Space</kbd> peek &middot; <kbd>&gt;</kbd> commands &middot; <kbd>Esc</kbd> close</div>
       <div class="sp-hint sp-hint-commands"><kbd>&uarr;</kbd><kbd>&darr;</kbd> move &middot; <kbd>Enter</kbd> run &middot; <kbd>Backspace</kbd> on <kbd>&gt;</kbd> back to sessions &middot; <kbd>Esc</kbd> close</div>
+    </div>
+  </div>
+
+  <div id="inbox-modal" class="modal-overlay" onclick="closeInbox()">
+    <div class="modal inbox" role="dialog" aria-modal="true" aria-label="Session Inbox" onclick="event.stopPropagation()">
+      <div class="ib-head">
+        <h3 class="modal-title">Inbox</h3>
+        <input type="text" id="inbox-input" class="form-input sp-input ib-input" placeholder="Filter by name, project or branch..." aria-label="Filter sessions" autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true" spellcheck="false">
+        <div id="inbox-legend" class="ib-legend"></div>
+        <button class="modal-close" aria-label="Close dialog" onclick="closeInbox()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M18 6L6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div class="ib-body">
+        <nav id="inbox-rail" class="ib-rail" aria-label="Projects"></nav>
+        <aside id="inbox-detail" class="ib-detail" tabindex="-1"></aside>
+        <div id="inbox-list" class="ib-list" role="listbox" aria-label="Sessions"></div>
+        <div id="inbox-rail-resize" class="panel-resize-handle" title="Drag to resize · double-click to reset"></div>
+        <div id="inbox-list-resize" class="panel-resize-handle" title="Drag to resize · double-click to reset"></div>
+      </div>
+      <div class="sp-hint ib-foot"><kbd>&uarr;</kbd><kbd>&darr;</kbd> session &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd> project &middot; <kbd>Enter</kbd> open &middot; <kbd>Ctrl</kbd><kbd>S</kbd> snooze &middot; <kbd>Esc</kbd> close <span id="inbox-count" class="ib-count"></span></div>
     </div>
   </div>
 

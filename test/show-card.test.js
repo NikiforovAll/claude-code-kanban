@@ -316,9 +316,11 @@ const toggleLastMessage = () => {};
 const stickied = [];
 const swapToPreviousSession = () => {};
 const nextNeedsYou = () => {};
+const toggleInbox = () => {};
 const shortcut = appFunction('terminalShortcut', {
   swapToPreviousSession,
   nextNeedsYou,
+  toggleInbox,
   toggleShowFocus,
   toggleTerminalFocus,
   toggleMessagePanel,
@@ -354,6 +356,16 @@ describe('Ctrl+Alt+S and Ctrl+Alt+Shift+S', () => {
   it('leaves AltGr+Shift+S, which types Ś on Polish, to the terminal', () => {
     const altGr = { getModifierState: (m) => m === 'AltGraph' };
     assert.equal(shortcut(s({ ctrlKey: true, altKey: true, shiftKey: true, ...altGr })), null);
+  });
+});
+
+describe('Ctrl+Alt+Shift+P', () => {
+  const p = (mods) => press('p', { code: 'KeyP', getModifierState: () => false, ctrlKey: true, altKey: true, ...mods });
+
+  it('opens the Inbox, and leaves Ctrl+Alt+P to the hub and AltGr to the terminal', () => {
+    assert.equal(shortcut(p({ shiftKey: true })), toggleInbox);
+    assert.equal(shortcut(p({})), null);
+    assert.equal(shortcut(p({ shiftKey: true, getModifierState: (m) => m === 'AltGraph' })), null);
   });
 });
 

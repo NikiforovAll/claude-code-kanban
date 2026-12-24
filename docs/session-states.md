@@ -122,3 +122,7 @@ The status column of the map is the badge rule (`sessionStatus`: `idle`, `active
 | `JUST_NOW_MS` | 1 min | `public/app.js` |
 | `RECENT_PROJECT_HOURS` | 24 h | `public/app.js` |
 | `DISMISS_TTL_MS` | 24 h | `public/app.js` |
+
+## Session Inbox dialog
+
+`inboxState()` in `public/app.js` maps the same signals to one state: waiting, else working, else unread (`sessionBarClass`), else idle (`running`) or closed. `public/inbox.js` then groups the rows: an idle or closed session whose last reply waits for the user (`replySummary()` in `lib/inbox.js`) joins the waiting group. A reply waits when its last three paragraphs hold a question to the user, or they or its first paragraph hand a decision or a step over in a statement ("yours to do", "waits for your OK", "tell me when …, and I'll …"). A list counts with the paragraph above it. Quoted text and polite offers ("Want me to also …?", "Anything else?") do not count. An offer to do more in other words still counts, because the text does not show whether the task is done. A reply the user has answered does not wait. Neither does a snoozed one: the browser keeps the id of the reply per session (`inbox-snoozed`), so the next reply counts again. A permission or question prompt (`isWaitingSession`) always counts.
