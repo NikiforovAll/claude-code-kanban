@@ -2151,6 +2151,10 @@ body.booting .boot-splash {
   justify-content: space-between;
 }
 
+.session-view.top-bar-hidden .view-header {
+  display: none;
+}
+
 .view-title {
   font-family: var(--serif);
   font-size: 20px;

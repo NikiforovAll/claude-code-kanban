@@ -18,6 +18,7 @@ const STICKY_SESSIONS_KEY = 'sticky-sessions';
 const GROUP_PINNED_KEY = 'groupPinnedSessions';
 const SIDEBAR_COLLAPSED_KEY = 'sidebar-collapsed';
 const SIDEBAR_WIDTH_KEY = 'sidebar-width';
+const TOP_BAR_HIDDEN_KEY = 'top-bar-hidden';
 const PINNED_MESSAGES_PREFIX = 'pinned-messages-';
 const pinsKey = (sessionId) => PINNED_MESSAGES_PREFIX + sessionId;
 const modalFullscreenKey = (modalId) => `modal-fullscreen-${modalId}`;
@@ -14161,6 +14162,15 @@ function loadSidebarState() {
   }
 }
 
+function toggleTopBar() {
+  store.setItem(TOP_BAR_HIDDEN_KEY, sessionView.classList.toggle('top-bar-hidden'));
+  if (!shellDrawerEl().hidden) placeShellDrawer(shellDrawer.frame.session);
+}
+
+function loadTopBarState() {
+  sessionView.classList.toggle('top-bar-hidden', store.getItem(TOP_BAR_HIDDEN_KEY) === 'true');
+}
+
 // Shared drag-session lifecycle for every resize grip (sidebar, panels, modal) and the agent view pan:
 // the `.dragging` class, text-selection suppression, and document-level
 // listener add/remove live here once. Callers keep only their geometry.
@@ -14672,6 +14682,13 @@ const SP_COMMANDS = [
     general: true,
     when: terminalAvailable,
     run: openTerminalManager,
+  },
+  {
+    id: 'view.toggleTopBar',
+    title: 'Toggle top bar',
+    general: true,
+    when: () => true,
+    run: toggleTopBar,
   },
 ];
 const SP_COMMAND_KEYS = new Map(
@@ -19721,9 +19738,7 @@ function shellDrawerTarget(forSession) {
 
 function placeShellDrawer(session) {
   const el = shellDrawerEl();
-  const header = session && document.querySelector('#session-view .view-header');
-  const top = header ? header.getBoundingClientRect().bottom - el.parentElement.getBoundingClientRect().top : 0;
-  el.style.top = `${Math.round(top)}px`;
+  el.style.top = `${session ? sessionView.querySelector('.view-header').offsetHeight : 0}px`;
   el.classList.toggle('global', !session);
 }
 
@@ -22440,6 +22455,7 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 loadSidebarState();
+loadTopBarState();
 for (const p of readStoredList(COLLAPSED_GROUPS_KEY)) collapsedProjectGroups.add(p);
 setZenScope(zenGroup, zenProject);
 syncSessionGroups();
