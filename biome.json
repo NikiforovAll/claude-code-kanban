@@ -31,6 +31,7 @@
       "public/link-url.js",
       "public/context-window.js",
       "public/group-tree.js",
+      "public/text-match.js",
       "public/tree-highlight.js",
       "public/terminal-frame.js",
       "public/style.css",
@@ -62,7 +63,8 @@
           "contextUse",
           "linkUrl",
           "MAX_LINKED_DOCS",
-          "groupTree"
+          "groupTree",
+          "textMatch"
         ]
       }
     },

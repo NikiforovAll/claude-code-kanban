@@ -803,7 +803,7 @@ body::before {
 }
 
 .pf-opt mark,
-.sp-name mark {
+.sp-row mark {
   background: none;
   color: var(--accent-text);
   text-decoration: underline;

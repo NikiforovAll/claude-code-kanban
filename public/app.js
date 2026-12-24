@@ -582,45 +582,7 @@ function fuzzyMatch(text, query) {
   return false;
 }
 
-// Like VS Code's command palette: every query word must match, in any order, either as a
-// substring or as letters in order that start at a word start ("fswn" → "Fork Session With Name").
-// Returns null or { score, hits } where hits are the matched character indexes, for highlighting.
-function fuzzyScore(text, query) {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return { score: 0, hits: [] };
-  if (!text) return null;
-  const t = text.toLowerCase();
-  const isStart = (i) =>
-    i === 0 ||
-    /[\s\-_/.\\:(]/.test(t[i - 1]) ||
-    (text[i - 1] === text[i - 1].toLowerCase() && text[i] !== text[i].toLowerCase());
-  const find = (s, from) => {
-    const first = t.indexOf(s, from);
-    for (let i = first; i !== -1; i = t.indexOf(s, i + 1)) if (isStart(i)) return i;
-    return first;
-  };
-  const hits = new Set();
-  let score = 0;
-  for (const word of words) {
-    const at = find(word, 0);
-    if (at !== -1) {
-      score += word.length * 4 + (at === 0 ? 30 : isStart(at) ? 20 : 0);
-      for (let k = 0; k < word.length; k++) hits.add(at + k);
-      continue;
-    }
-    let prev = -1;
-    for (const ch of word) {
-      const j = find(ch, prev + 1);
-      if (j === -1 || (prev === -1 && !isStart(j))) return null;
-      score += isStart(j) ? 3 : prev !== -1 && j === prev + 1 ? 2 : 1;
-      hits.add(j);
-      prev = j;
-    }
-  }
-  return { score, hits: [...hits].sort((a, b) => a - b) };
-}
-
-function highlightHits(text, hits) {
+function highlightHits(text, hits = []) {
   let html = '';
   let from = 0;
   for (let n = 0; n < hits.length; ) {
@@ -14789,13 +14751,27 @@ async function spLoadPeek() {
   spRenderPeek(session, messages, `last ${messages.length} entries`);
 }
 
-function spMatches(session, query) {
-  return (
-    fuzzyMatch(session.name, query) ||
-    fuzzyMatch(session.id, query) ||
-    fuzzyMatch(session.project, query) ||
-    fuzzyMatch(session.gitBranch, query)
+function spMatch(session, query) {
+  return textMatch.matchFields(
+    {
+      name: { text: sessionDisplayName(session), weight: 3 },
+      project: { text: session.project && pathBasename(session.project), weight: 2 },
+      branch: { text: session.gitBranch, weight: 1 },
+      path: { text: session.project, weight: 0, exact: true },
+      id: { text: session.id, weight: 0, exact: true },
+    },
+    query,
   );
+}
+
+// Best match first; the sort is stable, so equal matches stay newest first.
+function spFilter(rows, query) {
+  if (!query) return rows;
+  return rows
+    .map((s) => ({ s, m: spMatch(s, query) }))
+    .filter((r) => r.m)
+    .sort((a, b) => b.m.score - a.m.score)
+    .map((r) => r.s);
 }
 
 // Spelled out rather than interpolated so the class never comes from a variable.
@@ -14842,7 +14818,7 @@ function spPinHtml(session) {
 function renderPickerCommands(list, query) {
   const selectedId = spRows[spIdx]?.id;
   const shown = SP_COMMANDS.filter((c) => c.when(spTarget))
-    .map((c) => ({ c, m: fuzzyScore(c.title, query) }))
+    .map((c) => ({ c, m: textMatch.fuzzyScore(c.title, query) }))
     .filter((r) => r.m);
   shown.sort((a, b) => !!a.c.general - !!b.c.general || b.m.score - a.m.score);
   spRows = shown.map((r) => r.c);
@@ -14884,13 +14860,13 @@ function renderSessionPicker() {
     return;
   }
   const query = raw.trim();
-  // Rows that arrive for the same query and scope append below, so the cursor stays on its row.
+  // Rows that arrive for the same query and scope keep the cursor on its row.
   const renderKey = `${spScope}\n${query}`;
   const selectedId = renderKey === spRenderedQuery ? spRows[spIdx]?.id : null;
   spRenderedQuery = renderKey;
   const all = spScope === 'all';
   const board = new Set(spSource.map((s) => s.id));
-  const local = spRanked && !all ? spRanked : (all ? spRecent.rows : spSource).filter((s) => spMatches(s, query));
+  const local = spRanked && !all ? spRanked : spFilter(all ? spRecent.rows : spSource, query);
   const found = spSearch.rows(query, local);
   const tail = !all && !query ? spRecent.rows.filter((s) => !board.has(s.id)).slice(0, SP_RECENT_TAIL) : [];
   const extra = [...found.rows, ...tail];
@@ -14916,12 +14892,13 @@ function renderSessionPicker() {
       const outside = !board.has(s.id);
       const below = !all && i >= local.length;
       const project = s.project ? (outside ? s.project : pathBasename(s.project)) : '';
+      const hits = (query && spMatch(s, query)?.hits) || {};
       return `${below && i === local.length ? section : ''}<button class="sp-row${s.id === currentSessionId ? ' current' : ''}${below ? ' outside' : ''} ${sessionBarClass(s)}" data-idx="${i}" title="${escapeHtml(s.project ? `${s.id}\n${s.project}` : s.id)}">
         ${spDotHtml(s)}
-        <span class="sp-name">${escapeHtml(sessionDisplayName(s))}</span>
+        <span class="sp-name">${highlightHits(sessionDisplayName(s), hits.name)}</span>
         ${spReportHtml(s)}
-        <span class="sp-project">${escapeHtml(project)}</span>
-        ${s.gitBranch ? `<span class="sp-branch">${escapeHtml(s.gitBranch)}</span>` : ''}
+        <span class="sp-project">${highlightHits(project, outside ? hits.path : hits.project)}</span>
+        ${s.gitBranch ? `<span class="sp-branch">${highlightHits(s.gitBranch, hits.branch)}</span>` : ''}
         <span class="sp-count">${s.completed}/${s.taskCount}</span>
         <span class="sp-time">${formatDate(s.modifiedAt)}</span>
         ${spPinHtml(s)}

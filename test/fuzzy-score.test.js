@@ -7,12 +7,12 @@ const vm = require('vm');
 const src = readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
 const fn = (name) => new RegExp(`^function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(src)[0];
 
-const { fuzzyScore, highlightHits } = vm.runInNewContext(
+const { fuzzyScore, matchFields } = require('../public/text-match');
+const { highlightHits } = vm.runInNewContext(
   `const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '\`': '&#96;' };
   ${fn('escapeHtml')}
-  ${fn('fuzzyScore')}
   ${fn('highlightHits')}
-  ({ fuzzyScore, highlightHits })`,
+  ({ highlightHits })`,
 );
 
 const TITLES = [
@@ -67,5 +67,45 @@ describe('fuzzyScore', () => {
     const m = fuzzyScore('Fork <session> with name', 'fork name');
     assert.equal(highlightHits('Fork <session> with name', m.hits), '<mark>Fork</mark> &lt;session&gt; with <mark>name</mark>');
     assert.equal(highlightHits('a&b', fuzzyScore('a&b', 'fswn')?.hits ?? []), 'a&amp;b');
+  });
+});
+
+describe('matchFields', () => {
+  const session = (name, project = '', branch = '') => ({
+    name: { text: name, weight: 3 },
+    project: { text: project, weight: 2 },
+    branch: { text: branch, weight: 1 },
+    id: { text: '9e036ae8-f9e4', weight: 0, exact: true },
+  });
+  const inboxSearch = session('Inbox search', 'claude-code-kanban', 'main');
+
+  it('matches each word in any field and any order', () => {
+    for (const q of ['kanban inbox', 'inbox kanban', 'MAIN search']) assert.ok(matchFields(inboxSearch, q), q);
+    assert.equal(matchFields(inboxSearch, 'inbox login'), null);
+    assert.deepEqual(matchFields(inboxSearch, ' '), { score: 0, hits: {} });
+  });
+
+  it('takes an abbreviation only at word starts or next to the letter before', () => {
+    assert.deepEqual(matchFields(inboxSearch, 'cck').hits, { project: [0, 7, 12] });
+    assert.deepEqual(matchFields(inboxSearch, 'inse').hits, { name: [0, 1, 6, 7] });
+    assert.equal(matchFields(inboxSearch, 'ibx'), null);
+    assert.equal(matchFields(session('Kanban board'), 'kanbna'), null);
+  });
+
+  it('goes back when the first letter place leads nowhere', () => {
+    assert.deepEqual(matchFields(session('cost claude-code'), 'clc').hits, { name: [5, 6, 12] });
+  });
+
+  it('uses no abbreviation where the word itself is found, and none in an exact field', () => {
+    assert.deepEqual(matchFields(session('Move an item now', '', 'main'), 'main').hits, { branch: [0, 1, 2, 3] });
+    assert.deepEqual(matchFields(inboxSearch, '036ae').hits, { id: [2, 3, 4, 5, 6] });
+    assert.equal(matchFields(inboxSearch, '9f9'), null);
+  });
+
+  it('ranks a name above a project, a project above a branch, and a word start above the middle', () => {
+    const score = (...fields) => matchFields(session(...fields), 'login').score;
+    const scores = [score('login page'), score('Fix login'), score('prelogin'), score('x', 'login'), score('x', 'y', 'login')];
+    assert.deepEqual(scores, [...scores].sort((a, b) => b - a));
+    assert.equal(new Set(scores).size, scores.length);
   });
 });
