@@ -302,6 +302,20 @@ describe('showCardKey', () => {
     assert.deepEqual(wide.log, ['expand', 'focus body']);
   });
 
+  it('pages with the plain arrows as with the brackets', () => {
+    for (const [k, cmd] of [['ArrowLeft', 'prev'], ['[', 'prev'], ['ArrowRight', 'next'], [']', 'next']]) {
+      const { key, log } = setup();
+      assert.equal(key(press(k)), true, k);
+      assert.deepEqual(log, [cmd, 'focus body'], k);
+    }
+  });
+
+  it('leaves arrows with a modifier alone', () => {
+    const { key, log } = setup();
+    for (const mod of ['altKey', 'shiftKey', 'ctrlKey']) assert.equal(key(press('ArrowRight', { [mod]: true })), false, mod);
+    assert.deepEqual(log, []);
+  });
+
   it('leaves Enter, Ctrl+Enter and plain letters alone', () => {
     const { key, log } = setup();
     for (const e of [press('Enter'), press('Enter', { ctrlKey: true }), press('f')]) assert.equal(key(e), false);
@@ -398,7 +412,39 @@ describe('Ctrl+Shift+. from the terminal', () => {
   });
 });
 
+describe('keepsArrow', () => {
+  const keeps = appFunction('keepsArrow', { getComputedStyle: (el) => ({ overflowX: el.overflowX ?? 'visible' }) });
+  const el = (tag, { widget = false, wide = false, overflowX, parent = null } = {}) => ({
+    scrollWidth: wide ? 900 : 300,
+    clientWidth: 300,
+    overflowX,
+    parentElement: parent,
+    matches: (sel) => sel.split(', ').includes(tag),
+    closest: () => (widget ? {} : null),
+  });
+  const arrow = (target, mods) => ({ ...press('ArrowRight', mods), target });
+  const body = el('body', { wide: true, overflowX: 'auto' });
+
+  it('keeps the arrow for a widget and for a block that scrolls sideways', () => {
+    const pre = el('pre', { wide: true, overflowX: 'auto', parent: body });
+    assert.equal(keeps(arrow(el('input', { widget: true, parent: body }))), true);
+    assert.equal(keeps(arrow(pre)), true);
+    assert.equal(keeps(arrow(el('a', { parent: pre }))), true);
+  });
+
+  it('gives it up on the page itself, on a block that fits, and with a modifier', () => {
+    assert.equal(keeps(arrow(body)), false);
+    assert.equal(keeps(arrow(el('pre', { overflowX: 'auto', parent: body }))), false);
+    assert.equal(keeps(arrow(el('input', { widget: true, parent: body }), { ctrlKey: true, altKey: true })), false);
+  });
+});
+
 describe('SHOW_CLAIMS', () => {
+  it('claims only the plain Left and Right arrows', () => {
+    const arrows = appConst('SHOW_CLAIMS').filter((c) => /^Arrow/.test(c.key));
+    assert.deepEqual(JSON.parse(JSON.stringify(arrows)), [{ key: 'ArrowLeft', code: '' }, { key: 'ArrowRight', code: '' }]);
+  });
+
   it('claims Alt+Enter and Esc from the card frame, not Ctrl+Enter', () => {
     const claims = [...appConst('PANE_CLAIMS'), ...appConst('SHOW_CLAIMS')];
     assert.ok(claims.some((c) => c.altKey && c.key === 'Enter' && !c.ctrlKey));

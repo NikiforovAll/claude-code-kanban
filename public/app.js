@@ -8281,7 +8281,7 @@ const SHORTCUT_TABS = [
       {
         title: 'Show card (focused)',
         rows: [
-          { keys: ['[', ']'], label: 'Previous / next post' },
+          { keys: ['[', ']', '←', '→'], label: 'Previous / next post' },
           { keys: ['Alt', 'Enter'], combo: true, label: 'Fill the terminal / back to the card' },
           { keys: ['Alt', 'Shift', 'Enter'], combo: true, label: 'Dock beside the terminal / back to the overlay' },
           { keys: ['Esc'], label: 'Back to the card, else collapse to the header' },
@@ -10318,7 +10318,7 @@ function postToReviewFrame(type, id) {
 
 // Runs inside the preview iframe as source text, so it must not close over anything outside
 // its own body and arguments.
-function reviewBridge(textBefore, headingBefore, rangeAt, comboOf, fieldSelector) {
+function reviewBridge(textBefore, headingBefore, rangeAt, comboOf, fieldSelector, keepsArrow) {
   const P = 'cck-review:';
   const marks = new Map();
   let pending = null;
@@ -10453,7 +10453,7 @@ function reviewBridge(textBefore, headingBefore, rangeAt, comboOf, fieldSelector
   let claims = new Set();
   let forward = new Set();
   document.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || e.target.closest?.(fieldSelector)) return;
+    if (e.defaultPrevented || e.target.closest?.(fieldSelector) || keepsArrow(e)) return;
     const sigs = keySigs(e);
     const offerKey = pending && sigs.includes('|k:c');
     if (!offerKey && !forward.has(comboOf(e)) && !sigs.some((s) => claims.has(s))) return;
@@ -10499,7 +10499,20 @@ function reviewBridge(textBefore, headingBefore, rangeAt, comboOf, fieldSelector
 const TEXT_FIELD_SELECTOR =
   'input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=reset], [type=range], [type=color], [type=file], [type=image]), textarea, select, [contenteditable]';
 
-const REVIEW_BRIDGE_TAG = `<script>(${reviewBridge})(${reviewTextBefore}, ${reviewHeadingBefore}, ${reviewRangeAt}, ${ClaudeHub.comboOf}, ${JSON.stringify(TEXT_FIELD_SELECTOR)});</script>`;
+// Runs inside the preview as source text, so it must not close over anything outside its own body.
+// The page itself does not count as a sideways scroller, or a card a few pixels too wide would never page.
+function keepsArrow(e) {
+  if (e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || !/^Arrow(Left|Right)$/.test(e.key)) return false;
+  const widgets =
+    'input[type=range], input[type=radio], video, audio, [role=slider], [role=spinbutton], [role=radio], [role=tab], [role=option], [role=listbox], [role=menuitem], [role=treeitem], [role=gridcell]';
+  if (e.target.closest?.(widgets)) return true;
+  for (let el = e.target; el?.matches && !el.matches('html, body'); el = el.parentElement) {
+    if (el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
+  }
+  return false;
+}
+
+const REVIEW_BRIDGE_TAG = `<script>(${reviewBridge})(${reviewTextBefore}, ${reviewHeadingBefore}, ${reviewRangeAt}, ${ClaudeHub.comboOf}, ${JSON.stringify(TEXT_FIELD_SELECTOR)}, ${keepsArrow});</script>`;
 
 // Frames from createPreviewFrame, which carry the bridge. A URL pane is another site and must
 // not drive the board.
@@ -10559,8 +10572,9 @@ const PANE_CLAIMS = [
   ...'123456789'.split('').map((n) => ({ ctrlKey: true, altKey: true, key: 'Unidentified', code: `Digit${n}` })),
 ];
 
-// Ctrl+D, Alt+Enter and Alt+Shift+Enter act on the show card (showCardKey); other pages keep them. Alt+W and Esc are in PANE_CLAIMS.
+// Left, Right, Ctrl+D, Alt+Enter and Alt+Shift+Enter act on the show card (showCardKey); other pages keep them. Alt+W and Esc are in PANE_CLAIMS.
 const SHOW_CLAIMS = [
+  ...['ArrowLeft', 'ArrowRight'].map((key) => ({ key, code: '' })),
   ...['ctrlKey', 'metaKey'].map((mod) => ({ [mod]: true, key: 'd', code: '' })),
   { altKey: true, key: 'Enter', code: '' },
   { altKey: true, shiftKey: true, key: 'Enter', code: '' },
@@ -20103,8 +20117,9 @@ const expandTitle = (on, home) => (on ? `Back to the ${home} · Alt+Enter or Esc
 
 // The body keeps focus, because a render replaces an HTML card's frame.
 function showCardKey(e) {
-  if (matchKey(e, '[', ']')) {
-    showCommand(e.key === ']' ? 'next' : 'prev');
+  const next = matchKey(e, ']', 'ArrowRight');
+  if (next || matchKey(e, '[', 'ArrowLeft')) {
+    showCommand(next ? 'next' : 'prev');
     focusShowBody();
     return true;
   }
