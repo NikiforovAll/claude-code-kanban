@@ -158,6 +158,7 @@ let trustWaiting = new Set();
 // What a program in an embedded terminal says it is doing (OSC 7501), by session id. It wins over the hook and transcript signals.
 let reportedStatus = new Map();
 let cardStatus = true;
+let contextCompact = false;
 let selectedSessionIdx = -1;
 let selectedSessionKbId = null;
 let sessionJustSelected = false;
@@ -4746,7 +4747,7 @@ function renderSessions() {
       total > 0
         ? `<div class="session-progress" title="${escapeHtml(`${session.pending} pending, ${session.inProgress} in progress, ${session.completed} completed`)}"><div class="progress-bar"><div class="progress-fill done" style="width: ${pct(session.completed)}%"></div>${session.inProgress > 0 ? `<div class="progress-fill wip" style="width: ${pct(session.inProgress)}%"></div>` : ''}</div><span class="progress-text">${session.completed + session.inProgress}/${total}</span></div>`
         : '';
-    const metricsHtml = progressHtml + (showCtx ? renderContextBar(session) : '');
+    const metricsHtml = progressHtml + (showCtx && !contextCompact ? renderContextBar(session) : '');
     const timeText = formatDate(session.modifiedAt);
     const reportHtml = reportedStatusHtml(session, timeText);
     return `
@@ -4757,6 +4758,7 @@ function renderSessions() {
             ${metricsHtml ? `<div class="session-metrics">${metricsHtml}</div>` : ''}
             <div class="session-footer">
               <div class="session-time${reportHtml ? ' has-report' : ''}"${reportHtml ? ` title="${escapeHtml(timeText)}"` : ''}>${reportHtml || timeText}</div>
+              ${showCtx && contextCompact ? renderContextPercent(session) : ''}
               <span class="session-indicators">
                 ${isTeam ? `<span class="team-badge" title="${memberCount} team members"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>${memberCount}</span>` : ''}
                 ${isTeam || session.project || showCtx ? `<span class="team-info-btn" onclick="event.stopPropagation(); showSessionInfoModal('${sid}')" title="View session info"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></span>` : ''}
@@ -12495,23 +12497,32 @@ function getCtx(session) {
   };
 }
 
+function contextTitle(ctx) {
+  const fmt = (n) => formatTokens(n / 1000);
+  const used = fmt(ctx.usedTokens);
+  return ctx.compacts
+    ? `Context: ${used} of ${fmt(ctx.size)} tokens before auto-compact (model window ${fmt(ctx.modelSize)})`
+    : `Context: ${used}${ctx.size ? ` of ${fmt(ctx.size)}` : ''} tokens`;
+}
+
+function renderContextPercent(session) {
+  const ctx = getCtx(session);
+  if (!ctx) return '';
+  return `<span class="context-percent" style="color:${textTone(getContextColor(ctx))}" title="${escapeHtml(contextTitle(ctx))}">${Math.round(ctx.pct)}%</span>`;
+}
+
 function renderContextBar(session) {
   const ctx = getCtx(session);
   if (!ctx) return '';
   const color = getContextColor(ctx);
-  const fmt = (n) => formatTokens(n / 1000);
-  const used = fmt(ctx.usedTokens);
-  const title = ctx.compacts
-    ? `Context: ${used} of ${fmt(ctx.size)} tokens before auto-compact (model window ${fmt(ctx.modelSize)})`
-    : `Context: ${used}${ctx.size ? ` of ${fmt(ctx.size)}` : ''} tokens`;
   return `
-        <div class="context-bar" title="${escapeHtml(title)}">
+        <div class="context-bar" title="${escapeHtml(contextTitle(ctx))}">
           <div class="context-bar-track">
             <div class="context-bar-fill" style="width:${ctx.pct}%;background:${color}"></div>
             ${renderMarkers(ctx.markers)}
           </div>
           <div class="context-bar-labels">
-            <span>ctx <span style="color:${textTone(color)}">${Math.round(ctx.pct)}% (${used})</span></span>
+            <span>ctx <span style="color:${textTone(color)}">${Math.round(ctx.pct)}% (${formatTokens(ctx.usedTokens / 1000)})</span></span>
             <span>${Math.round(ctx.remaining)}% free</span>
           </div>
         </div>`;
@@ -13754,8 +13765,10 @@ function applyHubSettings(s) {
   syncTerminalOptions();
   const showCardStatus = s.cardStatus !== false;
   const softLimit = s.contextSoftLimit === 'off' ? 0 : Number(s.contextSoftLimit) || DEFAULT_CONTEXT_SOFT_LIMIT;
-  if (showCardStatus !== cardStatus || softLimit !== contextSoftLimit) {
+  const compact = s.contextCompact === true;
+  if (showCardStatus !== cardStatus || softLimit !== contextSoftLimit || compact !== contextCompact) {
     cardStatus = showCardStatus;
+    contextCompact = compact;
     contextSoftLimit = softLimit;
     renderSessionViews();
   }

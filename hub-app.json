@@ -73,6 +73,13 @@
       "default": true
     },
     {
+      "key": "contextCompact",
+      "type": "boolean",
+      "label": "Compact context on session cards",
+      "help": "Shows the context use as a percent beside the time in place of the bar, so more sessions fit. Hover it for the tokens.",
+      "default": false
+    },
+    {
       "key": "contextSoftLimit",
       "type": "choice",
       "label": "Context soft limit",

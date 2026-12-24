@@ -1505,6 +1505,20 @@ body.booting .boot-splash {
   color: var(--text-tertiary);
   white-space: nowrap;
 }
+.context-percent {
+  flex: none;
+  margin-right: auto;
+  font-size: 11px;
+  font-family: var(--mono);
+}
+.session-time:not(.has-report) + .context-percent::before {
+  content: '· ';
+  color: var(--text-tertiary);
+}
+.session-time:has(+ .context-percent) {
+  overflow: hidden;
+  white-space: nowrap;
+}
 .context-bar-track {
   height: 2px;
   background: var(--border);
