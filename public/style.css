@@ -5745,6 +5745,7 @@ body.show-resizing iframe {
   position: absolute;
   right: 12px;
   bottom: 12px;
+  z-index: 0;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -5756,14 +5757,25 @@ body.show-resizing iframe {
   font-family: var(--font-mono);
   font-size: 12px;
   opacity: 0;
-  pointer-events: none;
   transition: opacity 0.15s;
 }
 
-.pane-view:hover > .pane-url-bar,
-.pane-view.frame-focus > .pane-url-bar {
+/* Extends the hover area over the gap to the pane's right and bottom edges. */
+.pane-url-bar::before {
+  content: '';
+  position: absolute;
+  inset: -1px -13px -13px -1px;
+  z-index: -1;
+}
+
+.pane-url-bar:hover,
+.pane-url-bar:has(:focus-visible),
+.pane-view.frame-focus:not(.keys-bridged) > .pane-url-bar {
   opacity: 1;
-  pointer-events: auto;
+}
+
+.pane-view.frame-focus:not(.keys-bridged) > .pane-url-bar:not(:hover, :has(:focus-visible)) [data-pane-zoom] {
+  display: none;
 }
 
 .pane-url-bar .icon-btn {

@@ -16582,7 +16582,7 @@ function watchScrollFades(el) {
 // keys zoom the whole window and the pane keys do nothing. The bar zooms without keys and
 // says when the page has the keyboard; a click on it gives the keys back.
 function paneUrlBarHtml() {
-  return `<div class="pane-url-bar"><button class="icon-btn pane-keys" title="The page has keyboard focus. Click to turn the board shortcuts back on">Board shortcuts off · click to turn on</button><button class="icon-btn" data-pane-zoom="-0.1" title="Smaller" aria-label="Smaller">−</button><button class="icon-btn pane-zoom-val" data-pane-zoom="0" title="Reset size">${zoomLabel(urlZoom)}</button><button class="icon-btn" data-pane-zoom="0.1" title="Larger" aria-label="Larger">+</button></div>`;
+  return `<div class="pane-url-bar"><button class="icon-btn" data-pane-zoom="-0.1" title="Smaller" aria-label="Smaller">−</button><button class="icon-btn pane-zoom-val" data-pane-zoom="0" title="Reset size">${zoomLabel(urlZoom)}</button><button class="icon-btn" data-pane-zoom="0.1" title="Larger" aria-label="Larger">+</button><button class="icon-btn pane-keys" title="The page has keyboard focus. Click to turn the board shortcuts back on">Board shortcuts off · click to turn on</button></div>`;
 }
 
 function markPaneFrameFocus() {
@@ -17977,6 +17977,10 @@ paneViews.addEventListener('click', (e) => {
   if (e.target.closest('[data-pane-open]')) openPaneExternally();
   const zoom = e.target.closest('[data-pane-zoom]');
   if (zoom) adjustUrlZoom(Number(zoom.dataset.paneZoom));
+});
+// The page keeps the keyboard: losing it would hide the notice beside the button and move the button away mid-click.
+paneViews.addEventListener('mousedown', (e) => {
+  if (e.target.closest('[data-pane-zoom]')) e.preventDefault();
 });
 bindPreviewRelativeLinks(paneViews, (a) => a.closest('.pane-doc')?.dataset.path);
 watchScrollFades(paneTabs);
