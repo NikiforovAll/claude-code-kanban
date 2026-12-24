@@ -570,14 +570,16 @@ describe('ptyEnv', () => {
     assert.equal(env.PORT, undefined);
   });
 
-  it('keeps the hub settings of the board out of the session', () => {
-    const saved = process.env.HUB_APP_SETTINGS;
-    process.env.HUB_APP_SETTINGS = '{"terminalHost":"bundled"}';
-    try {
-      assert.equal(ptyEnv({ claudeDir: '/c', isDefaultDir: true }).HUB_APP_SETTINGS, undefined);
-    } finally {
-      if (saved === undefined) delete process.env.HUB_APP_SETTINGS;
-      else process.env.HUB_APP_SETTINGS = saved;
+  it('keeps the hub settings and mod list of the board out of the session', () => {
+    for (const key of ['HUB_APP_SETTINGS', 'HUB_MODS']) {
+      const saved = process.env[key];
+      process.env[key] = '{"terminalHost":"bundled"}';
+      try {
+        assert.equal(ptyEnv({ claudeDir: '/c', isDefaultDir: true })[key], undefined);
+      } finally {
+        if (saved === undefined) delete process.env[key];
+        else process.env[key] = saved;
+      }
     }
   });
 
