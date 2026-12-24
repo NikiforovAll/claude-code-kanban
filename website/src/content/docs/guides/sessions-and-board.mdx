@@ -24,14 +24,15 @@ A pulse on the card means the session log changed in the last 10 seconds or agen
 The **Active** filter keeps a session when one of these is true:
 
 - It runs in the embedded terminal.
-- It has pending tasks or tasks in progress.
 - It has running agents.
 - It waits for your answer.
-- Claude wrote to its log in the last 5 minutes and the session is not idle.
+- Claude is working in it, or wrote to its log in the last 5 minutes and is not idle.
+
+Unfinished tasks alone do not keep a session in **Active**. To find such a session, select **All sessions**, or pin it to keep it in the list.
 
 When a turn ends, the session stays in the active list for 2 more minutes, so it does not disappear the moment Claude stops.
 
-The sidebar header shows two chips, **N waiting** and **N active**. The **active** count includes sessions that have tasks in progress, running agents, or a log change in the last 5 minutes. It does not include waiting sessions, because the **waiting** chip counts them. Click **waiting** to show only sessions that wait for you. Click **active** to show sessions with running work and waiting sessions together. A chip click also sets the session filter to **Active**. Click the chip again to clear it.
+The sidebar header shows two chips, **N waiting** and **N active**. The **active** count includes sessions where Claude is working, agents are running, or the log changed in the last 5 minutes and Claude is not idle. It does not include waiting sessions, because the **waiting** chip counts them. Click **waiting** to show only sessions that wait for you. Click **active** to show sessions with running work and waiting sessions together. A chip click also sets the session filter to **Active**. Click the chip again to clear it.
 
 ## Filters and search
 

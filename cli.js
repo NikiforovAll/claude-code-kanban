@@ -237,7 +237,7 @@ const COMMANDS = {
           '--no-pins': 'Disable always-include and sticky-first ordering for pinned sessions',
           '--json': 'Output JSON instead of a table',
         },
-        notes: 'Active: running in the terminal, or with messages and open tasks, live agents, a wait on the user or recent activity. STATUS is idle, active, busy (a task in progress) or wait. When --limit cuts the list, a last line says how many rows it shows of how many (on stderr with --json).',
+        notes: 'Active: running in the terminal, or with messages and live agents, a wait on the user or recent activity. Open tasks alone do not count. STATUS is idle, active or wait. When --limit cuts the list, a last line says how many rows it shows of how many (on stderr with --json).',
         examples: [
           'claude-code-kanban session list',
           'claude-code-kanban session list --all --days 0.5 --limit 20 --project my-repo',

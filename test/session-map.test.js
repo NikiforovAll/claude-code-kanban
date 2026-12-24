@@ -21,7 +21,7 @@ describe('buildSessionMap', () => {
     s('far', { project: '/other', cwd: '/other/sub', running: true }),
     s('hot', { project: '/other', cwd: '/other', hasWaitingForUser: true }),
     s('kid', { nest: { parent: 'plain', child: true }, project: '/elsewhere', cwd: '/elsewhere' }),
-    s('alone', { project: '/solo', cwd: '/solo' }),
+    s('alone', { project: '/solo', cwd: '/solo', taskCount: 1, inProgress: 1 }),
   ];
   const map = buildSessionMap(groups, sessions);
   const work = map.groups[0];
@@ -45,7 +45,7 @@ describe('buildSessionMap', () => {
 
   it('gives each row its reach, slot and open tasks', () => {
     const [plain, , wt] = work.members[0].sessions;
-    assert.deepEqual([plain.reach, plain.status, plain.slot, plain.tasks], ['live', 'busy', 'repo', { open: 2, total: 5 }]);
+    assert.deepEqual([plain.reach, plain.status, plain.slot, plain.tasks], ['live', 'active', 'repo', { open: 2, total: 5 }]);
     assert.deepEqual([wt.reach, wt.slot, wt.worktree], ['stopped', 'slot2', 'slot2']);
     const far = work.members[2];
     assert.deepEqual([far.reach, far.slot], ['unnamed', 'sub']);
@@ -53,6 +53,7 @@ describe('buildSessionMap', () => {
 
   it('lists the rest as ungrouped and hides a group with no session', () => {
     assert.deepEqual(ids(map.ungrouped), ['alone']);
+    assert.equal(map.ungrouped[0].status, 'idle', 'a task in progress alone is not activity');
     assert.deepEqual(map.groups.map((g) => g.name), ['Work']);
   });
 

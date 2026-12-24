@@ -685,7 +685,7 @@ function isActiveSession(s) {
   if (isWaitingSession(s)) return false;
   const reported = reportedStatus.get(s.id);
   if (reported) return reported.state === 'working';
-  return s.inProgress > 0 || s.hasRecentLog || s.hasRunningAgents;
+  return s.hasRecentLog || s.hasRunningAgents;
 }
 function sessionState(s) {
   return isWaitingSession(s) ? 'waiting' : isActiveSession(s) ? 'working' : 'idle';
@@ -4515,11 +4515,7 @@ function getFilteredSessions({ zen = false } = {}) {
       if (dismissedSessionIds.has(s.id)) return false;
       const isActive =
         runningTerminals.has(s.id) ||
-        (s.hasMessages &&
-          ((!s.sharedTaskList && (s.pending > 0 || s.inProgress > 0)) ||
-            s.hasActiveAgents ||
-            s.hasWaitingForUser ||
-            s.hasRecentActivity));
+        (s.hasMessages && (s.hasActiveAgents || s.hasWaitingForUser || s.hasRecentActivity));
       if (isActive) activeSessionIds.add(s.id);
       return isActive;
     });
@@ -4732,11 +4728,8 @@ function renderSessions() {
     const bookmarksCount = loadPins(session.id).length;
     const padEmoji = store.getItem(_padEmojiKey(session.id));
     const hasScratchpad = !!padEmoji || _hasScratchpad(_sessionScratchpadKey(session.id));
-    const tempClass =
-      session.hasRecentLog || session.hasRecentActivity || session.inProgress || isWaitingSession(session)
-        ? 'warm'
-        : 'stale';
-    // Open tasks keep an idle session warm, but the green dot is for a session that is working.
+    const tempClass = session.hasRecentLog || session.hasRecentActivity || isWaitingSession(session) ? 'warm' : 'stale';
+    // The grace window keeps an idle session warm, but the green dot is for a session that is working.
     const idleClass =
       tempClass === 'warm' && !isWaitingSession(session) && !session.hasRecentLog && !session.hasRunningAgents
         ? 'idle'
@@ -12955,7 +12948,7 @@ function showWaitingDetail() {
 }
 
 function isSessionActive(s) {
-  return s.hasRecentLog || s.inProgress > 0 || s.hasActiveAgents || s.hasWaitingForUser;
+  return s.hasRecentLog || s.hasActiveAgents || s.hasWaitingForUser;
 }
 
 function isInPinnedGroup(s) {
@@ -14825,7 +14818,7 @@ function spState(session) {
   if (isSessionLive(session)) return 'live';
   if (isActiveSession(session)) return 'active';
   if (isJustFinished(session)) return 'justFinished';
-  return session.hasRecentActivity || session.inProgress > 0 ? 'recent' : 'idle';
+  return session.hasRecentActivity ? 'recent' : 'idle';
 }
 
 function spDotHtml(session) {

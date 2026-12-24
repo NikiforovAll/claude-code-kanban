@@ -69,7 +69,7 @@ const { kanbotOn, kanbotModel, createKanbot, findKanbotApps, readCostServer } = 
 const { AGENT_ID_RE } = require('./cli');
 const { createShowStore, mountShowRoutes, showBodyParser, SHOW_PATH } = require('./lib/show');
 const { createAskStore, mountAskRoutes, askBodyParser, ASK_PATH } = require('./lib/ask');
-const { readLiveSessions, isPidAlive, noteReplacedSessions } = require('./lib/live-sessions');
+const { readRegistry, interactiveOnly, registryStates, isPidAlive, noteReplacedSessions } = require('./lib/live-sessions');
 const { createProcStats } = require('./lib/proc-stats');
 const { createUserGroupStore } = require('./lib/user-groups');
 const { createSessionPinStore } = require('./lib/session-pins');
@@ -545,6 +545,7 @@ function isAutoSelfTeam(cfg) {
 // owning session's `startedAt` (both written at boot) and they share a cwd. Match on that.
 const SELF_TEAM_BOOT_WINDOW_MS = 60 * 1000;
 let liveSessionsCache = null;
+let registryStateById = new Map();
 let lastLiveSessionsScan = 0;
 const LIVE_SESSIONS_TTL = 5000;
 const replacedSessions = new Map();
@@ -553,7 +554,9 @@ function loadLiveSessions() {
   const now = Date.now();
   if (liveSessionsCache && now - lastLiveSessionsScan < LIVE_SESSIONS_TTL) return liveSessionsCache;
   const prev = liveSessionsCache;
-  liveSessionsCache = readLiveSessions(SESSIONS_DIR);
+  const entries = readRegistry(SESSIONS_DIR);
+  liveSessionsCache = interactiveOnly(entries);
+  registryStateById = registryStates(entries, now);
   lastLiveSessionsScan = now;
   noteReplacedSessions(prev, liveSessionsCache, replacedSessions, now, SESSION_STALE_MS);
   return liveSessionsCache;
@@ -561,12 +564,13 @@ function loadLiveSessions() {
 
 // An open-but-idle interactive session keeps touching its JSONL (metadata-line
 // rewrites), so mtime alone reads as activity for as long as the terminal stays
-// open. Claude Code's live-session registry knows the real state — trust its
-// 'idle' over the mtime. No registry entry (or any other status) falls back to
-// the mtime rule.
-function isRegistryIdle(sessionId) {
-  const live = loadLiveSessions().find(s => s.sessionId === sessionId);
-  return live?.status === 'idle';
+// open. A long command does the opposite: it works for minutes with no write.
+// Claude Code's live-session registry knows the real state — trust its 'idle'
+// and 'busy' over the mtime. No registry entry (or any other status) falls back
+// to the mtime rule.
+function registryState(sessionId) {
+  loadLiveSessions();
+  return registryStateById.get(sessionId);
 }
 
 // The registry entry of a session whose claude process is alive. Its name is the address
@@ -574,7 +578,9 @@ function isRegistryIdle(sessionId) {
 const liveEntry = (sessionId) => loadLiveSessions().find((s) => s.sessionId === sessionId && s.pid && isPidAlive(s.pid));
 
 function hasRecentLogActivity(sessionId, logAge) {
-  return logAge <= SESSION_STALE_MS && !isRegistryIdle(sessionId) && !replacedSessions.has(sessionId);
+  const state = registryState(sessionId);
+  if (replacedSessions.has(sessionId)) return false;
+  return state === 'busy' || (logAge <= SESSION_STALE_MS && state !== 'idle');
 }
 
 // Visibility-only recency: hasRecentLogActivity widened by the post-turn grace
@@ -1259,9 +1265,6 @@ app.get('/api/sessions', async (req, res) => {
       for (const entry of entries) {
         if (entry.isDirectory() && isUUID(entry.name)) {
           const sessionPath = path.join(TASKS_DIR, entry.name);
-          const stat = statSync(sessionPath);
-          const { taskCount, completed, inProgress, pending, newestTaskMtime } = getTaskCounts(sessionPath);
-
           // Get metadata for this session
           const meta = metadata[entry.name] || {};
 
@@ -1282,10 +1285,12 @@ app.get('/api/sessions', async (req, res) => {
               hasVisibleLogActivity(entry.name, logAge)
               || agentStatus.hasActive
               || !!agentStatus.waitingForUser
-              || (pending > 0 || inProgress > 0)
             );
             if (!cheaplyActive) continue;
           }
+
+          const stat = statSync(sessionPath);
+          const { taskCount, completed, inProgress, pending, newestTaskMtime } = getTaskCounts(sessionPath);
 
           // Use newest of: task file mtime, JSONL mtime, directory mtime
           let modifiedAt = newestTaskMtime ? newestTaskMtime.toISOString() : stat.mtime.toISOString();
@@ -1581,8 +1586,7 @@ app.get('/api/sessions', async (req, res) => {
     // instead of keeping its own copy. Pinned IDs bypass the filter.
     for (const [id, s] of sessionsMap) {
       s.active = terminalIds.has(id) || !!(s.hasMessages && (
-        (!s.sharedTaskList && (s.pending > 0 || s.inProgress > 0))
-        || s.hasActiveAgents
+        s.hasActiveAgents
         || s.hasWaitingForUser
         || s.hasRecentActivity
       ));

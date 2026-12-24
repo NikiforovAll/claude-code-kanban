@@ -10,7 +10,7 @@ const SERVER = path.join(__dirname, '..', 'server.js');
 
 const now = new Date().toISOString();
 const SESSIONS = [
-  { id: 'aaaaaaaa-0000-0000-0000-000000000001', name: 'busy one', project: '/p/alpha', gitBranch: 'main', modifiedAt: now, active: true, inProgress: 1, completed: 0, taskCount: 1 },
+  { id: 'aaaaaaaa-0000-0000-0000-000000000001', name: 'busy one', project: '/p/alpha', gitBranch: 'main', modifiedAt: now, active: true, hasRecentLog: true, inProgress: 1, completed: 0, taskCount: 1 },
   { id: 'bbbbbbbb-0000-0000-0000-000000000002', name: 'old one', project: '/p/alpha', modifiedAt: now, active: false, inProgress: 0, completed: 0, taskCount: 0 },
   { id: 'cccccccc-0000-0000-0000-000000000003', name: 'pinned idle', project: '/p/beta', modifiedAt: now, active: false, inProgress: 0, completed: 0, taskCount: 0 },
 ];
@@ -137,7 +137,7 @@ describe('session list', () => {
     const logging = { ...recent, id: 'ffffffff-0000-0000-0000-000000000002', hasRecentLog: true };
     await withBoard(async (run) => {
       const { stdout } = await run(['session', 'list', '--all']);
-      assert.match(stdout, /aaaaaaaa\s+busy/);
+      assert.match(stdout, /aaaaaaaa\s+active/);
       assert.match(stdout, /bbbbbbbb\s+idle/);
       assert.match(stdout, /ffffffff\s+idle\s.*in grace window/);
       assert.match(stdout, /ffffffff\s+active\s/);
@@ -153,7 +153,7 @@ describe('group list', () => {
       const [g] = JSON.parse(stdout).groups;
       assert.equal(g.visible, 1);
       assert.equal(g.total, 3);
-      assert.deepEqual(g.members, [{ type: 'session', ref: SESSIONS[0].id, title: 'busy one', branch: 'main', status: 'busy', pinned: null, age: g.members[0].age }]);
+      assert.deepEqual(g.members, [{ type: 'session', ref: SESSIONS[0].id, title: 'busy one', branch: 'main', status: 'active', pinned: null, age: g.members[0].age }]);
       const table = await run(['group', 'list']);
       assert.match(table.stdout, /Work \(1\/3\)/);
     });

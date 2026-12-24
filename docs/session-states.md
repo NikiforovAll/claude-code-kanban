@@ -13,8 +13,8 @@ The server builds these fields on every session object (`buildSessionObject` and
 | Field | True when | Window |
 |---|---|---|
 | `hasMessages` | The transcript is larger than 1000 bytes. A session without messages is never active. | none |
-| `pending`, `inProgress` | Counts of tasks with that status. | none |
-| `hasRecentLog` | The transcript was written in the window **and** the live-session registry does not mark the session `idle`. See [session-scanning.md §3b](session-scanning.md#3b-cheap-probe-on-filteractive). | `SESSION_STALE_MS`, 5 min |
+| `pending`, `inProgress` | Counts of tasks with that status. They say what was planned, not what runs, so no state uses them. | none |
+| `hasRecentLog` | The live-session registry marks the session `busy`, however old the transcript is; or the transcript was written in the window **and** the registry does not mark it `idle`. See [session-scanning.md §3b](session-scanning.md#3b-cheap-probe-on-filteractive). | `SESSION_STALE_MS`, 5 min |
 | `hasRecentActivity` | The transcript was written in the grace window, or `hasRecentLog`. The grace window ignores registry-idle, so a session stays listed for 2 min after its turn ends. | `SESSION_GRACE_MS`, 2 min |
 | `hasRunningAgents` | A subagent has `status: 'active'` and is fresh (teams skip the freshness check). Idle agents never count. | `AGENT_TTL_MS`, 60 min |
 | `hasWaitingForUser` | A `_waiting.json` marker exists (permission prompt or question), and the transcript did not move on after it. | `PERMISSION_TTL_MS`, 30 min; resolved when the log is written more than `WAITING_RESOLVE_GRACE_MS` (15 s) after the marker |
@@ -47,10 +47,11 @@ On Windows the reply reaches claude only through the ConPTY that node-pty bundle
 
 A session is in the **Active** list when it has messages and at least one of these is true:
 
-- open tasks: `pending > 0` or `inProgress > 0`, unless the task list is shared (`sharedTaskList`);
 - `hasActiveAgents`;
 - `hasWaitingForUser`;
 - `hasRecentActivity`.
+
+Open tasks do not count: a closed session with unfinished tasks leaves Active when the windows pass.
 
 The server applies this rule on `?filter=active` (`/api/sessions`), and the client applies it again in `getFilteredSessions`. On both sides, some sessions skip the rule:
 
@@ -73,7 +74,7 @@ The client maps the signals to one state per session. The order matters: the fir
 | Live | `isSessionLive` | `warm`: green time and dot, pulse | `live`: green, filled |
 | Working | `hasRecentLog` or `hasRunningAgents`, or a reported `working` (`isActiveSession`) | `warm`: green time and dot; agent badge and pulse when agents run | `active`: accent, filled |
 | Just finished | `hasRecentActivity` and a transcript write in the last `JUST_NOW_MS` (1 min), nothing above (`isJustFinished`) | `warm idle just-finished`: soft green time and dot | `justFinished`: soft green, filled |
-| Recently active, idle | `hasRecentActivity` or `inProgress > 0`, nothing above | `warm idle`: gray time and filled gray dot | `recent`: gray, filled |
+| Recently active, idle | `hasRecentActivity`, nothing above | `warm idle`: gray time and filled gray dot | `recent`: gray, filled |
 | Inactive | none of the above | `stale`: muted time, hollow ring, card at 0.85 opacity | `idle`: hollow ring |
 
 A stale card returns to full opacity on hover, when it is the open session, when the keyboard selects it, or when it is sticky.
@@ -88,7 +89,7 @@ The 1 min mark is a client-side boundary. No server update arrives when a sessio
 
 `formatDate` matches these steps: "just now" under `JUST_NOW_MS`, then "Nm ago".
 
-The sidebar's `warm` rule does not include `hasRunningAgents`. A session whose subagents run longer than 5 min with no write to the main transcript draws as `stale` in the sidebar, with the agent badge and pulse on it, while the picker shows it as Working.
+The sidebar's `warm` rule does not include `hasRunningAgents`. A session that the registry does not mark `busy` and whose subagents run longer than 5 min with no write to the main transcript draws as `stale` in the sidebar, with the agent badge and pulse on it, while the picker shows it as Working.
 
 The activity chips above the sidebar use `ACTIVITY_PREDICATES`: `waiting` counts `isWaitingSession`, `active` counts `isActiveSession` (Live and Working), and `terminal` counts sessions with a terminal running in the board. Just finished and Recently active, idle sessions are in no chip.
 
@@ -104,7 +105,7 @@ The activity chips above the sidebar use `ACTIVITY_PREDICATES`: `waiting` counts
 | `starting` | A group member with no session row that `GET /api/dispatch` lists as running | Wait |
 | `gone` | A group member with no session row and no running dispatch; listed only with `--all` | None |
 
-The status column of the map is the badge rule (`sessionStatus`), and a group's `active/total` counts sessions whose status is not `idle` over all sessions of its subtree, as the sidebar's group count does. Two differences: `total` also counts `starting` members, and the map still counts a session that a browser dismissed.
+The status column of the map is the badge rule (`sessionStatus`: `idle`, `active` or `wait`), and a group's `active/total` counts sessions whose status is not `idle` over all sessions of its subtree, as the sidebar's group count does. Two differences: `total` also counts `starting` members, and the map still counts a session that a browser dismissed.
 
 ## Constants
 
@@ -112,6 +113,7 @@ The status column of the map is the badge rule (`sessionStatus`), and a group's 
 |---|---|---|
 | `SESSION_GRACE_MS` | 2 min | `server.js` |
 | `SESSION_STALE_MS` | 5 min | `server.js` |
+| `BUSY_MAX_AGE_MS` | 12 h | `lib/live-sessions.js` |
 | `AGENT_STALE_MS` | 30 min | `server.js` |
 | `AGENT_TTL_MS` | 60 min | `server.js` |
 | `PERMISSION_TTL_MS` | 30 min | `server.js` |

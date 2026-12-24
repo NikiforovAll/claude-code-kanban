@@ -289,14 +289,14 @@ Prints the sidebar's tree: each group, its project blocks and subgroups, then th
 ```text
 presales-cloud 1/3
   project C:\work\presales-cloud 2
-    a1b2c3d4  busy  live     big-file-scopes  feature/PROJ-3438-scopes  presales-cloud-slot2  tasks 2/5  pinned
-    e5f6a7b8  idle  stopped  nullable-1535  feature/PROJ-3410-logos  presales-cloud
-  331499f6  idle  live     orchestrator  main  presales-cloud  (you)
+    a1b2c3d4  active  live     big-file-scopes  feature/PROJ-3438-scopes  presales-cloud-slot2  tasks 2/5  pinned
+    e5f6a7b8  idle    stopped  nullable-1535  feature/PROJ-3410-logos  presales-cloud
+  331499f6  idle    live     orchestrator  main  presales-cloud  (you)
 ungrouped 0/1
-  7c0e11aa  idle  stopped  docs-pass  docs/site  hub
+  7c0e11aa  idle    stopped  docs-pass  docs/site  hub
 ```
 
-Each session line has the id, the status (`idle`, `active`, `busy` or `wait`), the reach, the name, the branch, the slot, the open and total tasks, the pin state, and `(you)` on the session that runs the command. The slot is the last part of the session's folder, so a worktree shows its folder name. `--json` also has `worktree`, the name git keeps for it, which can be older than the folder name. `>` before a name marks a session nested under the one above it. A group line ends with the active sessions and all sessions in its subtree.
+Each session line has the id, the status (`idle`, `active` or `wait`), the reach, the name, the branch, the slot, the open and total tasks, the pin state, and `(you)` on the session that runs the command. The slot is the last part of the session's folder, so a worktree shows its folder name. `--json` also has `worktree`, the name git keeps for it, which can be older than the folder name. `>` before a name marks a session nested under the one above it. A group line ends with the active sessions and all sessions in its subtree.
 
 The reach says what an agent can do with the session:
 
@@ -326,7 +326,7 @@ The map is the board's view. It does not know what only a browser keeps: session
 claude-code-kanban session list [--all] [--days <n>] [--project <name>] [--limit <n|all>] [--no-pins] [--json]
 ```
 
-Lists the active sessions, the same ones the sidebar's Active view shows. The server decides which sessions are active: a session that runs in the board terminal, or a session with messages and open tasks, live agents, a wait on the user or recent activity.
+Lists the active sessions, the same ones the sidebar's Active view shows. The server decides which sessions are active: a session that runs in the board terminal, or a session with messages and live agents, a wait on the user or recent activity. Open tasks alone do not make a session active.
 
 | Flag | What it does |
 | --- | --- |
@@ -337,7 +337,7 @@ Lists the active sessions, the same ones the sidebar's Active view shows. The se
 | `--no-pins` | Treats pinned sessions like other sessions. |
 | `--json` | Prints JSON. Each entry has a `pinState` field. |
 
-By default pinned and sticky sessions are always in the list, even when they are not active, past the limit or outside `--days`. `--project` still removes them. Sticky sessions come first. The table has the columns `ID`, `PIN`, `STATUS` (`idle`, `active`, `busy` or `wait`), `AGE`, `TASKS`, `PROJECT` and `TITLE`. When the limit cuts the list, the last line says `<n> of <total> shown; --limit all shows every row`. With `--json` that line goes to stderr, and stdout stays an array.
+By default pinned and sticky sessions are always in the list, even when they are not active, past the limit or outside `--days`. `--project` still removes them. Sticky sessions come first. The table has the columns `ID`, `PIN`, `STATUS` (`idle`, `active` or `wait`), `AGE`, `TASKS`, `PROJECT` and `TITLE`. When the limit cuts the list, the last line says `<n> of <total> shown; --limit all shows every row`. With `--json` that line goes to stderr, and stdout stays an array.
 
 ### session search
 
