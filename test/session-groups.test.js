@@ -341,6 +341,7 @@ describe('group tree', () => {
     'sgPathOf',
     'sgCreateGroup',
     'sgReveal',
+    'uncollapseFor',
     'sgLevelsBelow',
     'sgCanNest',
     'sgFindPath',
@@ -382,6 +383,9 @@ describe('group tree', () => {
       const SG_MAX_DEPTH = 8;
       const SG_PICKER_MAX_ROWS = 50;
       const SECTION_GROUPS = '__section_groups__';
+      const placementOf = (s) => s;
+      const sgGroupForSession = (s) => groupTree.sessionGroup(sessionGroups, s);
+      const sgHostOf = (g, s) => groupTree.hostOf(g, s);
       const collapsedProjectGroups = new Set(['__section_groups__', 'sg:a']);
       const sgKey = (id) => 'sg:' + id;
       const persistCollapsedGroups = () => {};
@@ -409,6 +413,13 @@ describe('group tree', () => {
 
   it('lists the groups as the sidebar draws them', () => {
     assert.deepEqual([...tree(base)('paths()')], ['Backend', 'Backend/Billing', 'Frontend']);
+  });
+
+  it('uncollapses every group around a session', () => {
+    const run = tree([{ id: 'a', name: 'Backend' }, { id: 'b', name: 'Billing', parent: 'a', members: [{ type: 'session', ref: 's1' }] }]);
+    run(`collapsedProjectGroups.add('sg:b')`);
+    assert.equal(run('uncollapseFor(sessions[0])'), true);
+    assert.deepEqual([...run('collapsed()')], []);
   });
 
   it('nests a group and uncollapses where it lands', () => {

@@ -4395,18 +4395,18 @@ let revealedStorageSessionId = null;
 async function revealSession(id) {
   // Explicit opens restore a dismissed session; activity and auto-follow do not.
   setSessionDismissed(id, false);
-  let session = sessions.find((s) => s.id === id);
-  if (!session) {
+  if (!sessions.some((s) => s.id === id)) {
     lastSessionsHash = '';
     await fetchSessions(true, id);
-    session = await ensureSessionLoaded(id);
   }
-  const uncollapsed = session ? uncollapseFor(session) : false;
-  if (uncollapsed) persistCollapsedGroups();
   expandSidebar();
   await openSession(id);
-  // fetchTasks skips its render when the session and task hash are unchanged.
-  if (uncollapsed) renderSessions();
+  // After the open: a nested child draws in its parent's place, known once the list has rendered with it.
+  const session = sessions.find((s) => s.id === id);
+  if (session && uncollapseFor(session)) {
+    persistCollapsedGroups();
+    renderSessions();
+  }
   const el = document.querySelector(`.session-item[data-session-id="${escSel(id)}"]`);
   if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
@@ -7649,11 +7649,9 @@ function expandActiveGroups({ onlyNew = false } = {}) {
 function uncollapseFor(placed) {
   const session = placementOf(placed);
   const group = sgGroupForSession(session);
-  const keys = [
-    ...(group
-      ? [sgKey(group.id), sgHostOf(group, session), SECTION_GROUPS]
-      : [sessionProjectKey(session) || '__ungrouped__', SECTION_PROJECTS, SECTION_SESSIONS]),
-  ];
+  const keys = group
+    ? [...sgAncestors(group).map((g) => sgKey(g.id)), sgHostOf(group, session), SECTION_GROUPS]
+    : [sessionProjectKey(session) || '__ungrouped__', SECTION_PROJECTS, SECTION_SESSIONS];
   let changed = false;
   for (const key of keys) {
     if (key && collapsedProjectGroups.delete(key)) changed = true;
