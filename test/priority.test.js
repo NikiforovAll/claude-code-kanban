@@ -45,7 +45,9 @@ describe('priority', () => {
     restore(pid, PRIORITY_NORMAL);
   });
 
-  it('restore ignores a pid that is gone', () => {
+  it('restore ignores a pid that is gone', (t) => {
+    const set = t.mock.method(os, 'setPriority', () => { throw new Error('ESRCH'); });
     assert.doesNotThrow(() => restore(2 ** 31 - 2, PRIORITY_NORMAL));
+    assert.equal(set.mock.callCount(), 1);
   });
 });

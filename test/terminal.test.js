@@ -895,8 +895,17 @@ describe('terminal endpoint', { skip: !ptyAvailable }, () => {
 
 function fakePty({ holdExit = false } = {}) {
   const spawned = [];
+  const treeKills = [];
+  const boosts = [];
   return {
     spawned,
+    treeKills,
+    killTrees(pids) { treeKills.push(pids); },
+    boosts,
+    priority: {
+      raise(pid) { boosts.push(['raise', pid]); return os.constants.priority.PRIORITY_NORMAL; },
+      restore(pid, before) { boosts.push(['restore', pid, before]); },
+    },
     spawn(file, args, opts) {
       let onExit = () => {};
       const p = {
@@ -1039,6 +1048,26 @@ describe('terminal restore', { concurrency: true }, () => {
     t.shutdown();
     await wait(SAVE_MS * 3);
     assert.deepEqual(store.data.sessions, [B]);
+  });
+
+  it('kills the process tree of each terminal still open in one call on shutdown', async () => {
+    const { t, pty } = service(true, { sessions: [A, B] });
+    const FRESH = 'aaaaaaaa-0000-0000-0000-000000000008';
+    t.restore();
+    await until(() => t.list().length === 2);
+    await t.startNew({ id: FRESH, cwd: os.tmpdir() });
+    const [first, ...open] = pty.spawned;
+    first.exit();
+    assert.deepEqual(pty.treeKills, []);
+    t.shutdown();
+    assert.equal(open.length, 2);
+    assert.deepEqual(pty.treeKills, [open.map((p) => p.pid)]);
+  });
+
+  it('asks for no tree kill on shutdown with no terminal open', () => {
+    const { t, pty } = service(false, null);
+    t.shutdown();
+    assert.deepEqual(pty.treeKills, []);
   });
 
   it('does not save a terminal started with restore off', async () => {
@@ -1221,6 +1250,11 @@ describe('terminal reopen', { skip: !WebSocket }, () => {
 
       pty.spawned[0].exit();
       assert.deepEqual(t.list().map((s) => s.id), [A]);
+
+      const [ended, open] = pty.spawned.map((p) => p.pid);
+      second.ws.close();
+      await until(() => pty.boosts.length === 3);
+      assert.deepEqual(pty.boosts, [['raise', ended], ['raise', open], ['restore', open, os.constants.priority.PRIORITY_NORMAL]]);
     } finally {
       for (const ws of sockets) ws.terminate();
       t.shutdown();
