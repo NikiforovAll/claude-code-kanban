@@ -339,6 +339,27 @@ describe('edit before run', { concurrency: true }, () => {
     t.shutdown();
   });
 
+  it('types the prompt of a fork whose copied conversation says trust, once claude runs', async () => {
+    const live = [];
+    const { t, pty } = service(live, 'bash', (id) => (id === A ? null : os.tmpdir()));
+    await t.startNew({ id: A, forkOf: 'bbbbbbbb-0000-0000-0000-000000000002', prompt: 'fix it' });
+    const p = pty.spawned[0];
+    p.emit('I trust this approach.\r\n\x1b[?2004h> ');
+    await wait(PAST_QUIET_MS);
+    assert.deepEqual(p.written, []);
+    live.push({ sessionId: A, pid: process.pid, startedAt: Date.now() });
+    await until(() => p.written.length > 0);
+    assert.equal(p.written[0], '\x1b[200~fix it\x1b[201~');
+    t.shutdown();
+  });
+
+  it('refuses a fork whose folder is gone', async () => {
+    const { t, pty } = service([], 'bash', (id) => (id === A ? null : path.join(os.tmpdir(), 'no-such-folder-cck')));
+    assert.equal((await t.startNew({ id: A, forkOf: 'bbbbbbbb-0000-0000-0000-000000000002' })).status, 409);
+    assert.equal(pty.spawned.length, 0);
+    t.shutdown();
+  });
+
   it('leaves a normal new session as it was', async () => {
     const { t, pty } = service();
     await t.startNew({ id: A, cwd: os.tmpdir(), name: 'Fix login' });
@@ -1249,11 +1270,19 @@ describe('dispatch resume', { concurrency: true }, () => {
 
   const claudeUp = (live, pid = 4242) => live.push({ sessionId: A, pid, startedAt: Date.now() });
 
-  it('runs claude --resume under the session id and answers once claude runs it', async () => {
+  it('refuses the claude args of a resume that cck sets', async () => {
+    const { t, pty } = service();
+    const refused = await t.startResume(A, { extraArgs: ['--session-id', 'x'] });
+    assert.equal(refused.status, 400);
+    assert.match(refused.error, /cck sets --session-id/);
+    assert.equal(pty.spawned.length, 0);
+  });
+
+  it('runs claude --resume under the session id, with the args given, and answers once claude runs it', async () => {
     const { t, pty, live } = service();
-    const pending = t.startResume(A);
+    const pending = t.startResume(A, { extraArgs: ['--permission-mode', 'auto'] });
     await until(() => pty.spawned.length === 1);
-    assert.match(pty.spawned[0].args.join(' '), new RegExp(`claude --resume ${A}`));
+    assert.match(pty.spawned[0].args.join(' '), new RegExp(`claude --resume ${A} --permission-mode auto`));
     claudeUp(live);
     const r = await pending;
     assert.equal(r.id, A);

@@ -55,18 +55,32 @@ claude-code-kanban session map --group <group>                   # everything in
 - The branch is the current branch of the session's folder. For a ticket, also try the number alone (`--find 3438`), which matches session names, and ask the user when the name and the branch point at different sessions.
 - The lookup takes a session the Active view shows before an old one. Add `--all` to see the old sessions of a branch too.
 
+## Send a copy of a session
+
+When a task needs what this conversation knows, such as one fix out of a triage, start a copy of this session instead of writing it all into a spec:
+
+```bash
+claude-code-kanban dispatch resume --fork --name <name> --spec-file <task.md> --json -- <claude args>
+```
+
+- The copy holds the whole conversation up to now, under its own id and card, nested under yours. You are its starter, so it is in your `dispatch list`. You go on as you were.
+- cck tells the copy, above your spec, that it is a copy, what your peer name is, and that you go on with the other work. It still sees your open tasks and unanswered questions, so give it one task and say where that task ends. Close with the reply line.
+- It runs in the same folder as you, on the same files, so leave the files of its task alone until it reports. When you both must edit them, start a new dispatch with `--worktree`.
+- Each turn of the copy carries the whole conversation. When a short spec says enough, `dispatch start` costs less.
+- A session id after `--fork` copies that session instead. `--task-list` works as in `dispatch start`.
+
 ## Continue a stopped session
 
 When a session you need is not running (it ended, crashed, or the user closed its terminal), continue it. Do not start a new one: a new session has none of its context.
 
 ```bash
 claude-code-kanban dispatch list --stopped --cwd <dir>                                 # find it
-claude-code-kanban dispatch resume (<session id> | --name <name>) --spec-file <follow-up.md> --json
+claude-code-kanban dispatch resume (<session id> | --name <name>) --spec-file <follow-up.md> --json -- <claude args>
 ```
 
 - The session comes back under the same id, name and card, with its whole conversation. You become its starter, so it is in your `dispatch list`.
 - The follow-up is its next message. It already has the first spec, so write only what is new, and end with the reply line.
 - Without `--spec` it comes back idle, for the user to drive or for a later `SendMessage`.
 - `dispatch list --stopped` shows your own stopped sessions of the last 7 days, 10 at most, newest first. Narrow it with `--cwd`, `--group` or `--name`; `--all` adds other starters' sessions. A full session id resumes any session on the board, dispatched or not.
-- It runs `claude --resume <id>` alone. The model stays; the permission mode and the other args after `--` of the first run do not apply again.
+- The model stays. The permission mode and the other args after `--` of the first run do not apply again, so pass the ones you still need, e.g. `-- --permission-mode auto`.
 - Refused, with the reason: the session still runs (use `SendMessage`), it runs outside cck, or its folder is gone. For a folder that is gone, start a new dispatch and give it the transcript path from `session view`.

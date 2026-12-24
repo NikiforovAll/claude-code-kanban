@@ -585,14 +585,15 @@ The filters apply with `--all` too. When more sessions match than the limit, a l
 ### dispatch resume
 
 ```bash
-claude-code-kanban dispatch resume (<session id or prefix> | --name <n>) [--spec <text> | --spec-file <path>] [--json]
+claude-code-kanban dispatch resume (<session id or prefix> | --name <n>) [--spec <text> | --spec-file <path>] [--json] [-- <claude args>...]
+claude-code-kanban dispatch resume --fork [<session id or prefix>] (--spec <text> | --spec-file <path>) [--name <n>] [--task-list [id]] [--json] [-- <claude args>...]
 ```
 
 Continues a session that is not running. The board runs `claude --resume <id>` in its terminal, in the session's project folder, so the session keeps its id, name, card and conversation. The spec, when given, is the session's next message; without it the session comes back idle. The session that ran the command becomes the parent.
 
 A full id resumes any session on the board. A prefix or `--name` is looked up among the stopped dispatches of every starter; when none or more than one matches, the command prints the matches and exits with 1.
 
-The session starts with no extra `claude` args: it keeps its model, and the permission mode is the user's default. The command waits up to 15 seconds for Claude Code to start, and reads the terminal token the same way as `dispatch start`.
+The session keeps its model. The `claude` args of its first run do not apply again, so the permission mode is the user's default. Args after `--` go to `claude`, as in `dispatch start`: `-- --permission-mode auto`. The command waits up to 15 seconds for Claude Code to start, and reads the terminal token the same way as `dispatch start`.
 
 Errors:
 
@@ -602,6 +603,17 @@ Errors:
 - `404 no such session on this board` for an id with no transcript.
 - `400 not a session that can resume` for a shell pane or Kanbot.
 - `502 claude did not resume the session: <last screen line>` when Claude Code did not start in time; the terminal is ended.
+
+With `--fork`, the command starts a copy of the session instead: a new session with the whole conversation, its own terminal and its own card, nested under the session it copies. The original is not changed, and it can be running. Without an id it copies the session that ran the command.
+
+| Flag | Meaning with `--fork` |
+|---|---|
+| `--spec`, `--spec-file` | Required: the task of the copy. The board puts a note before it that says the session is a copy |
+| `--name <n>` | The name of the copy. Default: the name of the original and `-fork` |
+| `--task-list [id]` | The task list of the copy, as in `dispatch start` |
+| `-- <claude args>` | Passed to `claude`, as in `dispatch start` |
+
+The copy runs in the folder of the original, so `--cwd` and `--worktree` are refused. The session that ran the command is its starter: `dispatch list` shows the copy and `dispatch end` ends it. The errors are `404 unknown session to fork`, `409 folder <path> is gone` and `400 not a session that can fork`.
 
 ### dispatch end
 

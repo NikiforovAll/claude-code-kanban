@@ -183,6 +183,57 @@ describe('CLI server resolution', { concurrency: true }, () => {
     }
   });
 
+  it('dispatch resume --fork copies the calling session, or the one named', async () => {
+    const self = '11111111-1111-4111-8111-111111111111';
+    const other = 'aaaa1111-0000-4000-8000-000000000001';
+    const posts = [];
+    const srv = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => { raw += c; });
+      req.on('end', () => {
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method === 'POST') {
+          posts.push({ url: req.url, body: JSON.parse(raw) });
+          return res.end(JSON.stringify({ session: 's1', name: 'fix', cwd: '.', forkOf: self }));
+        }
+        if (req.url !== '/api/session/resolve?id=aaaa') res.statusCode = 404;
+        res.end(JSON.stringify({ id: other }));
+      });
+    });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    try {
+      const dir = tempConfigDir({ port: srv.address().port, pid: process.pid }, 't');
+      const env = { CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_SESSION_ID: self, CLAUDE_CODE_TASK_LIST_ID: '' };
+      const fork = ['dispatch', 'resume', '--fork'];
+      const own = await runCli([...fork, '--name', 'fix', '--task-list', '--spec', 'do it', '--', '--permission-mode', 'auto'], env);
+      assert.equal(own.code, 0);
+      assert.match(own.stdout, new RegExp(`Started session s1 \\(fix\\) in \\., a copy of ${self}`));
+      assert.equal(posts[0].url, `/api/dispatch/${self}/fork`);
+      assert.deepEqual(posts[0].body, { spec: 'do it', name: 'fix', taskList: self, claudeArgs: ['--permission-mode', 'auto'], parent: self });
+      assert.equal((await runCli([...fork, 'aaaa', '--spec', 'x'], env)).code, 0);
+      assert.equal(posts[1].url, `/api/dispatch/${other}/fork`);
+      assert.equal((await runCli(['dispatch', 'resume', other, '--', '--permission-mode', 'auto'], env)).code, 0);
+      assert.equal(posts[2].url, `/api/dispatch/${other}/resume`);
+      assert.deepEqual(posts[2].body.claudeArgs, ['--permission-mode', 'auto']);
+
+      const refused = [
+        [fork, /--fork needs --spec/],
+        [[...fork, '--spec', 'x', '--worktree'], /takes no --cwd or --worktree/],
+        [[...fork, 'zzzz', '--spec', 'x'], /No session matches: zzzz/],
+        [['dispatch', 'resume', other, '--spec', 'x', '--task-list'], /--task-list needs --fork/],
+      ];
+      for (const [argv, why] of refused) {
+        const r = await runCli(argv, env);
+        assert.equal(r.code, 1);
+        assert.match(r.stderr, why);
+      }
+      assert.match((await runCli([...fork, '--spec', 'x'], { ...env, CLAUDE_CODE_SESSION_ID: '' })).stderr, /needs a session id outside/);
+      assert.equal(posts.length, 3);
+    } finally {
+      srv.close();
+    }
+  });
+
   it('dispatch end ends one of this session\'s dispatches, by id prefix or name', async () => {
     const parent = '11111111-1111-4111-8111-111111111111';
     const running = [

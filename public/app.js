@@ -21448,12 +21448,7 @@ function placeholderSession(id, spec) {
     prompted: !!(spec.prompted || spec.prompt),
     name: spec.name || (spec.forkOf && forkLabel(spec.forkOf)) || PLACEHOLDER_NAMES[spec.mode] || PLACEHOLDER_NAMES.new,
     dispatched: spec.mode === 'dispatch' ? { parent: spec.parent || null, child: !!spec.child } : undefined,
-    nest:
-      spec.mode === 'dispatch'
-        ? { parent: spec.parent || null, child: !!spec.child }
-        : spec.forkOf
-          ? { parent: spec.forkOf, child: true }
-          : undefined,
+    nest: spec.mode === 'dispatch' ? spec.nest : spec.forkOf ? { parent: spec.forkOf, child: true } : undefined,
     project: spec.cwd,
     worktree: spec.worktree ? { repo: spec.cwd, name: spec.worktree === true ? 'new' : spec.worktree } : null,
     modifiedAt: new Date(spec.startedAt).toISOString(),
@@ -21503,6 +21498,7 @@ async function loadDispatches() {
       group: r.group,
       parent: r.parent,
       child: r.child,
+      nest: r.nest,
       startedAt: r.startedAt,
     });
   }

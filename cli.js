@@ -484,17 +484,26 @@ const COMMANDS = {
         run: runDispatchStartCli,
       },
       resume: {
-        summary: 'Continue a session that is not running, under the same id, name and card',
-        usage: 'claude-code-kanban dispatch resume (<session id or prefix> | --name <n>) [--spec <text> | --spec-file <path>] [--json]',
+        summary: 'Continue a stopped session, or with --fork start a copy of one, such as this session',
+        usage: [
+          'claude-code-kanban dispatch resume (<session id or prefix> | --name <n>) [--spec <text> | --spec-file <path>] [--json] [-- <claude args>...]',
+          'claude-code-kanban dispatch resume --fork [<session id or prefix>] (--spec <text> | --spec-file <path>) [--name <n>] [--task-list [id]] [--json] [-- <claude args>...]',
+        ],
         flags: {
-          '<session id or prefix>': 'A full id of any session on the board, or a prefix of one from `dispatch list --stopped --all`',
-          '--name <n>': 'The name of a session from `dispatch list --stopped --all`',
-          '--spec <text>': 'The follow-up; sent as the session\'s next message. Without it the session comes back idle',
+          '<session id or prefix>': 'A full id of any session on the board, or a prefix of one from `dispatch list --stopped --all`. With --fork, a prefix of any session',
+          '--name <n>': 'The name of a session from `dispatch list --stopped --all`. With --fork: the name of the copy (default: the session\'s name and -fork)',
+          '--fork': 'Start a copy with the whole conversation, in its own terminal, nested under the session it copies (default: this session). The session goes on as it was, and may be running',
+          '--spec <text>': 'The follow-up; sent as the session\'s next message. Without it the session comes back idle; --fork needs it',
           '--spec-file <path>': 'Read the follow-up from a file',
+          '--task-list [id]': 'With --fork: use this task list instead of its own (default: this session\'s list)',
           '--json': 'Output JSON',
+          '-- <claude args>': 'Passed to claude as they are, as in dispatch start, e.g. --permission-mode auto',
         },
-        notes: 'Runs `claude --resume <id>` alone in cck\'s terminal: the session keeps its context, model and name, and the permission mode is the user\'s default again. This session becomes its starter. Refused when the session runs (use SendMessage), runs outside cck, or its folder is gone. Waits up to 15 s for claude to start. Needs the terminal token, like dispatch start.',
-        examples: ['claude-code-kanban dispatch resume --name api-worker --spec-file follow-up.md'],
+        notes: 'Runs `claude --resume <id>` in cck\'s terminal: the session keeps its context, model and name, and the args of its first run do not apply again, so the permission mode is the user\'s default unless you pass one after `--`. This session becomes its starter. Refused when the session runs (use SendMessage), runs outside cck, or its folder is gone. Waits up to 15 s for claude to start. Needs the terminal token, like dispatch start. A copy (--fork) runs in the folder of the session it copies, so it takes no --cwd or --worktree. cck tells it above the spec that it is a copy with one task. A long conversation makes each turn of the copy cost more than a new session with a short spec.',
+        examples: [
+          'claude-code-kanban dispatch resume --name api-worker --spec-file follow-up.md -- --permission-mode auto',
+          'claude-code-kanban dispatch resume --fork --name fix-login --spec-file fix.md -- --permission-mode auto',
+        ],
         run: runDispatchResumeCli,
       },
       list: {
@@ -710,7 +719,7 @@ function printNounHelp(noun) {
 
 function printLeafHelp(entry) {
   console.log(`${entry.summary}\n`);
-  console.log(`Usage: ${entry.usage}`);
+  console.log(`Usage: ${[].concat(entry.usage).join('\n       ')}`);
   const flags = { ...entry.flags, '--help, -h': 'Show this help' };
   const pad = Math.max(...Object.keys(flags).map(f => f.length));
   console.log('\nFlags:');
@@ -739,8 +748,12 @@ function getArgValue(args, name) {
   return args[idx + 1] && !args[idx + 1].startsWith('--') ? args[idx + 1] : null;
 }
 
+function hasFlag(args, name) {
+  return args.some((a) => a === `--${name}` || a.startsWith(`--${name}=`));
+}
+
 function flagLacksValue(args, name) {
-  return args.some((a) => a === `--${name}` || a.startsWith(`--${name}=`)) && !getArgValue(args, name);
+  return hasFlag(args, name) && !getArgValue(args, name);
 }
 
 // The hub runs one cck per config dir, each on its own port, so 3541 can be another dir's board.
@@ -2058,6 +2071,14 @@ function flagSpec(entry) {
   return { names, valueFlags };
 }
 
+const NO_TASK_LIST = 'No task list id: pass --task-list <id> outside a Claude Code session';
+
+// null without the flag, undefined when it names no list and there is no session to take one from.
+function taskListArg(args) {
+  if (!hasFlag(args, 'task-list')) return null;
+  return getArgValue(args, 'task-list') || process.env.CLAUDE_CODE_TASK_LIST_ID || process.env.CLAUDE_CODE_SESSION_ID || undefined;
+}
+
 async function runDispatchStartCli(argv) {
   const { args, claudeArgs } = splitClaudeArgs(argv);
   const token = readTerminalToken();
@@ -2068,7 +2089,7 @@ async function runDispatchStartCli(argv) {
     printLeafHelp(COMMANDS.dispatch.verbs.start);
     return 1;
   }
-  const hasGroup = args.some(a => a === '--group' || a.startsWith('--group='));
+  const hasGroup = hasFlag(args, 'group');
   const group = hasGroup ? getArgValue(args, 'group') || '' : null;
   if (hasGroup && !group.trim()) return usageError(COMMANDS.dispatch.verbs.start, '--group needs a group name, path or id');
   const child = args.includes('--child');
@@ -2076,12 +2097,8 @@ async function runDispatchStartCli(argv) {
   const parent = process.env.CLAUDE_CODE_SESSION_ID || null;
   if (child && !parent) return usageError(COMMANDS.dispatch.verbs.start, '--child runs only inside a Claude Code session; pass --group <g>');
   const worktree = args.includes('--worktree') ? getArgValue(args, 'worktree') || true : false;
-  const hasTaskList = args.some(a => a === '--task-list' || a.startsWith('--task-list='));
-  const ownList = process.env.CLAUDE_CODE_TASK_LIST_ID || process.env.CLAUDE_CODE_SESSION_ID;
-  const taskList = hasTaskList ? getArgValue(args, 'task-list') || ownList || null : null;
-  if (hasTaskList && !taskList) {
-    return usageError(COMMANDS.dispatch.verbs.start, 'No task list id: pass --task-list <id> outside a Claude Code session');
-  }
+  const taskList = taskListArg(args);
+  if (taskList === undefined) return usageError(COMMANDS.dispatch.verbs.start, NO_TASK_LIST);
   const body = {
     cwd: canonicalDir(getArgValue(args, 'cwd') || '.'),
     spec,
@@ -2186,10 +2203,13 @@ async function runDispatchStoppedCli(args) {
   return 0;
 }
 
-async function runDispatchResumeCli(args) {
+async function runDispatchResumeCli(argv) {
+  const { args, claudeArgs } = splitClaudeArgs(argv);
+  if (args.includes('--fork')) return runDispatchForkCli(args, claudeArgs);
   const entry = COMMANDS.dispatch.verbs.resume;
   const name = getArgValue(args, 'name');
-  const id = positionals(args, ['--name', '--spec', '--spec-file'])[0];
+  const id = positionals(args, flagSpec(entry).valueFlags)[0];
+  if (hasFlag(args, 'task-list')) return usageError(entry, '--task-list needs --fork.');
   if (!id && !name) {
     printLeafHelp(entry);
     return 1;
@@ -2212,11 +2232,41 @@ async function runDispatchResumeCli(args) {
       if (!match) return 1;
       session = match.session;
     }
-    const body = { spec: spec || undefined, parent: process.env.CLAUDE_CODE_SESSION_ID || null };
+    const body = { spec: spec || undefined, claudeArgs, parent: process.env.CLAUDE_CODE_SESSION_ID || null };
     const out = await cliPostJson(`/api/dispatch/${session}/resume`, body, 'Dispatch resume', { 'x-terminal-token': token });
     if (!out) return 1;
     if (args.includes('--json')) console.log(JSON.stringify(out, null, 2));
     else console.log(`Resumed session ${out.session}${out.name ? ` (${out.name})` : ''} in ${out.cwd}${out.prompted ? '' : '; it is idle, no message was sent'}`);
+    return 0;
+  } catch (e) { reportCliError(e); return 1; }
+}
+
+async function runDispatchForkCli(args, claudeArgs) {
+  const entry = COMMANDS.dispatch.verbs.resume;
+  if (hasFlag(args, 'cwd') || hasFlag(args, 'worktree')) return usageError(entry, 'A copy runs in the folder of the session it copies: --fork takes no --cwd or --worktree.');
+  const own = process.env.CLAUDE_CODE_SESSION_ID || null;
+  const id = positionals(args, [...flagSpec(entry).valueFlags, '--task-list'])[0] || own;
+  if (!id) return usageError(entry, '--fork needs a session id outside a Claude Code session.');
+  let spec;
+  try { spec = textArg(args, 'spec'); } catch (e) { console.error(e.message); return 1; }
+  if (!spec?.trim()) return usageError(entry, '--fork needs --spec or --spec-file: what the copy must do.');
+  if (flagLacksValue(args, 'name')) return usageError(entry, '--name needs a name for the copy.');
+  const taskList = taskListArg(args);
+  if (taskList === undefined) return usageError(entry, NO_TASK_LIST);
+  const token = readTerminalToken();
+  if (!token) return 1;
+  try {
+    let session = id;
+    if (!UUID_RE.test(id)) {
+      const match = await resolveSessionByIdOrPrefix(id);
+      if (!match) return 1;
+      session = match.id;
+    }
+    const body = { spec, name: getArgValue(args, 'name'), taskList, claudeArgs, parent: own };
+    const out = await cliPostJson(`/api/dispatch/${session}/fork`, body, 'Dispatch fork', { 'x-terminal-token': token });
+    if (!out) return 1;
+    if (args.includes('--json')) console.log(JSON.stringify(out, null, 2));
+    else console.log(`Started session ${out.session}${out.name ? ` (${out.name})` : ''} in ${out.cwd}, a copy of ${out.forkOf}`);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }

@@ -3551,13 +3551,17 @@ app.get('/vendor/xterm/:file', (req, res) => {
 
 // #region DISPATCH
 const dispatched = createDispatchedStore(jsonFile(DISPATCHED_FILE));
-// Forks started from the board's Fork menu: same shape, no dispatch semantics.
+// Forks started on the board or with `dispatch resume --fork`: same shape, no dispatch semantics.
 const forks = createDispatchedStore(jsonFile(FORKS_FILE));
 
 const linkedDocs = createLinkedDocStore(jsonFile(LINKED_DOCS_FILE));
 
-const nestStoreOf = (id) => (dispatched.get(id) ? dispatched : forks.get(id) ? forks : null);
-const nestOf = (id) => nestStoreOf(id)?.get(id);
+// A dispatched fork is in both stores: its fork entry holds the place, its dispatch entry the starter.
+const nestStoreOf = (id) => (forks.get(id) ? forks : dispatched.get(id) ? dispatched : null);
+const nestOf = (id) => {
+  const entry = nestStoreOf(id)?.get(id);
+  return entry && { parent: entry.parent, child: entry.child };
+};
 
 // The ancestors and descendants of the page's sessions along nest links, not their siblings.
 function withNestRelatives(page, all) {
@@ -3598,7 +3602,7 @@ function withDispatchMarker(sessions) {
     return {
       ...s,
       ...(marker ? { dispatched: { parent: marker.parent, child: marker.child } } : {}),
-      nest: { parent: nest.parent, child: nest.child },
+      nest,
     };
   });
 }
@@ -3649,21 +3653,53 @@ app.post('/api/dispatch/:id/child', (req, res) => {
   res.json({ session: req.params.id, child });
 });
 
+const FORK_SUFFIX = '-fork';
+
+// A session title can hold characters that a session name cannot.
+function forkName(title) {
+  const base = (title || '').replace(/[^A-Za-z0-9 ._-]+/g, ' ').replace(/^[^A-Za-z0-9]+/, '').slice(0, 80 - FORK_SUFFIX.length).trim();
+  return base ? base + FORK_SUFFIX : null;
+}
+
+const sessionName = (id) => dispatched.get(id)?.name || loadSessionMetadata()[id]?.customTitle || null;
+const canResume = (id) => id !== kanbot.ptyId && !kanbot.isOwnSession(id) && !panes.shellPane(id);
+
+// Claude tells a copy made during a tool call that the call was interrupted and its outcome is
+// unknown. For a session that copies itself that call is the fork, and the copy would fork again.
+const forkPrompt = (id, peerName, spec) => `You are a copy of session ${id}${peerName ? `, whose SendMessage name is "${peerName}"` : ''}, started with \`dispatch resume --fork\` for the one task below. The original goes on with everything else. If the last command in this conversation shows as interrupted, the original still runs it: do not run it again.\n\n${spec}`;
+
+// A copy of a session, running or not, with the spec as its next message. The terminal records
+// the fork (onFork), which nests it under its origin.
+app.post('/api/dispatch/:id/fork', terminalRoute(async (req, res) => {
+  if (!terminal.authorized(req.get('x-terminal-token'))) return res.status(401).json({ error: 'invalid terminal token' });
+  const id = req.params.id;
+  if (!isUUID(id)) return res.status(400).json({ error: 'invalid session id' });
+  const { spec, name, taskList, parent, claudeArgs } = req.body || {};
+  if (typeof spec !== 'string' || !spec.trim()) return res.status(400).json({ error: 'spec is required' });
+  if (parent != null && !(typeof parent === 'string' && isUUID(parent))) return res.status(400).json({ error: 'invalid parent' });
+  if (!canResume(id)) return res.status(400).json({ error: 'not a session that can fork' });
+  const started = await terminal.startNew({
+    forkOf: id, name: name || forkName(sessionName(id)), taskList, prompt: forkPrompt(id, liveEntry(id)?.name, spec.trim()), extraArgs: claudeArgs,
+  });
+  if (started.error) return res.status(started.status).json({ error: started.error });
+  dispatched.record(started.id, { parent, cwd: started.cwd, name: started.name, taskList });
+  broadcast({ type: 'dispatch-update' });
+  res.status(201).json({ session: started.id, forkOf: id, name: started.name, cwd: started.cwd });
+}));
+
 // `claude --resume <id>` in the terminal for a session that is not running, with the spec, when
 // there is one, as its next prompt. The caller becomes the session's starter.
 app.post('/api/dispatch/:id/resume', terminalRoute(async (req, res) => {
   if (!terminal.authorized(req.get('x-terminal-token'))) return res.status(401).json({ error: 'invalid terminal token' });
   const id = req.params.id;
   if (!isUUID(id)) return res.status(400).json({ error: 'invalid session id' });
-  const { spec, parent } = req.body || {};
+  const { spec, parent, claudeArgs } = req.body || {};
   if (spec != null && typeof spec !== 'string') return res.status(400).json({ error: 'spec must be text' });
   if (parent != null && !(typeof parent === 'string' && isUUID(parent))) return res.status(400).json({ error: 'invalid parent' });
-  if (id === kanbot.ptyId || kanbot.isOwnSession(id) || panes.shellPane(id)) {
-    return res.status(400).json({ error: 'not a session that can resume' });
-  }
+  if (!canResume(id)) return res.status(400).json({ error: 'not a session that can resume' });
   const marker = dispatched.get(id);
-  const name = marker?.name || loadSessionMetadata()[id]?.customTitle || null;
-  const started = await terminal.startResume(id, { prompt: spec, taskList: marker?.taskList });
+  const name = sessionName(id);
+  const started = await terminal.startResume(id, { prompt: spec, taskList: marker?.taskList, extraArgs: claudeArgs });
   if (started.error) return res.status(started.status).json({ error: started.error });
   // A board fork keeps its place under its origin, which only the forks store holds.
   if (dispatched.get(id) || !forks.get(id)) dispatched.adopt(id, { parent, cwd: started.cwd, name });
@@ -3677,7 +3713,10 @@ const STOPPED_LIMIT_MAX = 500;
 app.get('/api/dispatch', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const parent = typeof req.query.parent === 'string' && req.query.parent ? req.query.parent : null;
-  if (req.query.stopped == null) return res.json({ running: dispatched.running(terminal.isRunning, { parent }) });
+  if (req.query.stopped == null) {
+    const running = dispatched.running(terminal.isRunning, { parent });
+    return res.json({ running: running.map((r) => ({ ...r, nest: nestOf(r.session) })) });
+  }
   const since = Number(req.query.since);
   const limit = Number(req.query.limit);
   res.json(dispatched.stopped(terminal.runsClaude, {
