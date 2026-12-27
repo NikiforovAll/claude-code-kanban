@@ -204,6 +204,7 @@ function setSessionDismissed(id, dismissed) {
   if (dismissed) sgSweepTransient();
   renderSessions();
   renderActivityChip();
+  refreshInboxCount();
   return true;
 }
 
@@ -374,11 +375,15 @@ async function fetchSessions(includeTasks = true, focusId = currentSessionId) {
         project,
         nest: zenProject ? 1 : null,
         filter: sessionFilter === 'active' ? 'active' : null,
+        inbox: 1,
       },
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     sessionsHasMore = res.headers.get('X-Has-More') === 'true';
-    const newSessions = await res.json();
+    const body = await res.json();
+    // A server started before an update knows no `inbox` and answers with the plain list.
+    const [newSessions, inboxList] = Array.isArray(body) ? [body, []] : [body.sessions, body.inbox];
+    setInboxCountList(inboxList);
     // A list from another server scope would make every session it adds look newly active.
     if (listScope !== lastListScope) prevActiveSessionIds = null;
     lastListScope = listScope;
@@ -2278,6 +2283,7 @@ function showPinnedSessions(added) {
   const known = new Set(sessions.map((s) => s.id));
   if (added.some((id) => !known.has(id))) fetchSessions(false);
   else renderSessions();
+  refreshInboxCount();
   updatePinBtnsState();
 }
 
@@ -2325,6 +2331,7 @@ function setSessionPinState(sessionId, state) {
   if (state === 'sticky' && sessionId === currentSessionId) deferredPinPlacement.add(sessionId);
   sendPinChange(sessionId);
   renderSessions();
+  refreshInboxCount();
   updatePinBtnsState();
 }
 
@@ -15210,6 +15217,8 @@ function inboxState(s) {
   return s.running ? 'idle' : 'closed';
 }
 
+const inInbox = (s) => !dismissedSessionIds.has(s.id) || isAnyPinned(s.id);
+
 // [session id, reply id] pairs, oldest first.
 const inboxSnoozes = () => new Map(readStoredList(INBOX_SNOOZED_KEY));
 
@@ -15227,22 +15236,25 @@ function toggleInboxSnooze() {
     return;
   }
   row.snoozedReply = snooze ? row.reply.id : undefined;
+  refreshInboxCount();
   ibPicked = true;
   ibSelectedId = next.id;
   renderInbox();
 }
 
-function inboxRow(s) {
+// What the waiting rule reads, for the dialog's rows and the count on its button.
+const inboxRuleRow = (s, snoozes) => ({ id: s.id, state: inboxState(s), snoozedReply: snoozes.get(s.id) });
+
+function inboxRow(s, snoozes) {
   const projectKey = sessionProjectKey(s);
   return {
-    id: s.id,
+    ...inboxRuleRow(s, snoozes),
     session: s,
     name: sessionDisplayName(s),
     projectKey,
     project: projectKey ? pathBasename(projectKey) : 'No project',
     worktree: s.worktree && s.project ? pathBasename(s.project) : '',
     branch: s.gitBranch ?? '',
-    state: inboxState(s),
     at: Date.parse(s.modifiedAt) || 0,
   };
 }
@@ -15259,24 +15271,85 @@ async function openInbox({ returnFocus } = {}) {
   renderInbox();
   document.getElementById('inbox-modal').classList.add('visible');
   input.focus();
+  if (await loadInboxRows(token)) return;
+  document.getElementById('inbox-list').innerHTML = '<div class="sp-empty">Could not load the sessions</div>';
+}
+
+// False only when the session list did not load; the rows are then as they were.
+async function loadInboxRows(token) {
+  const countListBefore = ibCountList;
   const list = await getJson('/api/sessions', null, { query: { filter: 'active', limit: 'all' } });
-  if (token !== ibOpenToken) return;
-  if (!list) {
-    document.getElementById('inbox-list').innerHTML = '<div class="sp-empty">Could not load the sessions</div>';
-    return;
-  }
+  if (token !== ibOpenToken) return true;
+  if (!list) return false;
   const snoozes = inboxSnoozes();
-  ibRows = list
-    .filter((s) => !dismissedSessionIds.has(s.id) || isAnyPinned(s.id))
-    .map((s) => ({ ...inboxRow(s), snoozedReply: snoozes.get(s.id) }));
+  ibRows = list.filter(inInbox).map((s) => inboxRow(s, snoozes));
   renderInbox();
   for (let i = 0; i < ibRows.length; i += INBOX_BATCH) {
     const batch = ibRows.slice(i, i + INBOX_BATCH);
     const found = await getJson('/api/inbox', {}, { query: { ids: batch.map((r) => r.id).join(',') } });
-    if (token !== ibOpenToken) return;
-    for (const row of batch) Object.assign(row, found[row.id]);
+    if (token !== ibOpenToken) return true;
+    for (const row of batch) {
+      Object.assign(row, found[row.id]);
+      if (found[row.id]) ibReplies.set(row.id, { at: row.session.modifiedAt, reply: row.reply ?? null });
+    }
     renderInbox();
   }
+  // The count matches the dialog at once, unless the sidebar got a newer list meanwhile.
+  if (ibCountList === countListBefore) setInboxCountList(list);
+  else refreshInboxCount();
+  return true;
+}
+
+// The count on the Inbox button: the Inbox's own rows and waiting rule, over the rows that come with
+// each session list. It asks for a last reply only when the session rests and changed since its last
+// answer, so a session that writes its transcript is never read.
+let ibCountList = [];
+const ibReplies = new Map();
+let ibCounting = false;
+
+function setInboxCountList(list) {
+  ibCountList = list;
+  const ids = new Set(list.map((s) => s.id));
+  for (const id of ibReplies.keys()) if (!ids.has(id)) ibReplies.delete(id);
+  refreshInboxCount();
+}
+
+function inboxCountRows() {
+  const snoozes = inboxSnoozes();
+  return ibCountList
+    .filter((s) => (s.active || isAnyPinned(s.id)) && inInbox(s))
+    .map((s) => {
+      const known = ibReplies.get(s.id);
+      // An undefined reply is not known yet; null is a session with none.
+      const reply = known?.at === s.modifiedAt ? known.reply : undefined;
+      return { ...inboxRuleRow(s, snoozes), at: s.modifiedAt, reply };
+    });
+}
+
+async function refreshInboxCount() {
+  if (ibCounting) return;
+  ibCounting = true;
+  try {
+    while (true) {
+      const rows = inboxCountRows();
+      const ask = rows.filter((r) => r.reply === undefined && inbox.rests(r)).slice(0, INBOX_BATCH);
+      const found =
+        ask.length && !skipOffScreen()
+          ? await getJson('/api/inbox', null, { query: { ids: ask.map((r) => r.id).join(','), lite: 1 } })
+          : null;
+      if (!found) return renderInboxCount(inbox.countMarks(rows).need);
+      for (const { id, at } of ask) ibReplies.set(id, { at, reply: found[id]?.reply ?? null });
+    }
+  } finally {
+    ibCounting = false;
+  }
+}
+
+function renderInboxCount(n) {
+  const badge = document.getElementById('inbox-badge');
+  badge.hidden = !n;
+  badge.textContent = n > 9 ? '9+' : n;
+  document.getElementById('inbox-btn').setAttribute('aria-label', `Session Inbox${n ? `, ${n} waiting for you` : ''}`);
 }
 
 function closeInbox({ refocus = true } = {}) {
@@ -21622,6 +21695,7 @@ async function loadTerminals() {
   syncShowCard();
   pushTerminalClaims();
   renderActivityChip();
+  refreshInboxCount();
   return list;
 }
 
@@ -21653,6 +21727,7 @@ function setRunningTerminals(ids, awaitingTrust = [], programStatus = {}) {
   if (ids.some((id) => !sessions.some((s) => s.id === id))) fetchSessions(false).catch(() => {});
   else renderSessionViews();
   renderActivityChip();
+  refreshInboxCount();
 }
 
 // Once per page: a program asked for status reports and none came, so the reply was lost.

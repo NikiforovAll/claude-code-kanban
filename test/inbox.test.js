@@ -109,6 +109,18 @@ describe('readLastExchange', () => {
     assert.equal(r.reply.line, 'Ship it?');
   });
 
+  it('stops at the reply when only that is asked for', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'inbox-'));
+    const file = path.join(dir, 's.jsonl');
+    try {
+      writeFileSync(file, `${[user('Go'), said('Ship it?')].map((r) => JSON.stringify(r)).join('\n')}\n`);
+      const { reply, prompt } = await readLastExchange(file, { replyOnly: true });
+      assert.deepEqual([reply.kind, prompt], ['ask', undefined]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('gives nulls for a transcript with no exchange', async () => {
     assert.deepEqual(await last({ type: 'mode' }), { reply: null, prompt: null });
   });

@@ -842,10 +842,10 @@ function taskDirBeats(candMtime, candCount, curMtime, curCount) {
 
 // A promise from loadFn is cached as is, so concurrent callers share one read, and a newer
 // mtime starts no second read while it is pending: full-transcript scans stream for seconds.
-function cachedByMtime(cache, cacheKey, filePath, loadFn, fallback, maxEntries) {
+function cachedByMtime(cache, cacheKey, filePath, loadFn, fallback, maxEntries, ttl = MESSAGE_CACHE_TTL) {
   try {
     const cached = cache.get(cacheKey);
-    if (cached && (cached.pending || Date.now() - cached.ts < MESSAGE_CACHE_TTL)) return cached.data;
+    if (cached && (cached.pending || Date.now() - cached.ts < ttl)) return cached.data;
     const st = statSync(filePath);
     if (cached && cached.mtime === st.mtimeMs) {
       cached.ts = Date.now();
@@ -1239,6 +1239,12 @@ function buildSessionObject(id, meta, overrides = {}) {
 // #endregion
 
 // #region SESSION_ROUTES
+// What `inboxState` in public/app.js reads, plus the time that tells the page to ask for the reply again.
+function inboxCountRow(s) {
+  const { id, active, modifiedAt, running, unread, hasWaitingForUser, hasRecentLog, hasRunningAgents } = s;
+  return { id, active, modifiedAt, running, unread, hasWaitingForUser, hasRecentLog, hasRunningAgents };
+}
+
 // API: List all sessions
 app.get('/api/sessions', async (req, res) => {
   // Prevent browser caching
@@ -1651,7 +1657,12 @@ app.get('/api/sessions', async (req, res) => {
       s.autoCompact = autoCompactByProject.get(s.project);
     }
 
-    res.json(withDispatchMarker(sessions));
+    const list = withDispatchMarker(sessions);
+    // `inbox=1` adds the rows the Inbox lists, before the project, recent and page limits, so the
+    // sidebar's request also feeds the count on the Inbox button. `include` rows are not Inbox rows.
+    res.json(req.query.inbox === '1'
+      ? { sessions: list, inbox: unfiltered.filter(s => s.active || pins[s.id]).map(inboxCountRow) }
+      : list);
     startPrewarm();
   } catch (error) {
     console.error('Error listing sessions:', error);
@@ -1682,9 +1693,12 @@ app.get('/api/sessions/search', (req, res) => {
 });
 
 // The Inbox dialog's last reply and prompt per session. The page asks in batches of INBOX_BATCH.
+// `lite=1` (the count on the Inbox button) gets only what the waiting rule reads. The page asks for
+// a session once per change, so a cached answer is checked against the file each time (ttl 0).
 const INBOX_BATCH = 50;
 // An Inbox with more rows than the cache holds would read every transcript again on each open.
-const INBOX_CACHE_MAX = 2000;
+// A session can have two entries: the full one and the lite one.
+const INBOX_CACHE_MAX = 4000;
 const inboxCache = new Map();
 app.get('/api/inbox', asyncRoute(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -1692,9 +1706,14 @@ app.get('/api/inbox', asyncRoute(async (req, res) => {
   if (ids.length > INBOX_BATCH) return res.status(400).json({ error: `At most ${INBOX_BATCH} ids` });
   const metadata = loadSessionMetadata();
   const none = { reply: null, prompt: null };
+  const lite = req.query.lite === '1';
   const found = await Promise.all(ids.map(async (id) => {
     const file = Object.hasOwn(metadata, id) ? metadata[id].jsonlPath : null;
-    return [id, file ? await cachedByMtime(inboxCache, file, file, () => readLastExchange(file), none, INBOX_CACHE_MAX) : none];
+    const key = lite ? `${file}:lite` : file;
+    const last = file
+      ? await cachedByMtime(inboxCache, key, file, () => readLastExchange(file, { replyOnly: lite }), none, INBOX_CACHE_MAX, 0)
+      : none;
+    return [id, lite ? { reply: last.reply && { id: last.reply.id, kind: last.reply.kind } } : last];
   }));
   res.json(Object.fromEntries(found));
 }));

@@ -12,7 +12,8 @@ const inbox = (() => {
 
   // A question counts only while the session rests: a working one has moved on, and an unread one
   // is new to the user whatever it says.
-  const restsOnAsk = (row) => (row.state === 'idle' || row.state === 'closed') && row.reply?.kind === 'ask';
+  const rests = (row) => row.state === 'idle' || row.state === 'closed';
+  const restsOnAsk = (row) => rests(row) && row.reply?.kind === 'ask';
 
   function markOf(row) {
     return restsOnAsk(row) && !isSnoozed(row) ? 'need' : row.state;
@@ -74,7 +75,7 @@ const inbox = (() => {
       .sort((a, b) => b.at - a.at);
   }
 
-  return { markOf, canSnooze, isSnoozed, groupRows, matchRows, countMarks, projectsOf };
+  return { rests, markOf, canSnooze, isSnoozed, groupRows, matchRows, countMarks, projectsOf };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = inbox;

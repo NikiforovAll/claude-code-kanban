@@ -185,6 +185,7 @@ function makePage(local = {}) {
     showToast: (msg, kind) => ctx.toasts.push([msg, kind]),
     fetchSessions: () => ctx.fetched++,
     renderSessions: () => ctx.rendered++,
+    refreshInboxCount: () => {},
     updatePinBtnsState: () => {},
     api: async (url, opts = {}) => {
       if (url === '/api/session/pins') return json({ pins: server.pins });

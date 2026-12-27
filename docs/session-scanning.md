@@ -40,7 +40,7 @@ These run only when an API request is served (no background timer).
 | `worktrees.resolve(dir)` | `createWorktreeStore` | hits saved to `.cck/worktrees.json`, pruned by the retention sweep; misses in memory, capped at 500 | `lib/worktrees.js` |
 | Task-map scan | `sessionToTaskListCache` | `TASK_MAP_SCAN_TTL = 5000` ms | `server.js:271` |
 | `readRecentMessages()` / session info | `messageCache` (keyed by mtime) | invalidates on file mtime change | `server.js:382` |
-| `readLastExchange()` (`lib/inbox.js`: last reply, whether it waits for the user, last prompt; `GET /api/inbox`) | `inboxCache` via `cachedByMtime` | file mtime. Runs only when the Inbox dialog opens, never for the session list. Async reads backward from the end in chunks of 256 KB, doubling to 4 MB, until it has both, at most 24 MB | `server.js` |
+| `readLastExchange()` (`lib/inbox.js`: last reply, whether it waits for the user, last prompt; `GET /api/inbox`) | `inboxCache` via `cachedByMtime` | file mtime. Runs when the Inbox dialog opens and for the count on its button (see [Inbox count](#inbox-count)), never inside the session list. The route passes a TTL of 0, so each request checks the mtime. Async reads backward from the end in chunks of 256 KB, doubling to 4 MB, until it has both, at most 24 MB | `server.js` |
 | `updateLoopInfo()` (ScheduleWakeup / Cron* scan) | `loopInfoStateByPath` (per-path incremental state) | warmed by `projectsWatcher` events; request path is O(1) on hit | `lib/parsers.js` + `server.js` |
 | `extractAgentResultFromTranscript()` (subagent response) | saved on the agent record; a miss latches `resultUnavailable = RESULT_SCAN` | once per stopped agent and `RESULT_SCAN` value; workflow subagents retry until found | `lib/parsers.js` + `server.js` |
 | `extractModelFromTranscript()` + `readSubagentMeta()` (subagent model, when the plugin's start record has none) | `model` (exact id) or `modelAlias` saved on the agent record; a stopped agent with no id latches `modelUnavailable = MODEL_SCAN` | live agents retry each poll; once per stopped agent and `MODEL_SCAN` value | `lib/parsers.js` + `server.js` |
@@ -163,6 +163,12 @@ Recent Claude Code releases auto-create a single-member **self-team** per sessio
 | SSE heartbeat | 30 s | keep-alive on `/api/events` |
 
 No timer enumerates projects or sessions.
+
+### Inbox count
+
+The count on the Inbox button adds no timer and no list request. The sidebar's own `GET /api/sessions` sends `inbox=1`, and the server then answers `{sessions, inbox}` in place of the plain array. `inbox` holds the active and pinned rows from the same build, taken before the project, recent and page limits (`inboxCountRow`, eight fields per row, about 200 bytes), so the sidebar's filters do not change the count.
+
+The page keeps the last reply's id and kind per session with the `modifiedAt` it was read at (`ibReplies`). It asks `GET /api/inbox?lite=1` only for a session that rests (idle or closed) and has another `modifiedAt` than its answer, up to 50 in one request and one request at a time. The read stops at the last reply (`replyOnly`) and does not go back to the prompt, so it is usually one 256 KB chunk; it has its own `inboxCache` entry. So a page load asks once per 50 sessions, a finished turn asks for one session, and a session that is working is never read. A resting session whose transcript Claude Code touches is asked for again. Off screen it asks nothing and catches up on return.
 
 ### 5. Client-side polling
 

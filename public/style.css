@@ -578,7 +578,10 @@ body::before {
 }
 
 .section-header-label {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: 12px;
   font-weight: 500;
 }
@@ -596,6 +599,10 @@ body::before {
   color: var(--accent-text);
 }
 
+.filter-summary:empty {
+  display: none;
+}
+
 .section-header-actions {
   flex: 0 0 auto;
   display: flex;
@@ -608,6 +615,7 @@ body::before {
    Compounded with .icon-btn because that rule is declared later in this file and would
    otherwise win on size, border, and colour. */
 .icon-btn.section-btn {
+  position: relative;
   width: 26px;
   height: 26px;
   padding: 0;
@@ -631,6 +639,23 @@ body::before {
   width: 15px;
   height: 15px;
   stroke-width: 1.75;
+}
+
+.section-btn-count {
+  position: absolute;
+  top: -5px;
+  right: -6px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--accent-text);
+  color: var(--bg-surface);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
 }
 
 /* Ember only while something is actually filtered — at rest the funnel is just chrome. */
