@@ -10,12 +10,20 @@ const inbox = (() => {
     { id: 'old', title: 'No work for over a week' },
   ];
 
+  // A reply sent from the Inbox answers the last reply on file until the session writes a new one.
+  const isSent = (row) =>
+    row.sent !== undefined &&
+    (rests(row) || row.state === 'unread') &&
+    row.reply !== undefined &&
+    (row.reply?.id ?? null) === row.sent;
+
   // A question counts only while the session rests: a working one has moved on, and an unread one
   // is new to the user whatever it says.
   const rests = (row) => row.state === 'idle' || row.state === 'closed';
-  const restsOnAsk = (row) => rests(row) && row.reply?.kind === 'ask';
+  const restsOnAsk = (row) => rests(row) && row.reply?.kind === 'ask' && !isSent(row);
 
   function markOf(row) {
+    if (isSent(row)) return 'work';
     return restsOnAsk(row) && !isSnoozed(row) ? 'need' : row.state;
   }
 
@@ -61,6 +69,12 @@ const inbox = (() => {
     return counts;
   }
 
+  // The next session that waits, below the given one first. Null when none does.
+  function nextWaiting(rows, id) {
+    const at = rows.findIndex((r) => r.id === id);
+    return [...rows.slice(at + 1), ...rows.slice(0, Math.max(at, 0))].find((r) => markOf(r) === 'need') ?? null;
+  }
+
   // Newest work first.
   function projectsOf(rows, now) {
     const byKey = new Map();
@@ -75,7 +89,7 @@ const inbox = (() => {
       .sort((a, b) => b.at - a.at);
   }
 
-  return { rests, markOf, canSnooze, isSnoozed, groupRows, matchRows, countMarks, projectsOf };
+  return { rests, isSent, nextWaiting, markOf, canSnooze, isSnoozed, groupRows, matchRows, countMarks, projectsOf };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = inbox;

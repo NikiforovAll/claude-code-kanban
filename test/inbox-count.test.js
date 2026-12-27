@@ -41,9 +41,9 @@ function makePage(kinds) {
       return Object.fromEntries(ids.map((id) => [id, { reply: kinds[id] ? { id: `${id}-${kinds[id]}`, kind: kinds[id] } : null }]));
     },
   };
-  const line = (name) => new RegExp(`^const ${name} = .*$`, 'm').exec(src)[0];
+  const line = (name) => new RegExp(`^const ${name} = [\\s\\S]*?;$`, 'm').exec(src)[0];
   vm.runInNewContext(
-    ['const INBOX_BATCH = 50; let ibCountList = []; const ibReplies = new Map(); let ibCounting = false;', line('inInbox'), line('inboxRuleRow')]
+    ['const INBOX_BATCH = 50; let ibCountList = []; const ibReplies = new Map(); let ibCounting = false; var ibSent = new Map(); const INBOX_SENT_MS = 60000;', line('inInbox'), line('inboxRuleRow')]
       .concat(['setInboxCountList', 'inboxCountRows', 'refreshInboxCount'].map(fn))
       .join('\n'),
     ctx,
@@ -92,6 +92,21 @@ describe('inbox count', () => {
     page.refreshInboxCount();
     assert.equal(page.shown, 1);
     assert.equal(page.asked.length, 1);
+  });
+
+  it('does not count a reply just answered from the Inbox', async () => {
+    const page = makePage({ a: 'ask', b: 'ask' });
+    page.setInboxCountList([row('a'), row('b')]);
+    await settle();
+    page.ibSent.set('a', { reply: 'a-ask', at: Date.now() });
+    page.refreshInboxCount();
+    assert.equal(page.shown, 1);
+    page.setInboxCountList([row('a', 'idle', '2'), row('b')]);
+    await settle();
+    assert.equal(page.shown, 1);
+    page.ibSent.get('a').at -= 61000;
+    page.setInboxCountList([row('a', 'idle', '2'), row('b')]);
+    assert.equal(page.shown, 2);
   });
 
   it('follows a pin and an unpin', async () => {

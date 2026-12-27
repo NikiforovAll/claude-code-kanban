@@ -289,6 +289,37 @@ describe('edit before run', { concurrency: true }, () => {
     t.shutdown();
   });
 
+  it('submits a reply only to an empty prompt box, one at a time', async () => {
+    const live = [];
+    const { t, pty } = service(live);
+    await t.startNew({ id: A, cwd: os.tmpdir(), edit: true });
+    const p = pty.spawned[0];
+    p.emit('prompt> ');
+    live.push({ sessionId: A, pid: 4242, startedAt: Date.now() });
+    await until(() => t.paste(A, 'one'));
+    const rule = '─'.repeat(20);
+    const show = (text) => p.emit(`\x1b[2J\x1b[H${rule}\r\n❯ ${text}\r\n${rule}`);
+    const before = p.written.length;
+    const sent = () => p.written.slice(before);
+
+    p.emit('\x1b[2J\x1b[HDo you want to proceed?');
+    assert.equal(await t.submitReply(A, 'no'), 'dialog');
+    show('my draft');
+    assert.equal(await t.submitReply(A, 'no'), 'draft');
+    assert.deepEqual(sent(), []);
+    assert.equal(t.paste(A, ' and more'), true);
+    const joined = t.submitReply(A, 'no');
+    show('my draft and more');
+    assert.equal(await joined, 'draft');
+
+    show('');
+    assert.deepEqual(await Promise.all([t.submitReply(A, 'two\nlines\x1b[201~'), t.submitReply(A, 'three')]), ['sent', 'sent']);
+    await until(() => sent().length === 5);
+    assert.deepEqual(sent().slice(1), ['\x1b[200~two\rlines[201~\x1b[201~', '\r', '\x1b[200~three\x1b[201~', '\r']);
+    assert.equal(await t.submitReply('00000000-0000-4000-8000-000000000000', 'x'), 'ended');
+    t.shutdown();
+  });
+
   it('takes a paste when the conversation on screen says trust', async () => {
     const live = [];
     const { t, pty } = service(live);

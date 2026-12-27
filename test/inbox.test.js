@@ -4,7 +4,7 @@ const { mkdtempSync, writeFileSync, rmSync } = require('fs');
 const os = require('os');
 const path = require('path');
 const { readLastExchange, replySummary } = require('../lib/inbox');
-const { markOf, canSnooze, isSnoozed, countMarks, groupRows, matchRows, projectsOf } = require('../public/inbox');
+const { markOf, canSnooze, isSnoozed, isSent, nextWaiting, countMarks, groupRows, matchRows, projectsOf } = require('../public/inbox');
 
 const user = (content, extra) => ({ type: 'user', message: { role: 'user', content }, ...extra });
 const said = (text, extra) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] }, ...extra });
@@ -168,5 +168,28 @@ describe('inbox groups', () => {
     assert.deepEqual(names('login docs'), ['Search']);
     assert.deepEqual([names('index'), names('ship')], [[], []]);
     assert.deepEqual(projectsOf(rows, now).map((p) => [p.name, p.quiet]), [['docs', false], ['shop', false]]);
+  });
+});
+
+describe('a reply sent from the Inbox', () => {
+  const asked = { id: 'a', state: 'idle', reply: { id: 'r1', kind: 'ask' } };
+
+  it('puts the session under Working until it writes a new reply', () => {
+    assert.equal(markOf({ ...asked, sent: 'r1' }), 'work');
+    assert.equal(markOf({ ...asked, state: 'unread', sent: 'r1' }), 'work');
+    assert.equal(markOf({ ...asked, sent: 'r1', reply: { id: 'r2', kind: 'ask' } }), 'need');
+    assert.equal(markOf({ ...asked, state: 'need', sent: 'r1' }), 'need');
+    assert.equal(canSnooze({ ...asked, sent: 'r1' }), false);
+    assert.equal(isSent({ ...asked, sent: null, reply: null }), true);
+    assert.equal(isSent({ ...asked, sent: null, reply: undefined }), false);
+    assert.equal(isSent(asked), false);
+  });
+
+  it('gives the next waiting session, below first', () => {
+    const row = (id, state) => ({ id, state });
+    const rows = [row('a', 'need'), row('b', 'need'), row('c', 'work'), row('d', 'need')];
+    assert.equal(nextWaiting(rows, 'b').id, 'd');
+    assert.equal(nextWaiting(rows, 'd').id, 'a');
+    assert.equal(nextWaiting([row('a', 'need'), row('c', 'work')], 'a'), null);
   });
 });

@@ -10503,13 +10503,16 @@ select.form-input option:checked {
   gap: 6px;
 }
 
-.ib-updated {
+:is(.ib-updated, .ib-note) {
   color: var(--text-muted);
   font-size: 12px;
+}
+
+.ib-updated {
   white-space: nowrap;
 }
 
-.ib-updated.failed {
+:is(.ib-updated, .ib-note).failed {
   color: color-mix(in srgb, var(--danger) 80%, var(--text-primary));
 }
 
@@ -10912,6 +10915,48 @@ select.form-input option:checked {
   border-top: 1px solid var(--border);
 }
 
+.ib-answer:not([hidden]) {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px 0;
+  border-top: 1px solid var(--border);
+}
+
+.ib-answer label,
+.ib-answer-hint {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.ib-answer textarea.form-input {
+  field-sizing: content;
+  width: 100%;
+  min-height: 56px;
+  max-height: 30vh;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.ib-note {
+  padding: 8px 16px 0;
+}
+
+/* One top border for the block under the message, whichever part comes first. */
+.ib-answer[hidden] + .ib-note:not([hidden]) {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+:is(.ib-answer, .ib-note):not([hidden]) ~ .ib-actions {
+  border-top: 0;
+}
+
+.ib-actions .btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .ib-actions {
   display: flex;
   flex-direction: row-reverse;
@@ -10925,7 +10970,7 @@ select.form-input option:checked {
   border-top: 1px solid var(--border);
 }
 
-:is(#inbox-open-hint, #inbox-snooze-hint):not([hidden]) {
+:is(#inbox-open-hint, #inbox-reply-hint, #inbox-snooze-hint):not([hidden]) {
   display: contents;
 }
 
@@ -10964,6 +11009,7 @@ select.form-input option:checked {
 
   .ib-detail,
   #inbox-list-resize,
+  #inbox-reply-hint:not([hidden]),
   .ib-legend > span:has(> .ib-dot:is(.idle, .closed)) {
     display: none;
   }

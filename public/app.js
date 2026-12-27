@@ -15042,8 +15042,9 @@ function onVimiumEscape(modalId, input, onEscape) {
   document.addEventListener('mouseup', () => {
     pointerDown = false;
   });
-  input.addEventListener('blur', () => {
-    if (!pointerDown && modal.classList.contains('visible') && document.hasFocus()) onEscape();
+  input.addEventListener('blur', (e) => {
+    if (pointerDown || modal.contains(e.relatedTarget)) return;
+    if (modal.classList.contains('visible') && document.hasFocus()) onEscape();
   });
 }
 
@@ -15248,7 +15249,12 @@ function toggleInboxSnooze() {
 }
 
 // What the waiting rule reads, for the dialog's rows and the count on its button.
-const inboxRuleRow = (s, snoozes) => ({ id: s.id, state: inboxState(s), snoozedReply: snoozes.get(s.id) });
+const inboxRuleRow = (s, snoozes) => ({
+  id: s.id,
+  state: inboxState(s),
+  snoozedReply: snoozes.get(s.id),
+  sent: ibSent.get(s.id)?.reply,
+});
 
 function inboxRow(s, snoozes) {
   const projectKey = sessionProjectKey(s);
@@ -15273,6 +15279,8 @@ async function openInbox({ returnFocus } = {}) {
   ibSelectedId = null;
   ibPicked = false;
   ibLoadedAt = 0;
+  ibDrafts.clear();
+  ibReplyErrors.clear();
   input.value = '';
   renderInbox();
   document.getElementById('inbox-modal').classList.add('visible');
@@ -15358,12 +15366,8 @@ function keepInboxPlace(ids) {
 
 function renderInboxInPlace() {
   const places = ['inbox-list', 'inbox-rail'].map((id) => document.getElementById(id)).map((el) => [el, el.scrollTop]);
-  const said = document.querySelector('#inbox-detail .ib-scroll');
-  const before = ibSelectedId;
-  const saidTop = said?.scrollTop;
   renderInbox();
   for (const [el, top] of places) el.scrollTop = top;
-  if (said && ibSelectedId === before) document.querySelector('#inbox-detail .ib-scroll').scrollTop = saidTop;
 }
 
 // The count on the Inbox button: the Inbox's own rows and waiting rule, over the rows that come with
@@ -15372,11 +15376,16 @@ function renderInboxInPlace() {
 let ibCountList = [];
 const ibReplies = new Map();
 let ibCounting = false;
+// The replies just sent, by session: { reply, text, at }, where reply is the id of the answered one. The
+// session list can lag behind the send, so for this long the answered reply does not wait again.
+const INBOX_SENT_MS = 60 * 1000;
+const ibSent = new Map();
 
 function setInboxCountList(list) {
   ibCountList = list;
   const ids = new Set(list.map((s) => s.id));
   for (const id of ibReplies.keys()) if (!ids.has(id)) ibReplies.delete(id);
+  for (const [id, { at }] of ibSent) if (Date.now() - at > INBOX_SENT_MS) ibSent.delete(id);
   refreshInboxCount();
 }
 
@@ -15456,7 +15465,8 @@ function ibMarksHtml(marks) {
 
 function ibRowHtml(row, groupId, hits) {
   const mark = inbox.markOf(row);
-  const said = groupId === 'work' && row.prompt ? `You asked: ${row.prompt}` : (row.reply?.line ?? row.prompt ?? '');
+  const prompt = inboxPrompt(row);
+  const said = groupId === 'work' && prompt ? `You asked: ${prompt}` : (row.reply?.line ?? prompt ?? '');
   const text = [
     inbox.isSnoozed(row) && 'Snoozed',
     hits.worktree && `worktree ${highlightHits(row.worktree, hits.worktree)}`,
@@ -15570,11 +15580,13 @@ function renderInboxDetail(row) {
   document.getElementById('inbox-open-hint').hidden = !row;
   hint.hidden = !row || !inbox.canSnooze(row);
   if (!hint.hidden) hint.querySelector('span').textContent = inbox.isSnoozed(row) ? 'wake' : 'snooze';
+  renderInboxReply(row);
   if (!row) {
     el.innerHTML = '';
     return;
   }
   const s = row.session;
+  const prompt = inboxPrompt(row);
   const pin = getSessionPinState(s.id);
   const mark = inbox.markOf(row);
   const ctx = getCtx(s);
@@ -15591,23 +15603,136 @@ function renderInboxDetail(row) {
     row.branch && `branch ${row.branch}`,
     pin !== 'none' && pin,
   ].filter(Boolean);
-  el.innerHTML = `<div class="ib-scroll">
-      <div class="ib-state">${ibDot(mark)}<b>${INBOX_STATES[mark]}</b>${inbox.isSnoozed(row) ? ' &middot; snoozed' : ''} &middot; last work ${formatDate(row.at)}</div>
+  el.innerHTML = `<div class="ib-state">${ibDot(mark)}<b>${INBOX_STATES[mark]}</b>${inbox.isSnoozed(row) ? ' &middot; snoozed' : ''} &middot; last work ${formatDate(row.at)}</div>
       <h2 class="ib-title">${escapeHtml(row.name)}</h2>
       <div class="ib-meta">${escapeHtml(meta.join(' · '))}</div>
       ${facts ? `<div class="ib-facts">${facts}</div>` : ''}
-      ${row.prompt ? `<div class="ib-label">Your last prompt</div><div class="ib-prompt">${escapeHtml(row.prompt)}</div>` : ''}
-      ${row.reply ? `<div class="ib-label">${row.reply.kind === 'ask' ? 'Claude asked' : 'Claude said last'}</div><div class="ib-reply rendered-md${mark === 'need' ? ' need' : ''}">${renderMarkdown(row.reply.text)}</div>` : ''}
-    </div>
-    <div class="ib-actions"><button type="button" tabindex="-1" class="btn btn-primary" data-open>Open session</button>${inbox.canSnooze(row) ? `<button type="button" tabindex="-1" class="btn btn-secondary" data-snooze title="Ctrl+S">${inbox.isSnoozed(row) ? 'Wake' : 'Snooze'}</button>` : ''}</div>`;
+      ${prompt ? `<div class="ib-label">Your last prompt</div><div class="ib-prompt">${escapeHtml(prompt)}</div>` : ''}
+      ${row.reply ? `<div class="ib-label">${row.reply.kind === 'ask' ? 'Claude asked' : 'Claude said last'}</div><div class="ib-reply rendered-md${mark === 'need' ? ' need' : ''}">${renderMarkdown(row.reply.text)}</div>` : ''}`;
+  if (ibDetailId !== row.id) el.scrollTop = 0;
+  ibDetailId = row.id;
   if (row.reply?.kind === 'ask') markInboxAsk(el.querySelector('.ib-reply'), row.reply.quote);
+}
+
+// Replies the user writes in the dialog: the unsent text, the failure and the request of each session.
+const ibDrafts = new Map();
+const ibReplyErrors = new Map();
+const ibSending = new Set();
+let ibDetailId = null;
+
+const inboxPrompt = (row) => (inbox.isSent(row) ? ibSent.get(row.id)?.text : null) ?? row.prompt;
+
+// Why the session takes no reply here, or ''. The server checks again, and it alone sees the prompt box.
+function inboxReplyBlock(row) {
+  if (!runningTerminals.has(row.id))
+    return row.session.running
+      ? 'This session runs outside the board, so you cannot reply here.'
+      : 'This session is closed. Open it to reply.';
+  if (row.state === 'need' || isWaitingSession(row.session)) return 'This session shows a prompt. Open it to answer.';
+  return '';
+}
+
+// The text box is one element for the life of the page, so a render never costs it the caret or the focus.
+function renderInboxReply(row) {
+  const box = document.getElementById('inbox-reply');
+  const field = document.getElementById('inbox-reply-text');
+  const note = document.getElementById('inbox-reply-note');
+  const actions = document.getElementById('inbox-actions');
+  const draft = ibDrafts.get(row?.id) ?? '';
+  const block = row ? inboxReplyBlock(row) : '';
+  const sending = ibSending.has(row?.id);
+  const error = ibReplyErrors.get(row?.id);
+  // Text already written stays in view when the session stops taking replies.
+  const show = !!row && (!block || !!draft);
+  if (!show && document.activeElement === field) document.getElementById('inbox-input').focus();
+  box.hidden = !show;
+  document.getElementById('inbox-reply-hint').hidden = !show;
+  if (field.value !== draft) field.value = draft;
+  field.readOnly = sending;
+  note.hidden = !row || !(error || block || sending);
+  note.textContent = sending ? 'Sending…' : error || block;
+  note.classList.toggle('failed', !sending && !!error);
+  const send = show
+    ? `<button type="button" tabindex="-1" class="btn btn-primary" data-send${block || sending || !draft.trim() ? ' disabled' : ''}>Send</button>`
+    : '';
+  const snooze =
+    row && inbox.canSnooze(row)
+      ? `<button type="button" tabindex="-1" class="btn btn-secondary" data-snooze title="Ctrl+S">${inbox.isSnoozed(row) ? 'Wake' : 'Snooze'}</button>`
+      : '';
+  actions.hidden = !row;
+  actions.innerHTML = `${send}<button type="button" tabindex="-1" class="btn btn-${show ? 'secondary' : 'primary'}" data-open>Open session</button>${snooze}`;
+}
+
+const selectedInboxRow = () => ibShown.find((r) => r.id === ibSelectedId);
+
+function focusInboxReply() {
+  const field = document.getElementById('inbox-reply-text');
+  // The narrow layout hides the whole panel.
+  if (field.offsetParent) field.focus();
+  else document.getElementById('inbox-input').focus();
+}
+
+async function sendInboxReply() {
+  const row = selectedInboxRow();
+  const text = (ibDrafts.get(row?.id) ?? '').trim();
+  if (!text || ibSending.has(row.id) || inboxReplyBlock(row)) return;
+  const { id } = row;
+  const token = ibOpenToken;
+  const reply = row.reply?.id ?? null;
+  ibSending.add(id);
+  ibReplyErrors.delete(id);
+  renderInboxReply(row);
+  const { error } = await newSessionPost(
+    `/api/terminal/paste/${encodeURIComponent(id)}`,
+    { text, submit: true, onlyIfEmpty: true },
+    'Reply failed',
+  );
+  ibSending.delete(id);
+  if (!error) {
+    ibSent.set(id, { reply, text, at: Date.now() });
+    refreshInboxCount();
+  }
+  if (token !== ibOpenToken) {
+    if (error)
+      showToast(`Reply not sent: ${error}`, 'error', { label: 'Copy', onClick: () => copyText(text, 'text') }, text);
+    return;
+  }
+  if (error) {
+    ibReplyErrors.set(id, error);
+    return renderInboxReply(selectedInboxRow());
+  }
+  ibDrafts.delete(id);
+  const wasSelected = ibSelectedId === id;
+  const next = wasSelected && inbox.nextWaiting(ibShown, id);
+  // A refresh during the request made new rows.
+  const sentRow = ibRows?.find((r) => r.id === id);
+  if (sentRow) sentRow.sent = reply;
+  ibPicked = true;
+  if (next) ibSelectedId = next.id;
+  renderInboxInPlace();
+  if (next) document.getElementById(`ib-${next.id}`)?.scrollIntoView({ block: 'nearest' });
 }
 
 const INBOX_PAGE = 8;
 
+// Keys in the reply box. True when the key is done; the list's keys never act from here.
+function inboxReplyKey(e) {
+  if (e.isComposing || e.keyCode === 229) return false;
+  if (e.key === 'Escape' || e.key === 'Tab') document.getElementById('inbox-input').focus();
+  else if (matchKey(e, 'Enter', 'NumpadEnter')) sendInboxReply();
+  else return comboIs(e, 'ctrl+s');
+  return true;
+}
+
 function initInbox() {
   const modal = document.getElementById('inbox-modal');
   const input = document.getElementById('inbox-input');
+  const reply = document.getElementById('inbox-reply-text');
+  reply.addEventListener('input', () => {
+    ibDrafts.set(ibSelectedId, reply.value);
+    ibReplyErrors.delete(ibSelectedId);
+    renderInboxReply(selectedInboxRow());
+  });
   input.addEventListener('input', () => {
     ibPicked = false;
     renderInbox();
@@ -15619,7 +15744,11 @@ function initInbox() {
   });
   // On the dialog, not the input: a click in the reply, to select text, moves the focus there.
   modal.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeInbox();
+    if (comboIs(e, 'alt+r')) {
+      if (!e.repeat) refreshInbox();
+    } else if (e.target === reply) {
+      if (!inboxReplyKey(e)) return;
+    } else if (e.key === 'Escape') closeInbox();
     else if (matchKey(e, 'ArrowDown') || comboIs(e, 'ctrl+n', 'ctrl+shift+n')) moveInbox(1);
     else if (matchKey(e, 'ArrowUp') || comboIs(e, 'ctrl+p')) moveInbox(-1);
     else if (matchKey(e, 'PageDown')) moveInbox(INBOX_PAGE);
@@ -15631,9 +15760,7 @@ function initInbox() {
       if (!e.target.closest('button, a')) openInboxSession(ibSelectedId);
       else return;
     } else if (comboIs(e, 'ctrl+s')) toggleInboxSnooze();
-    else if (comboIs(e, 'alt+r')) {
-      if (!e.repeat) refreshInbox();
-    } else if (e.key === 'Tab') input.focus();
+    else if (e.key === 'Tab') focusInboxReply();
     else {
       if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) input.focus();
       return;
@@ -15642,9 +15769,9 @@ function initInbox() {
     e.stopPropagation();
   });
   document.getElementById('inbox-refresh').addEventListener('click', refreshInbox);
-  // Clicks outside the reply keep the focus in the filter.
+  // Clicks on the rest of the dialog keep the focus where it is.
   modal.addEventListener('mousedown', (e) => {
-    if (e.target !== input && !e.target.closest('.ib-scroll')) e.preventDefault();
+    if (e.target !== input && !e.target.closest('.ib-scroll, .ib-answer')) e.preventDefault();
   });
   const list = document.getElementById('inbox-list');
   list.addEventListener('click', (e) => {
@@ -15658,8 +15785,9 @@ function initInbox() {
     const key = inbox.projectsOf(ibRows ?? [], Date.now())[idx]?.key ?? null;
     setInboxProject(key === ibProject ? null : key);
   });
-  document.getElementById('inbox-detail').addEventListener('click', (e) => {
-    if (e.target.closest('[data-open]')) openInboxSession(ibSelectedId);
+  document.getElementById('inbox-actions').addEventListener('click', (e) => {
+    if (e.target.closest('[data-send]')) sendInboxReply();
+    else if (e.target.closest('[data-open]')) openInboxSession(ibSelectedId);
     else if (e.target.closest('[data-snooze]')) toggleInboxSnooze();
   });
   makeModalResizable('inbox-modal', _modalEl('inbox-modal'));
@@ -15673,9 +15801,8 @@ function initInbox() {
       store.removeItem(panelWidthKey(id));
     });
   }
-  onVimiumEscape('inbox-modal', input, () => {
-    if (!modal.contains(document.activeElement)) closeInbox();
-  });
+  onVimiumEscape('inbox-modal', input, closeInbox);
+  onVimiumEscape('inbox-modal', reply, () => input.focus());
 }
 //#endregion
 
@@ -21764,6 +21891,7 @@ async function loadTerminals() {
   rememberTerminalIds(list);
   syncShowCard();
   pushTerminalClaims();
+  if (ibRows) renderInboxReply(selectedInboxRow());
   renderActivityChip();
   refreshInboxCount();
   return list;
@@ -21794,6 +21922,7 @@ function setRunningTerminals(ids, awaitingTrust = [], programStatus = {}) {
   forgetEndedTerminals();
   syncShowCard();
   pushTerminalClaims();
+  if (ibRows) renderInboxReply(selectedInboxRow());
   if (ids.some((id) => !sessions.some((s) => s.id === id))) fetchSessions(false).catch(() => {});
   else renderSessionViews();
   renderActivityChip();
@@ -22184,7 +22313,7 @@ async function newSessionPost(url, body, failure) {
     if (res.ok) return out;
     return { error: res.status === 401 ? STALE_TOKEN_MSG : out.error || `${failure} (${res.status})` };
   } catch (e) {
-    return { error: e.message };
+    return { error: e instanceof TypeError ? 'The board did not answer' : e.message };
   }
 }
 

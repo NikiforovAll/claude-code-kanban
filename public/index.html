@@ -1102,12 +1102,21 @@
       </div>
       <div class="ib-body">
         <nav id="inbox-rail" class="ib-rail" aria-label="Projects"></nav>
-        <aside id="inbox-detail" class="ib-detail" tabindex="-1"></aside>
+        <aside class="ib-detail" tabindex="-1">
+          <div id="inbox-detail" class="ib-scroll"></div>
+          <div id="inbox-reply" class="ib-answer" hidden>
+            <label for="inbox-reply-text">Your reply</label>
+            <textarea id="inbox-reply-text" class="form-input" rows="2" placeholder="Reply to this session..." aria-describedby="inbox-reply-note" data-bwignore data-1p-ignore data-lpignore="true"></textarea>
+            <div class="ib-answer-hint"><kbd>Enter</kbd> send &middot; <kbd>Shift</kbd>+<kbd>Enter</kbd> new line &middot; <kbd>Esc</kbd> back to the list</div>
+          </div>
+          <div id="inbox-reply-note" class="ib-note" role="status" hidden></div>
+          <div id="inbox-actions" class="ib-actions"></div>
+        </aside>
         <div id="inbox-list" class="ib-list" role="listbox" aria-label="Sessions"></div>
         <div id="inbox-rail-resize" class="panel-resize-handle" title="Drag to resize · double-click to reset"></div>
         <div id="inbox-list-resize" class="panel-resize-handle" title="Drag to resize · double-click to reset"></div>
       </div>
-      <div class="sp-hint ib-foot"><kbd>&uarr;</kbd><kbd>&darr;</kbd> session &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd> project &middot; <span id="inbox-open-hint"><kbd>Enter</kbd> open &middot; </span><span id="inbox-snooze-hint"><kbd>Ctrl</kbd><kbd>S</kbd> <span></span> &middot; </span><kbd>Alt</kbd><kbd>R</kbd> refresh &middot; <kbd>Esc</kbd> close <span id="inbox-count" class="ib-count"></span></div>
+      <div class="sp-hint ib-foot"><kbd>&uarr;</kbd><kbd>&darr;</kbd> session &middot; <kbd>&larr;</kbd><kbd>&rarr;</kbd> project &middot; <span id="inbox-open-hint"><kbd>Enter</kbd> open &middot; </span><span id="inbox-reply-hint"><kbd>Tab</kbd> reply &middot; </span><span id="inbox-snooze-hint"><kbd>Ctrl</kbd><kbd>S</kbd> <span></span> &middot; </span><kbd>Alt</kbd><kbd>R</kbd> refresh &middot; <kbd>Esc</kbd> close <span id="inbox-count" class="ib-count"></span></div>
     </div>
   </div>
 

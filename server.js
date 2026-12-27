@@ -3418,15 +3418,27 @@ app.post('/api/terminal/launched/:id', (req, res) => {
   res.status(204).end();
 });
 
+const REPLY_REFUSED = {
+  dialog: 'The session shows a dialog or a menu',
+  draft: 'This session has unsent text',
+  ended: 'Claude no longer runs in this terminal',
+};
+
 // The hub's session.paste action: text into a session's input box, with Enter when `submit`.
 // claude queues a prompt sent while it works. Refused (409) only on a dialog, where the keys would answer it:
 // the screen check misses a permission prompt with no "Enter to confirm", so the waiting marker is checked too.
+// The Inbox sends `onlyIfEmpty`: its reply is a prompt of its own, so text left in the box refuses it too.
 app.post('/api/terminal/paste/:id', terminalRoute(async (req, res) => {
   if (!terminal.authorized(req.get('x-terminal-token'))) return res.status(401).json({ error: 'invalid terminal token' });
-  const { text, submit } = req.body || {};
+  const { text, submit, onlyIfEmpty } = req.body || {};
   if (typeof text !== 'string' || !text.trim()) return res.status(400).json({ error: 'text is required' });
   const id = req.params.id;
   if (!terminal.isRunning(id)) return res.status(404).json({ error: 'no running terminal for this session' });
+  if (onlyIfEmpty) {
+    const result = isWaitingOnUser(id) ? 'dialog' : await terminal.submitReply(id, text);
+    if (result !== 'sent') return res.status(409).json({ error: REPLY_REFUSED[result], reason: result });
+    return res.status(204).end();
+  }
   if (isWaitingOnUser(id) || !(await terminal.paste(id, text, submit === true))) {
     return res.status(409).json({ error: 'the session shows a dialog' });
   }

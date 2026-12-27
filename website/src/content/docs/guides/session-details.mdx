@@ -150,9 +150,17 @@ To put a question aside, press <kbd>Ctrl+S</kbd> or click **Snooze**. The sessio
 
 Drag the bottom-right corner to resize the Inbox, or the line between two columns to change their widths. Double-click either one to reset it. The board keeps the sizes.
 
+### Reply from the Inbox
+
+A session that runs in a board terminal has a reply box under Claude's last message. Press <kbd>Tab</kbd> to go to it, type your answer and press <kbd>Enter</kbd> to send it. <kbd>Shift+Enter</kbd> starts a new line, and <kbd>Esc</kbd> goes back to the list. After you send, the session moves to **Working now** and the Inbox selects the next session that waits for you. A session that works takes the reply too: Claude Code queues it.
+
+Each session keeps its own unsent reply until you close the Inbox.
+
+The Inbox shows only **Open session**, and says why, when the session runs outside the board, is closed, or shows a permission prompt or a question. It also refuses to send when the session's own prompt box has text that you did not send. Your reply and that text both stay. A window too narrow for the middle column has no reply box.
+
 ### Refresh the Inbox
 
-The list is a snapshot, and the header shows when it was loaded. Press <kbd>Alt+R</kbd> or click the refresh button to load the sessions and their last messages again. Your selection, filter and scroll position stay. If the load fails, the old list stays and the header says so.
+The list is a snapshot, and the header shows when it was loaded. Press <kbd>Alt+R</kbd> or click the refresh button to load the sessions and their last messages again. Your selection, filter, scroll position and unsent replies stay. If the load fails, the old list stays and the header says so.
 
 ## Choose the editor
 
