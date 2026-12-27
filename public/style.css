@@ -10496,6 +10496,27 @@ select.form-input option:checked {
   display: flex;
 }
 
+.ib-refresh {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.ib-updated {
+  color: var(--text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.ib-updated.failed {
+  color: color-mix(in srgb, var(--danger) 80%, var(--text-primary));
+}
+
+.ib-refresh .icon-btn[aria-busy='true'] {
+  opacity: 0.5;
+}
+
 .ib-legend {
   flex: none;
   margin-left: auto;

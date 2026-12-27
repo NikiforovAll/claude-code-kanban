@@ -15188,7 +15188,7 @@ function initProjectPicker() {
 //#endregion
 
 //#region INBOX
-// A snapshot of the active and pinned sessions, taken on open. The last reply and prompt of each come
+// A snapshot of the active and pinned sessions, taken on open and on Refresh. The last reply and prompt of each come
 // after the list, in batches, because the server reads them from the transcripts.
 const INBOX_BATCH = 50;
 const INBOX_STATES = {
@@ -15207,6 +15207,11 @@ let ibSelectedId = null;
 let ibPicked = false;
 let ibReturnFocus = null;
 let ibOpenToken = 0;
+let ibLoading = false;
+let ibLoadedAt = 0;
+let ibLoadError = '';
+let ibAgeTimer = null;
+const INBOX_AGE_MS = 30 * 1000;
 const INBOX_SNOOZED_KEY = 'inbox-snoozed';
 const INBOX_SNOOZED_MAX = 300;
 
@@ -15267,37 +15272,98 @@ async function openInbox({ returnFocus } = {}) {
   ibProject = null;
   ibSelectedId = null;
   ibPicked = false;
+  ibLoadedAt = 0;
   input.value = '';
   renderInbox();
   document.getElementById('inbox-modal').classList.add('visible');
   input.focus();
-  if (await loadInboxRows(token)) return;
-  document.getElementById('inbox-list').innerHTML = '<div class="sp-empty">Could not load the sessions</div>';
+  clearInterval(ibAgeTimer);
+  ibAgeTimer = setInterval(renderInboxAge, INBOX_AGE_MS);
+  await runInboxLoad(token);
+  if (token === ibOpenToken && !ibRows)
+    document.getElementById('inbox-list').innerHTML = '<div class="sp-empty">Could not load the sessions</div>';
 }
 
-// False only when the session list did not load; the rows are then as they were.
+async function refreshInbox() {
+  if (!ibLoading) await runInboxLoad(ibOpenToken);
+}
+
+async function runInboxLoad(token) {
+  ibLoading = true;
+  ibLoadError = '';
+  renderInboxAge();
+  const error = await loadInboxRows(token);
+  if (token !== ibOpenToken) return;
+  ibLoading = false;
+  ibLoadError = error;
+  renderInboxAge();
+}
+
+function renderInboxAge() {
+  const el = document.getElementById('inbox-updated');
+  const age = ibLoadedAt ? `Updated ${formatDate(ibLoadedAt)}` : '';
+  el.textContent = ibLoading ? 'Loading…' : [ibLoadError, age].filter(Boolean).join(' · ');
+  el.classList.toggle('failed', !!ibLoadError);
+  document.getElementById('inbox-refresh').setAttribute('aria-busy', String(ibLoading));
+}
+
+// Returns what failed, or ''. Rows that did not load again stay as they were.
 async function loadInboxRows(token) {
   const countListBefore = ibCountList;
+  const again = !!ibRows;
   const list = await getJson('/api/sessions', null, { query: { filter: 'active', limit: 'all' } });
-  if (token !== ibOpenToken) return true;
-  if (!list) return false;
+  if (token !== ibOpenToken) return '';
+  if (!list) return 'Could not refresh';
   const snoozes = inboxSnoozes();
-  ibRows = list.filter(inInbox).map((s) => inboxRow(s, snoozes));
-  renderInbox();
-  for (let i = 0; i < ibRows.length; i += INBOX_BATCH) {
-    const batch = ibRows.slice(i, i + INBOX_BATCH);
-    const found = await getJson('/api/inbox', {}, { query: { ids: batch.map((r) => r.id).join(',') } });
-    if (token !== ibOpenToken) return true;
+  const old = new Map(ibRows?.map((r) => [r.id, r]));
+  const rows = list.filter(inInbox).map((s) => {
+    const was = old.get(s.id);
+    return { ...inboxRow(s, snoozes), reply: was?.reply, prompt: was?.prompt };
+  });
+  if (again) keepInboxPlace(new Set(rows.map((r) => r.id)));
+  ibRows = rows;
+  // A refresh draws once more at the end, so the rows do not move with each batch.
+  const draw = again ? renderInboxInPlace : renderInbox;
+  draw();
+  let failed = '';
+  for (let i = 0; i < rows.length; i += INBOX_BATCH) {
+    const batch = rows.slice(i, i + INBOX_BATCH);
+    const found = await getJson('/api/inbox', null, { query: { ids: batch.map((r) => r.id).join(',') } });
+    if (token !== ibOpenToken) return '';
+    if (!found) failed = 'Could not load all last messages';
     for (const row of batch) {
+      if (!found?.[row.id]) continue;
       Object.assign(row, found[row.id]);
-      if (found[row.id]) ibReplies.set(row.id, { at: row.session.modifiedAt, reply: row.reply ?? null });
+      ibReplies.set(row.id, { at: row.session.modifiedAt, reply: row.reply ?? null });
     }
-    renderInbox();
+    if (!again) draw();
   }
+  if (again) draw();
+  if (!failed) ibLoadedAt = Date.now();
   // The count matches the dialog at once, unless the sidebar got a newer list meanwhile.
   if (ibCountList === countListBefore) setInboxCountList(list);
   else refreshInboxCount();
-  return true;
+  return failed;
+}
+
+// Pins the selection for a refresh. A selected session that is gone hands it to the row below, else above.
+function keepInboxPlace(ids) {
+  const at = ibShown.findIndex((r) => r.id === ibSelectedId);
+  if (at < 0) return;
+  const next = [...ibShown.slice(at), ...ibShown.slice(0, at).reverse()].find((r) => ids.has(r.id));
+  if (!next) return;
+  ibPicked = true;
+  ibSelectedId = next.id;
+}
+
+function renderInboxInPlace() {
+  const places = ['inbox-list', 'inbox-rail'].map((id) => document.getElementById(id)).map((el) => [el, el.scrollTop]);
+  const said = document.querySelector('#inbox-detail .ib-scroll');
+  const before = ibSelectedId;
+  const saidTop = said?.scrollTop;
+  renderInbox();
+  for (const [el, top] of places) el.scrollTop = top;
+  if (said && ibSelectedId === before) document.querySelector('#inbox-detail .ib-scroll').scrollTop = saidTop;
 }
 
 // The count on the Inbox button: the Inbox's own rows and waiting rule, over the rows that come with
@@ -15354,6 +15420,7 @@ function renderInboxCount(n) {
 
 function closeInbox({ refocus = true } = {}) {
   ibOpenToken++;
+  clearInterval(ibAgeTimer);
   ibRows = null;
   hideModalOverlay('inbox-modal');
   if (refocus) returnFocusTo(ibReturnFocus);
@@ -15564,7 +15631,9 @@ function initInbox() {
       if (!e.target.closest('button, a')) openInboxSession(ibSelectedId);
       else return;
     } else if (comboIs(e, 'ctrl+s')) toggleInboxSnooze();
-    else if (e.key === 'Tab') input.focus();
+    else if (comboIs(e, 'alt+r')) {
+      if (!e.repeat) refreshInbox();
+    } else if (e.key === 'Tab') input.focus();
     else {
       if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) input.focus();
       return;
@@ -15572,6 +15641,7 @@ function initInbox() {
     e.preventDefault();
     e.stopPropagation();
   });
+  document.getElementById('inbox-refresh').addEventListener('click', refreshInbox);
   // Clicks outside the reply keep the focus in the filter.
   modal.addEventListener('mousedown', (e) => {
     if (e.target !== input && !e.target.closest('.ib-scroll')) e.preventDefault();
