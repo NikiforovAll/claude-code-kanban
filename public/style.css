@@ -578,7 +578,9 @@ body::before {
 }
 
 .section-header-label {
-  flex: 0 1 auto;
+  /* Gives up all its width before the buttons beside it start to narrow. */
+  flex: 0 1000 auto;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -604,7 +606,8 @@ body::before {
 }
 
 .section-header-actions {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -641,21 +644,19 @@ body::before {
   stroke-width: 1.75;
 }
 
+.icon-btn.section-btn:has(.section-btn-count:not([hidden])) {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: auto;
+  padding: 0 5px;
+  color: var(--accent-text);
+}
+
 .section-btn-count {
-  position: absolute;
-  top: -5px;
-  right: -6px;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 3px;
-  border-radius: 7px;
-  background: var(--accent-text);
-  color: var(--bg-surface);
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 600;
-  line-height: 14px;
-  text-align: center;
-  pointer-events: none;
+  line-height: 1;
 }
 
 /* Ember only while something is actually filtered — at rest the funnel is just chrome. */
