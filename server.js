@@ -3264,8 +3264,17 @@ app.get('/api/config', (_req, res) => {
   });
 });
 
+// The hub's settings dialog reads and sends `value` (dirSettings in hub-app.json), true for a shown
+// bar; the page's command sends `hidden`.
+app.get('/api/config/top-bar', (_req, res) => {
+  res.json({ value: !topBarHidden(openCckConfig().load()) });
+});
+
 app.post('/api/config/top-bar', (req, res) => {
-  res.json(saveTopBar(openCckConfig(), req.body?.hidden));
+  const { hidden, value } = req.body ?? {};
+  const saved = saveTopBar(openCckConfig(), typeof value === 'boolean' ? !value : hidden);
+  broadcast({ type: 'top-bar:changed', ...saved });
+  res.json(saved);
 });
 
 // #endregion

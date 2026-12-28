@@ -7,6 +7,7 @@ const vm = require('node:vm');
 const { topBarHidden, saveTopBar } = require('../lib/top-bar');
 const { stampedJsonFile } = require('../lib/stamped-json-file');
 const { writeJsonAtomic } = require('../lib/write-json-atomic');
+const { scratchConfigDir, startServer } = require('./helpers/server');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
 const fn = (name) => new RegExp(`^(?:async )?function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(src)[0];
@@ -125,5 +126,38 @@ describe('top bar config', () => {
     const c = configDir(t);
     for (const bad of [undefined, null, 'true', 1, {}]) assert.throws(() => c.save(bad), { status: 400 });
     assert.equal(fs.existsSync(c.file), false);
+  });
+});
+
+describe('top bar route', () => {
+  it('serves the command and the hub setting from one value, and tells the open boards', async (t) => {
+    const base = await startServer(t, scratchConfigDir());
+    const abort = new AbortController();
+    t.after(() => abort.abort());
+    const url = `${base}/api/config/top-bar`;
+    const get = async (u) => (await fetch(u)).json();
+    const post = (body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+    const events = (await fetch(`${base}/api/events`, { signal: abort.signal })).body.pipeThrough(new TextDecoderStream()).getReader();
+    let seen = '';
+    const waitEvent = async (hidden) => {
+      const want = JSON.stringify({ type: 'top-bar:changed', hidden });
+      while (!seen.includes(want)) {
+        const { value, done } = await events.read();
+        assert.equal(done, false);
+        seen += value;
+      }
+      seen = '';
+    };
+
+    assert.deepEqual(await get(url), { value: true });
+    assert.equal((await post({ value: false })).status, 200);
+    await waitEvent(true);
+    assert.deepEqual((await get(`${base}/api/config`)).topBar, { hidden: true });
+    assert.equal((await post({ hidden: false })).status, 200);
+    await waitEvent(false);
+    assert.deepEqual(await get(url), { value: true });
+    for (const bad of [{ value: 'false' }, { value: 0 }, {}]) assert.equal((await post(bad)).status, 400);
+    assert.deepEqual(await get(url), { value: true });
   });
 });

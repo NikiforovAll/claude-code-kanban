@@ -1,0 +1,34 @@
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+// A Windows watcher under an 8.3 short path crashes the server.
+const scratchConfigDir = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cck-server-')));
+
+// Starts the real server on a free port and gives its URL. The end of the test stops it and deletes `dir`.
+async function startServer(t, dir) {
+  const env = { ...process.env, CCK_TERMINALS_FILE: path.join(dir, 'terminals.json') };
+  for (const k of ['CCK_URL', 'CLAUDE_CONFIG_DIR', 'CLAUDE_HUB', 'HUB_URL', 'HUB_APP_SETTINGS', 'PORT']) delete env[k];
+  const child = spawn(process.execPath, [path.join(__dirname, '../../server.js'), '--port', '0', '--dir', dir], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  t.after(async () => {
+    const gone = once(child, 'exit');
+    child.kill();
+    await gone;
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  return new Promise((resolve, reject) => {
+    let out = '';
+    const onData = (d) => {
+      out += d;
+      const m = /http:\/\/localhost:(\d+)/.exec(out);
+      if (m) resolve(m[0]);
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.once('exit', () => reject(new Error(out)));
+  });
+}
+
+module.exports = { scratchConfigDir, startServer };

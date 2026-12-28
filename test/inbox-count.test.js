@@ -1,12 +1,10 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
-const { once } = require('node:events');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const inbox = require('../public/inbox');
+const { scratchConfigDir, startServer } = require('./helpers/server');
 
 const ROOT = path.join(__dirname, '..');
 const src = fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8');
@@ -169,10 +167,7 @@ describe('inbox count', () => {
 
 describe('inbox rows in the session list', () => {
   it('sends them before the filters, and a fresh lite reply', async (t) => {
-    // A Windows watcher under an 8.3 short path crashes the server.
-    const run = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cck-inbox-count-')));
-    const env = { ...process.env, CCK_TERMINALS_FILE: path.join(run, 'terminals.json') };
-    for (const k of ['CCK_URL', 'CLAUDE_CONFIG_DIR', 'CLAUDE_HUB', 'HUB_URL', 'HUB_APP_SETTINGS', 'PORT']) delete env[k];
+    const run = scratchConfigDir();
     const project = path.join(run, 'projects', 'demo');
     fs.mkdirSync(project, { recursive: true });
     const line = (type, content) => `${JSON.stringify({ type, uuid: `${type}-${content}`.slice(0, 40), cwd: run, timestamp: new Date().toISOString(), message: { role: type, content: [{ type: 'text', text: content }] } })}\n`;
@@ -180,24 +175,7 @@ describe('inbox rows in the session list', () => {
     const file = (id) => path.join(project, `${id}.jsonl`);
     for (const id of ids) fs.writeFileSync(file(id), line('user', 'x'.repeat(1200)) + line('assistant', 'All done.'));
 
-    const child = spawn(process.execPath, [path.join(ROOT, 'server.js'), '--port', '0', '--dir', run], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-    t.after(async () => {
-      const gone = once(child, 'exit');
-      child.kill();
-      await gone;
-      fs.rmSync(run, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    });
-    const base = await new Promise((resolve, reject) => {
-      let out = '';
-      const onData = (d) => {
-        out += d;
-        const m = /http:\/\/localhost:(\d+)/.exec(out);
-        if (m) resolve(m[0]);
-      };
-      child.stdout.on('data', onData);
-      child.stderr.on('data', onData);
-      child.once('exit', () => reject(new Error(out)));
-    });
+    const base = await startServer(t, run);
     const get = async (url) => (await fetch(base + url)).json();
 
     const body = await get('/api/sessions?filter=active&limit=1&project=/elsewhere&inbox=1');

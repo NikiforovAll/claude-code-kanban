@@ -12333,6 +12333,10 @@ function setupEventSource() {
         handleSessionPinEvent(data);
       }
 
+      if (data.type === 'top-bar:changed') {
+        setTopBarHidden(data.hidden);
+      }
+
       if (data.type === 'group:changed') {
         onGroupChanged(data);
       }
@@ -14169,6 +14173,7 @@ function loadSidebarState() {
 }
 
 function setTopBarHidden(hidden) {
+  if (sessionView.classList.contains('top-bar-hidden') === hidden) return;
   sessionView.classList.toggle('top-bar-hidden', hidden);
   if (!shellDrawerEl().hidden) placeShellDrawer(shellDrawer.frame.session);
 }
