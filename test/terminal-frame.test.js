@@ -592,3 +592,11 @@ describe('ending a terminal from the board', () => {
     assert.deepEqual(calls, ['detach', 'mode a false', 'sync', 'DELETE /api/terminals/a']);
   });
 });
+
+describe('the installed xterm', () => {
+  it('has the private method the frame calls to measure a font that loaded late', () => {
+    const frame = readFileSync(path.join(__dirname, '..', 'public', 'terminal-frame.js'), 'utf8');
+    assert.match(frame, /_charSizeService\?\.measure\(\)/);
+    assert.match(readFileSync(require.resolve('@xterm/xterm'), 'utf8'), /_charSizeService\.measure\(\)/);
+  });
+});

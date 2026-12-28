@@ -273,7 +273,13 @@
       if (!fit()) paintNow();
       doc.fonts
         ?.load(`${size}px ${term.options.fontFamily}`)
-        .then(repaint)
+        .then(() => {
+          // xterm measures the fallback font when it opens before this one loads, and measures again only
+          // on a resize, after fit() has counted the rows with the old height.
+          term._core?._charSizeService?.measure();
+          fit();
+          repaint();
+        })
         .catch(() => {});
     }
 
