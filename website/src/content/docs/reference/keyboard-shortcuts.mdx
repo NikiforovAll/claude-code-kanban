@@ -32,7 +32,7 @@ When the [embedded terminal](/claude-code-kanban/guides/embedded-terminal/) repl
 | Keys | Action |
 | --- | --- |
 | <kbd>Enter</kbd> or <kbd>Space</kbd> | Open or close the task detail panel for the selected card |
-| <kbd>D</kbd> | Delete the selected task, after you confirm |
+| <kbd>Ctrl+D</kbd> | Delete the selected task, after you confirm |
 | <kbd>E</kbd> | Expand the task detail panel to the center of the window, or restore it to the right side |
 | <kbd>N</kbd> | Open or close the scratchpad. In the sidebar, open the scratchpad of the item under the cursor. |
 | <kbd>Ctrl+E</kbd> | In a session scratchpad, set the session's emoji |
@@ -77,6 +77,18 @@ In the sidebar, <kbd>Esc</kbd> removes the keyboard cursor.
 
 The text size keys work only when a window with readable content is open, such as a message, a plan or a preview, or when a pane is on screen. They scale HTML pages too. They also accept <kbd>Ctrl+=</kbd>, <kbd>Ctrl+_</kbd> and the numeric keypad keys, and they work with the cursor in a field. On macOS, <kbd>Cmd</kbd> also works. With no such window open, the browser zooms the page as usual. When the terminal has focus, they change the terminal text size instead (see [Terminal](#terminal)).
 
+## Documents
+
+These keys scroll a Markdown or HTML file in a pane, a window with readable content such as a preview or a plan, and an HTML show card. A pane or a card needs focus: click in it first.
+
+| Keys | Action |
+| --- | --- |
+| <kbd>J</kbd> or <kbd>K</kbd> | Scroll down or up |
+| <kbd>D</kbd> or <kbd>U</kbd> | Scroll half a page down or up |
+| <kbd>G</kbd> or <kbd>Shift+G</kbd> | Go to the top or the bottom |
+
+Text fields keep these keys. An HTML page that listens for keys itself gets none of them, so its own shortcuts work as its author wrote them.
+
 ## Session
 
 These keys act on the session under the sidebar cursor, or on the open session.
@@ -93,7 +105,7 @@ These keys act on the session under the sidebar cursor, or on the open session.
 | <kbd>Ctrl+Shift+.</kbd> | Make the open session sticky, or remove sticky. It works when the terminal has focus. |
 | <kbd>Shift+F10</kbd> | In the sidebar, open the menu of the item under the cursor, to move it to a group or fork a session. On a group header it opens the group menu, and on the **Groups** label the menu that makes a group. The <kbd>Menu</kbd> key also works. |
 | <kbd>F2</kbd> | With the sidebar cursor on a group header, rename the group |
-| <kbd>Ctrl+D</kbd> | Dismiss the session. With the sidebar cursor on a group header, delete the group after you confirm. |
+| <kbd>Ctrl+D</kbd> | Dismiss the session. With a task card selected on the board, delete the task after you confirm. With the sidebar cursor on a group header, delete the group after you confirm. |
 | <kbd>Ctrl+Shift+L</kbd> | Show or hide the session log. It works when the terminal has focus. <kbd>Shift+L</kbd> also works outside the terminal. |
 | <kbd>Ctrl+Shift+M</kbd> | Open the last message in follow mode. If a waiting prompt is fresh, open that prompt. If the message detail is open, close it. It works when the terminal has focus. <kbd>Shift+M</kbd> also works outside the terminal. |
 

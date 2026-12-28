@@ -8201,7 +8201,7 @@ const SHORTCUT_TABS = [
         title: 'Board',
         rows: [
           { keys: ['Enter'], label: 'Toggle task detail panel' },
-          { keys: ['D'], label: 'Delete selected task' },
+          { keys: ['Ctrl', 'D'], combo: true, label: 'Delete selected task' },
           { keys: ['E'], label: 'Expand / restore task detail panel' },
           { keys: ['N'], label: 'Toggle scratchpad (in the sidebar: the item under the cursor)' },
           { keys: ['Ctrl', 'E'], combo: true, label: 'Set the session scratchpad emoji (in the scratchpad)' },
@@ -8248,6 +8248,9 @@ const SHORTCUT_TABS = [
             label: 'Zen mode (current session, or the group or project under the cursor)',
           },
           { keys: ['Ctrl', 'Shift', 'K'], combo: true, label: 'Show / hide Kanbot' },
+          { keys: ['J', 'K'], label: 'Scroll a document down / up (a pane or card needs focus)' },
+          { keys: ['D', 'U'], label: 'Scroll a document half a page down / up' },
+          { keys: ['G'], label: 'Top of a document (Shift+G: bottom)' },
           { keys: ['Ctrl', '+'], combo: true, label: 'Larger modal text' },
           { keys: ['Ctrl', '−'], combo: true, label: 'Smaller modal text' },
           { keys: ['Ctrl', '0'], combo: true, label: 'Reset modal text size' },
@@ -9539,6 +9542,13 @@ function contextSessionId() {
   return sessionsList.querySelector('.kb-selected')?.dataset.sessionId || currentSessionId;
 }
 
+// The board remembers a selected task while its card is not highlighted or not on screen.
+function taskSelectionShown() {
+  return (
+    focusZone === 'board' && !!selectedTaskId && !!document.querySelector('.task-card.selected')?.checkVisibility()
+  );
+}
+
 function dismissContextSession() {
   const sid = contextSessionId();
   if (sid) dismissSession(sid);
@@ -9585,15 +9595,20 @@ function topModalId() {
 }
 
 // Focus is on the dialog, a button or the page behind, not inside the text, so the browser finds no
-// scroll box for Page Up and Page Down.
+// scroll box for Page Up and Page Down. The letter keys have no native scroll, so they work there too.
 function pageTopModal(e) {
-  const overlay = document.getElementById(topModalId());
-  let box = overlay.querySelector('.modal-zoomable');
-  const scrolls = (el) => el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY);
-  while (box && box !== overlay && !scrolls(box)) box = box.parentElement;
-  if (!box || box === overlay || box.contains(e.target)) return false;
+  const box = scrollBoxOf(document.getElementById(topModalId()).querySelector('.modal-zoomable'), '.modal-overlay');
+  if (!box) return false;
+  if (scrollByKey(e, box)) return true;
+  if (!matchKey(e, 'PageDown', 'PageUp') || box.contains(e.target)) return false;
   box.scrollBy({ top: (e.key === 'PageDown' ? 1 : -1) * box.clientHeight * 0.9 });
   return true;
+}
+
+function scrollByKey(e, box) {
+  const step = scrollStep(ClaudeHub.comboOf(e));
+  if (step) box.scrollBy({ top: step(box), behavior: 'instant' });
+  return !!step;
 }
 
 document.addEventListener('keydown', (e) => {
@@ -9658,7 +9673,7 @@ document.addEventListener('keydown', (e) => {
       if (close) close();
       else document.getElementById(topId).classList.remove('visible');
       e.stopImmediatePropagation();
-    } else if (matchKey(e, 'PageDown', 'PageUp')) {
+    } else if (matchKey(e, 'PageDown', 'PageUp') || scrollStep(ClaudeHub.comboOf(e))) {
       if (pageTopModal(e)) e.preventDefault();
     } else if (e.key === '?' && document.getElementById('help-modal').classList.contains('visible')) {
       e.preventDefault();
@@ -9837,7 +9852,11 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Tab' && detailPanel.contains(e.target)) return;
   // A focused pane document keeps the arrow, page and space keys for scrolling.
   const inPane = paneViews.contains(e.target);
-  if (inPane && e.key !== 'Tab' && e.key !== 'Escape') return;
+  if (inPane && e.key !== 'Tab' && e.key !== 'Escape') {
+    const doc = e.target.closest('.pane-doc-body');
+    if (doc && !e.target.isContentEditable && scrollByKey(e, doc)) e.preventDefault();
+    return;
+  }
   if (e.key === 'Tab') {
     e.preventDefault();
     if (inPane) e.target.blur();
@@ -9916,12 +9935,6 @@ document.addEventListener('keydown', (e) => {
       return;
     }
 
-    if (matchKey(e, 'KeyD') && selectedTaskId) {
-      e.preventDefault();
-      deleteTask(selectedTaskId, selectedSessionId || currentSessionId);
-      return;
-    }
-
     if (matchKey(e, 'KeyE') && detailPanel.classList.contains('visible')) {
       e.preventDefault();
       setDetailExpanded(!detailPanel.classList.contains('expanded'));
@@ -9974,6 +9987,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     const group = kbSelectedGroup();
     if (group) sgConfirmDelete(group);
+    else if (taskSelectionShown()) deleteTask(selectedTaskId, selectedSessionId || currentSessionId);
     else dismissContextSession();
     return;
   }
@@ -10552,7 +10566,66 @@ function keepsArrow(e) {
   return false;
 }
 
-const REVIEW_BRIDGE_TAG = `<script>(${reviewBridge})(${reviewTextBefore}, ${reviewHeadingBefore}, ${reviewRangeAt}, ${ClaudeHub.comboOf}, ${JSON.stringify(TEXT_FIELD_SELECTOR)}, ${keepsArrow});</script>`;
+const REVIEW_BRIDGE_TAG = `<script data-cck>(${reviewBridge})(${reviewTextBefore}, ${reviewHeadingBefore}, ${reviewRangeAt}, ${ClaudeHub.comboOf}, ${JSON.stringify(TEXT_FIELD_SELECTOR)}, ${keepsArrow});</script>`;
+
+// How far a scroll key moves a document, null for any other key. Previewed pages get it as source
+// text too, so it must not close over anything outside its own body.
+function scrollStep(combo) {
+  const steps = {
+    j: () => 60,
+    k: () => -60,
+    d: (box) => box.clientHeight / 2,
+    u: (box) => -box.clientHeight / 2,
+    g: (box) => -box.scrollHeight,
+    'shift+g': (box) => box.scrollHeight,
+  };
+  return Object.hasOwn(steps, combo) ? steps[combo] : null;
+}
+
+// The nearest element from `el` up that scrolls, null when it reaches `stop`. Previewed pages get it as source text too.
+function scrollBoxOf(el, stop) {
+  for (let n = el; n && !n.matches?.(stop); n = n.parentElement) {
+    if (n.scrollHeight > n.clientHeight && /auto|scroll/.test(getComputedStyle(n).overflowY)) return n;
+  }
+  return null;
+}
+
+// Runs inside the preview as source text, so it must not close over anything outside its own body.
+// It goes first in the head to see every key listener the page adds: a page with its own keys gets
+// none of these, because it may act on a key without preventing the default. On window, so the
+// bridge's listener on document takes the board's keys first.
+function scrollKeys(comboOf, fieldSelector, scrollStep, scrollBoxOf) {
+  const add = EventTarget.prototype.addEventListener;
+  let pageKeys = false;
+  EventTarget.prototype.addEventListener = function (type, ...rest) {
+    if (/^key(down|press|up)$/.test(type) && !document.currentScript?.hasAttribute('data-cck')) {
+      pageKeys ||= !(this instanceof Element && this.matches(fieldSelector));
+    }
+    return add.call(this ?? window, type, ...rest);
+  };
+  const hasKeyProps = () =>
+    [window, document, document.documentElement, document.body].some(
+      (t) => t?.onkeydown || t?.onkeypress || t?.onkeyup,
+    );
+  const boxFrom = (el) => scrollBoxOf(el, 'html, body');
+  const pageScrolls = (page) =>
+    page.scrollHeight > page.clientHeight &&
+    ![document.documentElement, document.body].some((n) => /hidden|clip/.test(getComputedStyle(n).overflowY));
+  add.call(window, 'keydown', (e) => {
+    if (e.defaultPrevented || e.isComposing || pageKeys) return;
+    const step = scrollStep(comboOf(e));
+    if (!step || e.target.closest?.(fieldSelector) || hasKeyProps()) return;
+    const page = document.scrollingElement;
+    const box =
+      boxFrom(e.target) ||
+      (!pageScrolls(page) && boxFrom(document.elementFromPoint(innerWidth / 2, innerHeight / 2))) ||
+      page;
+    e.preventDefault();
+    box.scrollBy({ top: step(box), behavior: 'instant' });
+  });
+}
+
+const SCROLL_KEYS_TAG = `<script>(${scrollKeys})(${ClaudeHub.comboOf}, ${JSON.stringify(TEXT_FIELD_SELECTOR)}, ${scrollStep}, ${scrollBoxOf});</script>`;
 
 // Frames from createPreviewFrame, which carry the bridge. A URL pane is another site and must
 // not drive the board.
@@ -21267,7 +21340,7 @@ const FRAME_SCROLLBAR_CSS = ':where(html){scrollbar-width:thin;scrollbar-color:r
 
 // A whole document gets the tokens and base styles first in its head, so its own styles win.
 function showSrcdoc(content, restoreY, textZoom, extraHead = '') {
-  const head = `<meta http-equiv="Content-Security-Policy" content="${SHOW_CSP}"><style>:root{${showTokenCss()}}${SHOW_FRAME_BASE}${FRAME_SCROLLBAR_CSS}</style>${extraHead}`;
+  const head = `<meta http-equiv="Content-Security-Policy" content="${SHOW_CSP}"><style>:root{${showTokenCss()}}${SHOW_FRAME_BASE}${FRAME_SCROLLBAR_CSS}</style>${SCROLL_KEYS_TAG}${extraHead}`;
   const bridge = `<script>(${showBridge})(${Math.max(0, Math.round(restoreY) || 0)}, ${textZoom});</script>${REVIEW_BRIDGE_TAG}`;
   if (!/^\s*(<!doctype|<html)/i.test(content)) {
     return `<!doctype html><html><head><meta charset="utf-8">${head}</head><body>${content}${bridge}</body></html>`;
@@ -21280,7 +21353,7 @@ function showSrcdoc(content, restoreY, textZoom, extraHead = '') {
 // a relative URL the page builds in script, which the server's inlining cannot see.
 function themedSrcdoc(content, assetBase) {
   const base = assetBase ? `<base href="${escapeHtml(assetBase)}">` : '';
-  const head = `${base}<style id="cck-tokens">:root{${showTokenCss()}}${FRAME_SCROLLBAR_CSS}</style>`;
+  const head = `${base}<style id="cck-tokens">:root{${showTokenCss()}}${FRAME_SCROLLBAR_CSS}</style>${SCROLL_KEYS_TAG}`;
   return withHeadFirst(content, head) + THEME_BRIDGE_TAG + REVIEW_BRIDGE_TAG;
 }
 

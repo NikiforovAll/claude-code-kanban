@@ -147,6 +147,7 @@ describe('showSrcdoc', () => {
     SHOW_CSP: csp,
     SHOW_FRAME_BASE: 'body{base}',
     REVIEW_BRIDGE_TAG: '<script>review</script>',
+    SCROLL_KEYS_TAG: '<script>scroll</script>',
     FRAME_SCROLLBAR_CSS: 'html{bar}',
     showTokenCss: () => '--color-bg:#111',
     withHeadFirst: appFunction('withHeadFirst'),
@@ -158,7 +159,7 @@ describe('showSrcdoc', () => {
     const doc = srcdoc('<p>hi</p>', 0, 1.2);
     assert.ok(doc.startsWith('<!doctype html><html><head><meta charset="utf-8">'));
     assert.ok(doc.indexOf(cspMeta) < doc.indexOf(':root{--color-bg:#111}'));
-    assert.ok(doc.includes(':root{--color-bg:#111}body{base}html{bar}</style></head>'));
+    assert.ok(doc.includes(':root{--color-bg:#111}body{base}html{bar}</style><script>scroll</script></head>'));
     assert.match(doc, /<body><p>hi<\/p><script>\(function showBridge\(\) \{\}\)\(0, 1\.2\);<\/script><script>review<\/script><\/body>/);
   });
 
@@ -191,9 +192,10 @@ describe('themedSrcdoc', () => {
     withHeadFirst: appFunction('withHeadFirst'),
     THEME_BRIDGE_TAG: '<script>theme</script>',
     REVIEW_BRIDGE_TAG: '<script>review</script>',
+    SCROLL_KEYS_TAG: '<script>scroll</script>',
     FRAME_SCROLLBAR_CSS: 'html{bar}',
   });
-  const style = '<style id="cck-tokens">:root{--color-bg:#111}html{bar}</style>';
+  const style = '<style id="cck-tokens">:root{--color-bg:#111}html{bar}</style><script>scroll</script>';
 
   it('puts only the tokens first in the head, before the page styles', () => {
     const doc = themed('<!doctype html><html><head><meta charset="utf-8"><style>:root{--color-bg:#fff}</style></head><body>b</body></html>');
@@ -439,6 +441,84 @@ describe('keepsArrow', () => {
     assert.equal(keeps(arrow(body)), false);
     assert.equal(keeps(arrow(el('pre', { overflowX: 'auto', parent: body }))), false);
     assert.equal(keeps(arrow(el('input', { widget: true, parent: body }), { ctrlKey: true, altKey: true })), false);
+  });
+});
+
+describe('scrollKeys', () => {
+  const { comboOf } = require('./vendor/claude-hub-sdk.js');
+  function setup() {
+    const scrolled = [];
+    let onKey;
+    class Target {}
+    Target.prototype.addEventListener = function (type, fn) {
+      if (type === 'keydown' && this === window) onKey ??= fn;
+    };
+    class Element extends Target {
+      constructor(field = false) {
+        super();
+        this.field = field;
+      }
+      matches() {
+        return this.field;
+      }
+      closest() {
+        return this.field ? this : null;
+      }
+    }
+    const window = new Target();
+    const document = new Target();
+    const page = { scrollHeight: 5000, clientHeight: 400, scrollBy: (o) => scrolled.push(o.top) };
+    Object.assign(document, { body: new Element(), documentElement: new Element(), scrollingElement: page, currentScript: null });
+    appFunction('scrollKeys', { window, document, Element, EventTarget: Target, getComputedStyle: () => ({ overflowY: 'visible' }) })(comboOf, 'input', appFunction('scrollStep'), appFunction('scrollBoxOf', { getComputedStyle: () => ({ overflowY: 'visible' }) }));
+    const key = (k, over = {}) => {
+      let prevented = false;
+      onKey({ ...press(k), target: document.body, preventDefault: () => (prevented = true), ...over });
+      return prevented;
+    };
+    return { scrolled, key, window, document, Element };
+  }
+
+  it('scrolls the page with j, k, d, u, g and G, on any keyboard layout', () => {
+    const { scrolled, key } = setup();
+    for (const k of ['j', 'k', 'd', 'u', 'g']) assert.equal(key(k), true);
+    key('G', { shiftKey: true });
+    key('о', { code: 'KeyJ' });
+    assert.deepEqual(scrolled, [60, -60, 200, -200, -5000, 5000, 60]);
+  });
+
+  it('leaves other keys, modifiers, text fields and handled keys alone', () => {
+    const { scrolled, key, Element } = setup();
+    assert.equal(key('m'), false);
+    assert.equal(key('d', { ctrlKey: true }), false);
+    assert.equal(key('j', { target: new Element(true) }), false);
+    key('j', { defaultPrevented: true });
+    assert.deepEqual(scrolled, []);
+  });
+
+  it('is off in a page with its own key listener, not for one on a text field or from the board', () => {
+    const { scrolled, key, document, Element } = setup();
+    new Element(true).addEventListener('keydown', () => {});
+    document.currentScript = { hasAttribute: (n) => n === 'data-cck' };
+    document.addEventListener('keydown', () => {});
+    document.currentScript = null;
+    key('j');
+    assert.equal(scrolled.length, 1);
+    document.addEventListener('keyup', () => {});
+    assert.equal(key('j'), false);
+    assert.equal(scrolled.length, 1);
+  });
+
+  it('is off in a page that sets onkeydown', () => {
+    const { key, document } = setup();
+    document.onkeydown = () => {};
+    assert.equal(key('j'), false);
+  });
+
+  it('uses no key the board claims', () => {
+    const claims = [...appConst('PANE_CLAIMS'), ...appConst('SHOW_CLAIMS')].map((c) => comboOf({ ...press(c.key), ...c }));
+    const codes = [...appConst('PANE_CLAIMS'), ...appConst('SHOW_CLAIMS')].filter((c) => !c.ctrlKey && !c.altKey && !c.metaKey);
+    for (const k of ['j', 'k', 'd', 'u', 'g', 'shift+g']) assert.ok(!claims.includes(k), k);
+    for (const c of codes) assert.doesNotMatch(c.code, /^Key[JKDUG]$/);
   });
 });
 
