@@ -176,7 +176,7 @@ Tabs:
   });
 
   it('answers with no session open, off screen and with no page', () => {
-    assert.match(print({ session: null, project: 'C:\\work', shown: [], panes: [], tabs: [], terminal: null }), /^The user is looking at the project C:\\work, with no session open\.$/);
+    assert.match(print({ session: null, shown: [], panes: [], tabs: [], terminal: null }), /^No session is open on the board\.$/);
     assert.match(print({}, ME, 'off_screen'), /^The board is open, but the user has another tab or app in front/);
     assert.equal(formatScreen({ status: 'no_page' }, ME), 'No board page is open.');
   });

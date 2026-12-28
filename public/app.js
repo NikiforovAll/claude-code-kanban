@@ -168,8 +168,6 @@ let msgHasMore = false;
 let msgLoadingMore = false;
 let msgUserScrolledUp = false;
 const MSG_MAX_LOADED = 200;
-let currentProjectPath = null;
-let currentProjectSessionIds = [];
 // Session id -> dismissed-at. Kept for a day: past that the session has usually gone stale,
 // and a reload (the hub reloads this page on a config-dir switch) must not bring it back.
 const DISMISSED_KEY = 'dismissed-sessions';
@@ -229,13 +227,11 @@ function getUrlState() {
     messages: params.has('messages')
       ? params.get('messages') === '1'
       : store.getItem(MESSAGE_PANEL_OPEN_KEY) === 'true',
-    projectView: params.get('projectView'),
   };
 }
 
 function updateUrl() {
   const params = new URLSearchParams();
-  if (viewMode === 'project' && currentProjectPath) params.set('projectView', btoa(currentProjectPath));
   if (currentSessionId) params.set('session', currentSessionId);
   if (sessionFilter !== FILTER_DEFAULTS.session) params.set('filter', sessionFilter);
   if (filterProject && filterProject !== FILTER_DEFAULTS.project) params.set('project', filterProject);
@@ -255,7 +251,6 @@ function persistLastView() {
   store.writeJson(LAST_VIEW_KEY, {
     view: viewMode,
     session: currentSessionId,
-    projectPath: viewMode === 'project' ? currentProjectPath : null,
     // The project filter also lives in the URL, but the hub recreates each iframe at the app's
     // base URL on reload, so the query string alone doesn't survive a hub refresh.
     project: filterProject,
@@ -277,8 +272,6 @@ function resetState() {
   store.removeItem(ZEN_KEY);
   renderZenState();
   searchQuery = '';
-  currentProjectPath = null;
-  currentProjectSessionIds = [];
   resetMessageScrollState();
   const searchInput = document.getElementById('search-input');
   if (searchInput) searchInput.value = '';
@@ -836,7 +829,6 @@ async function fetchTasks(sessionId) {
   if (!refresh && termState.sessionId !== sessionId && runningTerminals.has(sessionId) && wantsTerminalFor(sessionId))
     openTerminal(sessionId, terminalOpenMode(sessionId));
   viewMode = 'session';
-  document.getElementById('message-toggle')?.style.removeProperty('display');
   let newTasks;
   try {
     const res = await api(apiPath`/api/sessions/${sessionId}`);
@@ -957,89 +949,6 @@ async function fetchAgents(sessionId) {
   }
 }
 
-async function fetchProjectView(projectPath) {
-  viewMode = 'project';
-  currentProjectPath = projectPath;
-  currentSessionId = null;
-  switchSeq++;
-  endLogLoading();
-  setCurrentMessages([]);
-  lastMessagesHash = '';
-  if (messagePanelOpen) toggleMessagePanel();
-  document.getElementById('message-toggle')?.style.setProperty('display', 'none');
-  const msgContent = document.getElementById('message-panel-content');
-  if (msgContent) msgContent.innerHTML = '';
-  const msgPinned = document.getElementById('message-panel-pinned');
-  if (msgPinned) msgPinned.innerHTML = '';
-  const projectSessions = sessions.filter((s) => s.project === projectPath);
-  currentProjectSessionIds = projectSessions.map((s) => s.id);
-  const activeSessionIds = projectSessions.filter((s) => isSessionActive(s) || isAnyPinned(s.id)).map((s) => s.id);
-
-  const encoded = btoa(projectPath);
-  const [tasksResult, agentResults] = await Promise.all([
-    getJson(apiPath`/api/projects/${encoded}/tasks`, []),
-    Promise.all(activeSessionIds.map((id) => getJson(apiPath`/api/sessions/${id}/agents`, { agents: [] }))),
-  ]);
-  currentTasks = tasksResult;
-  const seen = new Set();
-  currentAgents = [];
-  const mergedColors = {};
-  let mergedWaiting = null;
-  for (let i = 0; i < agentResults.length; i++) {
-    const r = agentResults[i];
-    const sid = activeSessionIds[i];
-    const agents = r.agents || (Array.isArray(r) ? r : []);
-    for (const a of agents) {
-      if (a.agentId && !seen.has(a.agentId)) {
-        seen.add(a.agentId);
-        a._sourceSessionId = sid;
-        currentAgents.push(a);
-      }
-    }
-    if (r.teamColors) Object.assign(mergedColors, r.teamColors);
-    if (r.waitingForUser && !mergedWaiting) mergedWaiting = r.waitingForUser;
-  }
-  currentWaiting = mergedWaiting;
-  currentBackground = agentResults.flatMap((r) => r.background || []);
-  Object.assign(teamColorMap, mergedColors);
-
-  renderProjectView();
-  renderAgentFooter();
-  renderKanban();
-  updateUrl();
-}
-
-async function refreshProjectAgents() {
-  if (!currentProjectPath) return;
-  const projectSessions = sessions.filter((s) => s.project === currentProjectPath);
-  const activeSessionIds = projectSessions.filter((s) => isSessionActive(s) || isAnyPinned(s.id)).map((s) => s.id);
-  const agentResults = await Promise.all(
-    activeSessionIds.map((id) => getJson(apiPath`/api/sessions/${id}/agents`, { agents: [] })),
-  );
-  const seen = new Set();
-  currentAgents = [];
-  let mergedWaiting = null;
-  for (let i = 0; i < agentResults.length; i++) {
-    const r = agentResults[i];
-    const sid = activeSessionIds[i];
-    const agents = r.agents || (Array.isArray(r) ? r : []);
-    for (const a of agents) {
-      if (a.agentId && !seen.has(a.agentId)) {
-        seen.add(a.agentId);
-        a._sourceSessionId = sid;
-        currentAgents.push(a);
-      }
-    }
-    if (r.teamColors) Object.assign(teamColorMap, r.teamColors);
-    if (r.waitingForUser && !mergedWaiting) mergedWaiting = r.waitingForUser;
-  }
-  currentWaiting = mergedWaiting;
-  currentBackground = agentResults.flatMap((r) => r.background || []);
-  const hash = JSON.stringify({ agents: currentAgents, waiting: currentWaiting, background: currentBackground });
-  if (hash === lastAgentsHash) return;
-  lastAgentsHash = hash;
-  renderAgentFooter();
-}
 //#endregion
 
 //#region MESSAGE_PANEL
@@ -1100,22 +1009,17 @@ async function openSessionWithBookmarks(sessionId) {
 
 // biome-ignore lint/correctness/noUnusedVariables: used in HTML
 async function viewAgentLog(agentId) {
+  if (!currentSessionId) return;
   let agent = findAgentById(agentId);
-  if (!agent && currentSessionId) {
-    await fetchAgents(currentSessionId);
-    agent = findAgentById(agentId);
-  }
   if (!agent) {
-    if (!currentSessionId) return;
-    agent = { agentId: agentId, type: 'Agent', _sourceSessionId: currentSessionId };
+    await fetchAgents(currentSessionId);
+    agent = findAgentById(agentId) || { agentId, type: 'Agent' };
   }
   const resolvedId = agent.agentId;
   const shortId = resolvedId.length > 8 ? resolvedId.slice(0, 8) : resolvedId;
-  const agentSessionId = agent._sourceSessionId || currentSessionId;
-  agentLogMode = { agentId: resolvedId, sessionId: agentSessionId, agentType: agent.type || 'unknown' };
+  agentLogMode = { agentId: resolvedId, sessionId: currentSessionId, agentType: agent.type || 'unknown' };
   resetMessageScrollState();
   closeAgentModal();
-  document.getElementById('message-toggle')?.style.removeProperty('display');
   if (!messagePanelOpen) toggleMessagePanel();
   const header = document.querySelector('.message-panel-header h3');
   if (header) {
@@ -1147,11 +1051,6 @@ function exitAgentLogMode() {
   if (agentLogSSE) {
     agentLogSSE.close();
     agentLogSSE = null;
-  }
-  if (viewMode === 'project') {
-    if (messagePanelOpen) toggleMessagePanel();
-    document.getElementById('message-toggle')?.style.setProperty('display', 'none');
-    return;
   }
   const header = document.querySelector('.message-panel-header h3');
   if (header) header.textContent = 'Session Log';
@@ -3803,11 +3702,7 @@ function renderAgentFooter() {
     if (!agentPollInterval) {
       agentPollInterval = setInterval(() => {
         if (skipOffScreen()) return;
-        if (viewMode === 'project' && currentProjectPath) {
-          refreshProjectAgents();
-        } else if (currentSessionId) {
-          fetchAgents(currentSessionId);
-        }
+        if (currentSessionId) fetchAgents(currentSessionId);
       }, 3000);
     }
   } else {
@@ -3857,41 +3752,26 @@ function agentStatus(a) {
   return a.status === 'stopped' || a.status === 'idle' ? a.status : 'active';
 }
 
-// An agent whose parent is not in the list (a ghost, or the main session) hangs off its session's root.
+// An agent whose parent is not in the list (a ghost, or the main session) hangs off the root.
 function agentTree(agents) {
   const byId = new Map(agents.map((a) => [a.agentId, { agent: a, children: [] }]));
-  const roots = new Map();
-  for (const node of byId.values()) {
-    const parent = node.agent.parent && byId.get(node.agent.parent);
-    if (parent) {
-      parent.children.push(node);
-      continue;
-    }
-    const sid = node.agent._sourceSessionId || currentSessionId || '';
-    if (!roots.has(sid)) roots.set(sid, { agent: null, sid, children: [] });
-    roots.get(sid).children.push(node);
-  }
+  const root = { agent: null, children: [] };
+  for (const node of byId.values()) (byId.get(node.agent.parent) || root).children.push(node);
   const byStart = (x, y) => new Date(x.agent.startedAt || 0) - new Date(y.agent.startedAt || 0);
   const sortDeep = (n) => {
     n.children.sort(byStart);
     n.children.forEach(sortDeep);
   };
-  const list = [...roots.values()];
-  list.forEach(sortDeep);
-  return list;
+  sortDeep(root);
+  return root;
 }
 
-function agentRootLabel(root, many) {
-  const s = many && sessions.find((x) => x.id === root.sid);
-  return s ? sessionDisplayName(s) : 'main';
-}
-
-function agentMapHtml(roots, now) {
+function agentMapHtml(root, now) {
   let row = 0;
   let maxDepth = 0;
   const nodes = [];
   const edges = [];
-  agentWaves(roots);
+  agentWaves(root);
   const place = (n, depth, parentWave) => {
     const wave = n.wave || parentWave;
     maxDepth = Math.max(maxDepth, depth);
@@ -3906,12 +3786,9 @@ function agentMapHtml(roots, now) {
     nodes.push({ n, depth, y, wave });
     return y;
   };
-  for (const r of roots) {
-    place(r, 0);
-    row += 0.5;
-  }
+  place(root, 0);
   const width = maxDepth * AGENT_MAP_COL + AGENT_MAP_NODE_W;
-  const height = (row - 0.5) * AGENT_MAP_ROW;
+  const height = row * AGENT_MAP_ROW;
   const mid = AGENT_MAP_NODE_H / 2;
   const paths = edges.map(([depth, y1, y2]) => {
     const x1 = depth * AGENT_MAP_COL + AGENT_MAP_NODE_W;
@@ -3920,10 +3797,9 @@ function agentMapHtml(roots, now) {
     return `<path d="M${x1} ${y1 + mid}C${xm} ${y1 + mid} ${xm} ${y2 + mid} ${x2} ${y2 + mid}"/>`;
   });
   const colors = new Map();
-  const many = roots.length > 1;
   const html = nodes.map(({ n, depth, y, wave }) => {
     const pos = `left:${depth * AGENT_MAP_COL}px;top:${y}px`;
-    if (!n.agent) return `<div class="agent-map-node root" style="${pos}">${escapeHtml(agentRootLabel(n, many))}</div>`;
+    if (!n.agent) return `<div class="agent-map-node root" style="${pos}">main</div>`;
     const a = n.agent;
     const status = agentStatus(a);
     const task = agentTaskText(a);
@@ -4016,8 +3892,8 @@ function agentStart(a) {
 
 // A wave is the top-level agents started within AGENT_WAVE_MS of the previous one.
 // Each top-level node gets its wave as `wave`.
-function agentWaves(roots) {
-  const top = roots.flatMap((r) => r.children);
+function agentWaves(root) {
+  const top = [...root.children];
   for (const n of top) n.start = agentStart(n.agent);
   top.sort((x, y) => x.start - y.start);
   const waves = [];
@@ -4042,11 +3918,11 @@ function agentLegendHtml(colors) {
 // The main session is a line along time. Each wave of agents branches off it where it started,
 // and a nested agent branches off its parent's bar. A wave takes the first rows free at its start,
 // counting the label after each bar, so labels of neighbouring waves never overlap.
-function agentSpineHtml(roots, now, width) {
+function agentSpineHtml(root, now, width) {
   const plot = Math.max(width - AGENT_SPINE_LABEL_MAX, 200);
   const px = (p) => (p / 100) * plot;
   const end = (a) => agentStart(a) + agentElapsed(a, now);
-  const waves = agentWaves(roots);
+  const waves = agentWaves(root);
   const spans = [];
   const collect = (n) => {
     spans.push([agentStart(n.agent), end(n.agent)]);
@@ -4136,12 +4012,12 @@ function renderAgentViews(agents) {
   for (const b of modal.querySelectorAll('.agent-views-colors [data-color]')) {
     b.setAttribute('aria-pressed', String(b.dataset.color === agentColorBy));
   }
-  const roots = agentTree(agents);
-  const view = !roots.length
+  const root = agentTree(agents);
+  const view = !root.children.length
     ? { html: '<div class="modal-status">No agents in this view.</div>', legend: '' }
     : agentView === 'map'
-      ? agentMapHtml(roots, now)
-      : agentSpineHtml(roots, now, layoutW);
+      ? agentMapHtml(root, now)
+      : agentSpineHtml(root, now, layoutW);
   body.innerHTML = view.html;
   document.getElementById('agent-views-legend').innerHTML = view.legend;
 }
@@ -4932,9 +4808,6 @@ function renderSessions() {
               <span class="group-name">${escapeHtml(folderName)}</span>
               ${terminalAvailable() ? `<span class="project-new-btn" data-project-path="${escapedPath}" title="New session in ${escapeHtml(folderName)}">${PLUS_SVG}</span>` : ''}
               ${headerPadBtnHtml(_projectScratchpadKey(projectPath), folderName)}
-              <span class="project-view-btn" data-project-path="${escapedPath}" title="Open project view — combined tasks from all sessions">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
-              </span>
               ${countHtml(projectSessions)}
             </div>
             <div class="project-group-breadcrumb" data-full-path="${escapedPath}" title="Click to copy path">${breadcrumbHtml}</div>
@@ -5206,38 +5079,13 @@ function renderSession() {
   renderSessions();
 }
 
-function renderProjectView() {
-  noSession.style.display = 'none';
-  sessionView.classList.add('visible');
-
-  const folderName = currentProjectPath ? currentProjectPath.split(/[/\\]/).pop() : 'Project';
-  sessionTitle.textContent = folderName;
-
-  const metaParts = [`${currentProjectSessionIds.length} sessions`, `${currentTasks.length} tasks`];
-  if (currentProjectPath) metaParts.push(currentProjectPath);
-  sessionMeta.textContent = metaParts.join(' · ');
-
-  const completed = currentTasks.filter((t) => t.status === 'completed').length;
-  const percent = currentTasks.length > 0 ? Math.round((completed / currentTasks.length) * 100) : 0;
-
-  progressPercent.textContent = `${percent}% done`;
-  progressBar.style.width = `${percent}%`;
-  const hasInProgress = currentTasks.some((t) => t.status === 'in_progress');
-  progressBar.classList.toggle('shimmer', hasInProgress && percent < 100);
-
-  updateOwnerFilter();
-  renderKanban();
-  renderSessions();
-}
-
 // Claude Code keeps a blocker's id in blockedBy after the blocker completes.
-function findSiblingTask(task, id) {
-  const list = (t) => t.sessionId || t._taskDir;
-  return currentTasks.find((t) => t.id === id && list(t) === list(task));
+function findTask(id) {
+  return currentTasks.find((t) => t.id === id);
 }
 
 function openBlockers(task) {
-  return (task.blockedBy || []).filter((id) => findSiblingTask(task, id)?.status !== 'completed');
+  return (task.blockedBy || []).filter((id) => findTask(id)?.status !== 'completed');
 }
 
 function renderOwnerBadge(task) {
@@ -5275,10 +5123,8 @@ function renderTaskChips(chips) {
 function renderTaskCard(task) {
   const blockers = openBlockers(task);
   const isBlocked = blockers.length > 0;
-  const useSlug = viewMode === 'project';
-  const taskId = useSlug ? `${(task._taskDir || task.sessionId || '')?.slice(0, 4)}-${task.id}` : task.id;
   const statusClass = task.status.replace('_', '-');
-  const actualSessionId = task._taskDir || task.sessionId || currentSessionId || '';
+  const actualSessionId = currentSessionId || '';
   const isDim = task.metadata?.dim === true;
   const chips = taskChips(task);
   const state = [task.status.replace('_', ' '), ...chips.map((c) => c.label)].join(', ');
@@ -5297,7 +5143,7 @@ function renderTaskCard(task) {
           class="task-card ${statusClass} ${isBlocked ? 'blocked' : ''} ${isDim ? 'dim' : ''}"
           aria-label="${escapeHtml(task.subject)} — ${escapeHtml(state)}">
           <div class="task-id">
-            <span data-hub-part="task-number">#${taskId}</span>
+            <span data-hub-part="task-number">#${escapeHtml(task.id)}</span>
             ${renderTaskChips(chips)}
             ${isBlocked ? `<span class="task-blocked" title="Blocked">waiting on ${blockers.map((id) => `#${escapeHtml(id)}`).join(' ')}</span>` : ''}
             ${task.owner ? renderOwnerBadge(task) : ''}
@@ -5388,8 +5234,7 @@ function renderKanban() {
 let addingTask = false;
 
 // A task the user types is theirs to place, and the only session it can belong to is the
-// one on screen -- the project and all-sessions views span many task dirs, so there is no
-// single target to write into.
+// one on screen.
 function canAddTask() {
   return viewMode === 'session' && !!currentSessionId;
 }
@@ -5400,7 +5245,7 @@ async function postTask(subject, description = '', sessionId = currentSessionId)
   // The response carries the finished task, and the watcher will resend it within the
   // SSE debounce anyway -- so show it now rather than paying a session refetch for it.
   const { task } = await res.json();
-  if (sessionId === currentSessionId) currentTasks.push({ ...task, sessionId });
+  if (sessionId === currentSessionId) currentTasks.push(task);
 }
 
 // task.add from the hub: the subject goes on the board on screen; with none, the Add task dialog opens.
@@ -5690,9 +5535,7 @@ async function onColumnDrop(e) {
     return;
   }
   const { taskId, sessionId } = data;
-  const task = currentTasks.find(
-    (t) => t.id === taskId && (t._taskDir === sessionId || (t.sessionId || currentSessionId) === sessionId),
-  );
+  const task = sessionId === currentSessionId && findTask(taskId);
   if (!task || task.status === newStatus) return;
   const oldStatus = task.status;
   task.status = newStatus;
@@ -5717,7 +5560,7 @@ async function onColumnDrop(e) {
 // on a full Active list (sgSweepTransient).
 const SESSION_GROUPS_KEY = 'sessionGroups';
 const SG_ACTION_SELECTOR =
-  '.session-pin-btn, .team-info-btn, .plan-indicator, .scratchpad-badge, .bookmarks-badge, .linked-docs-badge, .project-view-btn, .project-new-btn, .header-pad-btn, .group-path-toggle, .pinned-ungroup-btn, .sg-action';
+  '.session-pin-btn, .team-info-btn, .plan-indicator, .scratchpad-badge, .bookmarks-badge, .linked-docs-badge, .project-new-btn, .header-pad-btn, .group-path-toggle, .pinned-ungroup-btn, .sg-action';
 
 // Collapse state shares the existing `collapsedGroups` key; this namespace keeps it from
 // colliding with a project path or the __ungrouped__ / __pinned_* sentinels.
@@ -7821,9 +7664,8 @@ sessionsList.addEventListener('click', (e) => {
 
 //#region TASK_DETAIL
 async function showTaskDetail(taskId, sessionId = null) {
-  let task = currentTasks.find(
-    (t) => t.id === taskId && (!sessionId || t.sessionId === sessionId || t._taskDir === sessionId),
-  );
+  const actualSessionId = sessionId || currentSessionId;
+  let task = actualSessionId === currentSessionId ? findTask(taskId) : null;
 
   // If task not found in currentTasks, fetch it from the session
   if (!task && sessionId && sessionId !== 'undefined') {
@@ -7834,8 +7676,7 @@ async function showTaskDetail(taskId, sessionId = null) {
 
   if (!task) return;
 
-  const actualSid = task.sessionId || sessionId || currentSessionId;
-  selectTask(taskId, actualSid);
+  selectTask(taskId, actualSessionId);
   detailPanel.classList.add('visible');
 
   const statusLabels = {
@@ -7846,12 +7687,8 @@ async function showTaskDetail(taskId, sessionId = null) {
 
   const blockers = openBlockers(task);
   const isBlocked = blockers.length > 0;
-  const actualSessionId = task.sessionId || sessionId || currentSessionId;
-  const isProjectView = viewMode === 'project';
-  const pencil = isProjectView ? '' : DETAIL_EDIT_SVG;
-  const editable = isProjectView ? '' : ' editable';
   const depChip = (id, kind) => {
-    const dep = findSiblingTask(task, id);
+    const dep = findTask(id);
     const label = dep ? `#${id} ${dep.subject}` : `#${id}`;
     return `<button type="button" class="detail-dep ${escapeHtml(kind)}" data-dep-id="${escapeHtml(id)}" title="${escapeHtml(label)}"><span class="dot"></span><span class="detail-dep-text">${escapeHtml(label)}</span></button>`;
   };
@@ -7862,8 +7699,8 @@ async function showTaskDetail(taskId, sessionId = null) {
   detailContent.classList.toggle('blocked', isBlocked && task.status === 'pending');
   detailContent.innerHTML = `
         <div class="detail-section">
-          <div class="detail-label">Task #${task.id}${pencil}</div>
-          <h2 class="detail-title${escapeHtml(editable)}">${escapeHtml(task.subject)}</h2>
+          <div class="detail-label">Task #${task.id}${DETAIL_EDIT_SVG}</div>
+          <h2 class="detail-title editable">${escapeHtml(task.subject)}</h2>
         </div>
 
         <div class="detail-section" style="display: flex; gap: 12px; align-items: center;">
@@ -7872,8 +7709,8 @@ async function showTaskDetail(taskId, sessionId = null) {
         </div>
 
         <div class="detail-section">
-          <div class="detail-label">Description${pencil}</div>
-          <div class="detail-desc${escapeHtml(editable)}">${task.description ? renderMarkdown(task.description) : '<em style="color: var(--text-muted);">No description</em>'}</div>
+          <div class="detail-label">Description${DETAIL_EDIT_SVG}</div>
+          <div class="detail-desc editable">${task.description ? renderMarkdown(task.description) : '<em style="color: var(--text-muted);">No description</em>'}</div>
         </div>
 
         ${
@@ -7905,22 +7742,11 @@ async function showTaskDetail(taskId, sessionId = null) {
     chip.onclick = () => showTaskDetail(chip.dataset.depId, actualSessionId);
   }
 
-  // Setup button handlers (read-only in project view)
-  const deleteBtn = document.getElementById('delete-task-btn');
-  deleteBtn.style.display = isProjectView ? 'none' : '';
-  if (!isProjectView) deleteBtn.onclick = () => deleteTask(task.id, actualSessionId);
-
-  if (!isProjectView) {
-    const titleEl = detailContent.querySelector('.detail-title');
-    if (titleEl) {
-      titleEl.onclick = () => editTitle(titleEl, task, actualSessionId);
-    }
-
-    const descEl = detailContent.querySelector('.detail-desc');
-    if (descEl) {
-      descEl.onclick = () => editDescription(descEl, task, actualSessionId);
-    }
-  }
+  document.getElementById('delete-task-btn').onclick = () => deleteTask(task.id, actualSessionId);
+  const titleEl = detailContent.querySelector('.detail-title');
+  titleEl.onclick = () => editTitle(titleEl, task, actualSessionId);
+  const descEl = detailContent.querySelector('.detail-desc');
+  descEl.onclick = () => editDescription(descEl, task, actualSessionId);
 }
 
 function editTitle(titleEl, task, sessionId) {
@@ -8040,7 +7866,6 @@ function initDetailLayout() {
 
 function closeDetailPanel() {
   detailPanel.classList.remove('visible');
-  document.getElementById('delete-task-btn').style.display = 'none';
   // Keep the task selected AND highlighted after closing (no dim-off).
   taskHighlightDimmed = false;
 }
@@ -8743,7 +8568,6 @@ _scratchpadEmojiPicker.addEventListener('keydown', (e) => {
 function _scratchpadKey() {
   if (_scratchpadKeyOverride) return _scratchpadKeyOverride;
   if (currentSessionId) return _sessionScratchpadKey(currentSessionId);
-  if (currentProjectPath) return _projectScratchpadKey(currentProjectPath);
   return null;
 }
 
@@ -12420,12 +12244,7 @@ function setupEventSource() {
         taskRefreshTimer = setTimeout(async () => {
           if (skipOffScreen()) return;
           await fetchSessions().catch((err) => console.error('[SSE] fetchSessions failed:', err));
-          if (viewMode === 'project' && currentProjectPath) {
-            const hasUpdate = currentProjectSessionIds.some((id) => pendingTaskSessionIds.has(id));
-            if (hasUpdate) fetchProjectView(currentProjectPath);
-          } else if (currentSessionId && pendingTaskSessionIds.has(currentSessionId)) {
-            fetchTasks(currentSessionId);
-          }
+          if (currentSessionId && pendingTaskSessionIds.has(currentSessionId)) fetchTasks(currentSessionId);
           pendingTaskSessionIds.clear();
         }, 500);
       }
@@ -12464,9 +12283,7 @@ function setupEventSource() {
         agentRefreshTimer = setTimeout(() => {
           if (skipOffScreen()) return;
           fetchSessions(false).catch((err) => console.error('[SSE] fetchSessions failed:', err));
-          if (viewMode === 'project' && currentProjectSessionIds.some((id) => pendingAgentSessionIds.has(id))) {
-            refreshProjectAgents();
-          } else if (currentSessionId && pendingAgentSessionIds.has(currentSessionId)) {
+          if (currentSessionId && pendingAgentSessionIds.has(currentSessionId)) {
             // An agent starting/stopping adds its Agent tool_use + completion rows to
             // the transcript. Refresh the message log on the same signal so they appear
             // at start, not only when an unrelated metadata/context refresh coincides
@@ -12579,11 +12396,8 @@ function setupEventSource() {
     metadataDeadline = 0;
     pendingTaskSessionIds.clear();
     pendingAgentSessionIds.clear();
-    const sessionsLoaded = fetchSessions().catch(() => {});
-    if (viewMode === 'project' && currentProjectPath) {
-      await sessionsLoaded;
-      fetchProjectView(currentProjectPath);
-    } else if (currentSessionId) {
+    fetchSessions().catch(() => {});
+    if (currentSessionId) {
       fetchTasks(currentSessionId).catch(() => {});
       await refreshSessionDetail(currentSessionId);
     }
@@ -14085,14 +13899,6 @@ document.addEventListener('click', (e) => {
   if (newBtn) {
     e.stopPropagation();
     openNewSession(newBtn.dataset.projectPath);
-    return;
-  }
-
-  const projectBtn = e.target.closest('.project-view-btn');
-  if (projectBtn) {
-    e.stopPropagation();
-    const projectPath = projectBtn.dataset.projectPath;
-    if (projectPath) fetchProjectView(projectPath);
     return;
   }
 
@@ -22261,7 +22067,6 @@ function screenSnapshot() {
     onScreen: isOnScreen(),
     focusedAt: lastFocusAt,
     session: sid ? sessionCardOf(sid) : null,
-    project: viewMode === 'project' ? currentProjectPath : null,
     terminal: terminal ? (terminalCovers() ? 'shown' : 'split') : sid && terminalAvailable() ? 'hidden' : null,
     shown: split ? [split.l, split.r] : sid ? [getActivePaneId(sid)] : [],
     panes: sid ? paneLayout(sid).panes.map(({ id, kind, title, target }) => ({ id, kind, title, target })) : [],
@@ -23727,33 +23532,16 @@ getJson('/api/config')
     if (appConfig.kanbot && footerState.version) renderSidebarFooter(footerState.rl);
   })
   .then(restorePendingSessions)
-  .then(() =>
-    fetchSessions(
-      true,
-      urlState.projectView ? null : urlState.session || (lastView?.view === 'session' ? lastView.session : null),
-    ),
-  )
+  .then(() => fetchSessions(true, urlState.session || (lastView?.view === 'session' ? lastView.session : null)))
   .then(async () => {
     requestIdleCallback(prewarmShellDrawer);
     const focusZoneBeforeReload = tabStore.getItem(FOCUS_ZONE_KEY);
-    if (urlState.projectView) {
-      try {
-        await fetchProjectView(atob(urlState.projectView));
-      } catch (_) {
-        showNoSession();
-      }
-    } else if (urlState.session) {
+    if (urlState.session) {
       restoreTerminalFocus(focusZoneBeforeReload, urlState.session);
       await fetchTasks(urlState.session);
     } else {
       const last = loadLastView();
-      if (last?.view === 'project' && last.projectPath && sessions.some((s) => s.project === last.projectPath)) {
-        try {
-          await fetchProjectView(last.projectPath);
-        } catch (_) {
-          showNoSession();
-        }
-      } else if (last?.view === 'session' && last.session && sessions.some((s) => s.id === last.session)) {
+      if (last?.view === 'session' && last.session && sessions.some((s) => s.id === last.session)) {
         restoreTerminalFocus(focusZoneBeforeReload, last.session);
         await fetchTasks(last.session);
       } else {
@@ -23785,13 +23573,7 @@ window.addEventListener('popstate', () => {
   // fetchSessions derives query params from the globals set above — refetch so
   // back/forward across a filter change doesn't render a stale server-filtered list.
   fetchSessions(false);
-  if (s.projectView) {
-    try {
-      fetchProjectView(atob(s.projectView));
-    } catch (_) {
-      showNoSession();
-    }
-  } else if (s.session) fetchTasks(s.session);
+  if (s.session) fetchTasks(s.session);
   else showNoSession();
   if (s.messages !== messagePanelOpen) toggleMessagePanel();
 });

@@ -1,6 +1,6 @@
 ---
 title: Sessions and the board
-description: Find a session in the sidebar, read its tasks on the board, and switch between the two view modes.
+description: Find a session in the sidebar and read its tasks on the board.
 ---
 
 import Shot from '../../../kit/Shot.astro';
@@ -63,7 +63,6 @@ In **Active**, the sidebar groups sessions under project headers. A project head
 - The full path as a breadcrumb. Click it to copy the path.
 - A **+** button that starts a new session in that folder. It shows only when the [embedded terminal](/claude-code-kanban/guides/embedded-terminal/) is available.
 - A scratchpad button.
-- A project view button that opens the [project view](#view-modes).
 
 When other project groups show, sessions with no project go under **Ungrouped**. In **All sessions**, the sidebar shows your named groups first, then a flat list of the other sessions.
 
@@ -123,14 +122,7 @@ Click a card to open **Task Details**. The panel shows the status, the owner, th
 - Click the description to edit it, then click **Save** or **Cancel**.
 - Click the trash button or press <kbd>Ctrl+D</kbd> to delete the task. A dialog asks you to confirm, because you cannot undo a delete.
 
-## View modes
-
-The board has two view modes:
-
-- **Single session.** Click a session card. You can add, edit, move and delete tasks.
-- **Project view.** Click the project view button on a project header. The board shows the tasks of all sessions in that project. Task Details is read-only here. You cannot edit or delete a task.
-
-In project view, each task id starts with the first 4 characters of its task folder, so ids from different sessions do not clash.
+## Home view
 
 When no session is open, the board shows the home view: **No session open** and a list of the main keys. Click a row to run it. The home button in the Sessions header, the <kbd>H</kbd> key, the reset button and a change of the project filter close the open session.
 
@@ -146,7 +138,7 @@ If the board stays empty while Claude works, the task tools may be off. See [The
 
 ## Share a view
 
-The page URL keeps the view mode, the open session, the filters, the owner filter, the search text and whether the session log is open. Copy the URL to share the view or to open it again later.
+The page URL keeps the open session, the filters, the owner filter, the search text and whether the session log is open. Copy the URL to share the view or to open it again later.
 
 ## Themes and the sidebar footer
 

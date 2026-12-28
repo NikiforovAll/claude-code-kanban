@@ -12435,12 +12435,11 @@ pre.mermaid[data-mermaid-error]::before {
 /* #endregion */
 
 /* #region PROJECT_GROUPS */
-.project-group-header {
+.project-group-header,
+.session-group-header {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px 6px;
-  margin-top: 4px;
   cursor: pointer;
   user-select: none;
   font-size: 11px;
@@ -12448,11 +12447,17 @@ pre.mermaid[data-mermaid-error]::before {
   color: var(--text-secondary);
 }
 
+.project-group-header {
+  padding: 4px 10px 6px;
+  margin-top: 4px;
+}
+
 .project-group-header:first-child {
   margin-top: 0;
 }
 
-.project-group-header:hover {
+.project-group-header:hover,
+.session-group-header:hover {
   color: var(--text-primary);
 }
 
@@ -12492,31 +12497,21 @@ pre.mermaid[data-mermaid-error]::before {
   white-space: nowrap;
 }
 
-.project-group-header .group-name {
-  flex: 1;
-}
-
-.project-view-btn,
 .project-new-btn,
 .header-pad-btn {
   color: var(--text-muted);
   cursor: pointer;
   display: flex;
   align-items: center;
+  opacity: 0;
   transition:
     color 0.15s,
     opacity 0.15s;
 }
 
-.project-view-btn:hover,
 .project-new-btn:hover,
 .header-pad-btn:hover {
   color: var(--accent);
-}
-
-.project-new-btn,
-.header-pad-btn {
-  opacity: 0;
 }
 
 .project-group-header:hover .project-new-btn,
@@ -12536,19 +12531,19 @@ pre.mermaid[data-mermaid-error]::before {
   opacity: 1;
 }
 
-.project-group-header .group-count {
+.group-count {
   font-weight: 400;
   color: var(--text-muted);
   font-size: 10px;
   line-height: 1;
 }
 
-.project-group-header .group-count-active {
+.group-count-active {
   color: var(--success);
   font-weight: 500;
 }
 
-.project-group-header .group-count-sep {
+.group-count-sep {
   margin: 0 1px;
   opacity: 0.5;
 }
@@ -12668,7 +12663,6 @@ pre.mermaid[data-mermaid-error]::before {
 
 .sg-transient .group-name {
   font-weight: 500;
-  color: var(--text-secondary);
 }
 
 .sg-keep {
@@ -12730,18 +12724,9 @@ pre.mermaid[data-mermaid-error]::before {
 }
 
 .session-group-header {
-  display: flex;
-  align-items: center;
-  gap: 6px;
   padding: 7px 10px;
   margin-top: 2px;
-  cursor: pointer;
-  user-select: none;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-primary);
   border-radius: 4px;
-  background: transparent;
 }
 
 .session-group-header:hover {

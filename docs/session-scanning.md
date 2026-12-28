@@ -177,7 +177,7 @@ The page keeps the last reply's id and kind per session with the `modifiedAt` it
 
 `public/app.js` is largely SSE-driven, with these timers:
 
-- `agentPollInterval` — every 3 s, while any footer agent is active or idle or a background task runs, refetches agents for the focused session, or for every session in project view (`renderAgentFooter`). It catches status changes that come only from the server's TTL checks and write no file.
+- `agentPollInterval` — every 3 s, while any footer agent is active or idle or a background task runs, refetches agents for the focused session (`renderAgentFooter`). It catches status changes that come only from the server's TTL checks and write no file.
 - `agentDurationInterval` — re-renders elapsed time in the agent footer every 1 s (10 s when no agent is active or idle); pure render, no fetch.
 - Fallback poll — `fetchSessions()` every 30 s in case SSE drops silently (`setupEventSource`).
 
