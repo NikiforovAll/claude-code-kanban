@@ -501,20 +501,14 @@ function isTeamSession(sessionId) {
 }
 
 const teamConfigCache = new Map();
-const TEAM_CACHE_TTL = 5000;
+// Every session gets a self-team and the session list loads them all, so a cap below the number of
+// teams would read every config again on each request.
+const TEAM_CACHE_MAX = 10000;
 
 function loadTeamConfig(teamName) {
-  const cached = teamConfigCache.get(teamName);
-  if (cached && Date.now() - cached.ts < TEAM_CACHE_TTL) return cached.data;
-  try {
-    const configPath = teamConfigPath(teamName);
-    if (!configPath || !existsSync(configPath)) return null;
-    const data = JSON.parse(readFileSync(configPath, 'utf8'));
-    teamConfigCache.set(teamName, { data, ts: Date.now() });
-    return data;
-  } catch {
-    return null;
-  }
+  const file = teamConfigPath(teamName);
+  if (!file) return null;
+  return cachedByMtime(teamConfigCache, teamName, file, () => JSON.parse(readFileSync(file, 'utf8')), null, TEAM_CACHE_MAX);
 }
 
 function resolveSessionId(sessionId) {
@@ -1270,10 +1264,12 @@ app.get('/api/sessions', async (req, res) => {
     const sessionsMap = new Map();
 
     // First, add sessions that have tasks directories
+    const taskDirNames = new Set();
     if (existsSync(TASKS_DIR)) {
       const entries = readdirSync(TASKS_DIR, { withFileTypes: true });
 
       for (const entry of entries) {
+        taskDirNames.add(entry.name);
         if (entry.isDirectory() && isUUID(entry.name)) {
           const sessionPath = path.join(TASKS_DIR, entry.name);
           // Get metadata for this session
@@ -1457,8 +1453,8 @@ app.get('/api/sessions', async (req, res) => {
             // the tasks would be silently orphaned. Recover them: attach to the owning card — the
             // recorded leadSessionId when it has one, else the live session continuing it (resolved
             // from the session registry), else a freshly-built fallback lead card.
+            if (!taskDirNames.has(dir.name)) continue;
             const teamTaskDir = path.join(TASKS_DIR, dir.name);
-            if (!existsSync(teamTaskDir)) continue;
             const counts = getTaskCounts(teamTaskDir);
 
             const ownerCard = sessionsMap.get(leaderId) || sessionsMap.get(resolveSelfTeamOwner(cfg));
@@ -1503,8 +1499,8 @@ app.get('/api/sessions', async (req, res) => {
             // Prefer team task dir over an empty session-UUID task dir — when a team session has
             // both a UUID-named dir (often empty: just .lock/.highwatermark) and a team-named dir
             // holding the real tasks, the leader card otherwise shows 0/0.
-            const teamTaskDir = path.join(TASKS_DIR, dir.name);
-            if (existsSync(teamTaskDir)) {
+            if (taskDirNames.has(dir.name)) {
+              const teamTaskDir = path.join(TASKS_DIR, dir.name);
               attachTeamTasks(existing, teamTaskDir, dir.name, getTaskCounts(teamTaskDir));
             }
             // Re-check agent status with isTeam=true
