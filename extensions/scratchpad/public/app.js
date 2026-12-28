@@ -1,7 +1,8 @@
 'use strict';
 
-// The viewer uses most plain keys ([, ], Escape, letters); it leaves these free.
-const hub = window.ClaudeHub?.connect({ plainHostKeys: ['\\', '|'] }) ?? null;
+// The viewer uses most plain keys ([, ], letters); it leaves \ and | free. It handles Escape first, and
+// says when it had nothing to close (__scratchEsc).
+const hub = window.ClaudeHub?.connect({ plainHostKeys: ['\\', '|', 'Escape'] }) ?? null;
 const frame = document.getElementById('viewer');
 const params = new URLSearchParams(location.search);
 // In a Kanban pane the pane is the pad, so the list stays hidden. The hub tab's parent is the top window.
@@ -124,7 +125,7 @@ const PAD_STEP = { 'alt+ArrowUp': -1, 'alt+ArrowDown': 1 };
 
 function sendKeys() {
   if (!viewerOrigin || !frame.contentWindow || !window.ClaudeHubKeys) return;
-  const sigs = hostClaims.map((k) => ClaudeHubKeys.keySigs(k)[0]).filter(Boolean);
+  const sigs = hostClaims.filter((k) => k.key !== 'Escape').map((k) => ClaudeHubKeys.keySigs(k)[0]).filter(Boolean);
   if (!inPane) sigs.push(...ClaudeHubKeys.keySigs(LIST_KEY));
   const combos = [...(hub?.forwardCombos() ?? []), ...(inPane ? [] : Object.keys(PAD_STEP))];
   frame.contentWindow.postMessage({ type: 'scratchpads:keys', combos, sigs }, viewerOrigin);
@@ -155,9 +156,23 @@ window.addEventListener('message', (e) => {
   if (e.source !== frame.contentWindow || e.origin !== viewerOrigin) return;
   if (type === 'scratchpads:ready') sendKeys();
   else if (type === 'scratchpads:key') replayKey(e.data);
+  else if (e.data?.__scratchEsc === 1 && inPane) replayKey({ key: 'Escape', code: 'Escape' });
 });
 hub?.onKeys(sendKeys);
 hub?.onStatus(sendKeys);
+// #endregion
+
+// #region FOCUS
+// Kanban gives focus to this page, and in a pane the page is only the viewer around it.
+function focusViewer() {
+  if (!inPane || frame.hidden || !document.hasFocus()) return;
+  // Not frame.focus(): the viewer is another site, and after that call Chrome gives this page the focus
+  // again when Kanban takes it.
+  frame.contentWindow.focus();
+}
+// Kanban's focus call still runs when this event fires, and its end would take the focus back.
+window.addEventListener('focus', () => setTimeout(focusViewer));
+frame.addEventListener('load', focusViewer);
 // #endregion
 
 // #region PADS

@@ -7730,7 +7730,7 @@ function setFocusZone(zone, target) {
   focusZone = zone;
   if (zone === 'sidebar') {
     const active = document.activeElement;
-    if (active && document.getElementById('main-content').contains(active)) active.blur();
+    if (active?.closest('#main-content, #pane-views')) active.blur();
     expandSidebar();
     const items = getNavigableItems();
     if (items.length > 0) {
@@ -8198,6 +8198,7 @@ const SHORTCUT_TABS = [
           { keys: ['{', '}'], label: 'Focus left / right side of a split' },
           { keys: ['Alt', '{ / }'], combo: true, label: 'Focus left / right side of a split, from a shell too' },
           { keys: ['Alt', 'W'], combo: true, label: 'Close the focused pane' },
+          { keys: ['Esc'], label: 'From a pane to the sidebar, when nothing in the pane or on the board is open' },
           { keys: ['Shift', 'F10'], combo: true, label: 'Focused tab menu (or Menu key)' },
         ],
       },
@@ -9901,6 +9902,7 @@ document.addEventListener('keydown', (e) => {
     if (detailPanel.classList.contains('visible')) closeDetailPanel();
     else if (agentLogMode) exitAgentLogMode();
     else if (messagePanelOpen) toggleMessagePanel();
+    else if (inPane) setFocusZone('sidebar');
     else if (focusZone === 'sidebar') {
       // Plain unfocus — drop the keyboard cursor without jumping into the board
       clearKbSelection();
@@ -10601,8 +10603,10 @@ window.addEventListener('message', (e) => {
   const frame = bridgedFrameEls().find((f) => f.contentWindow === e.source);
   if (!frame) return;
   if (type === 'action') sendPreviewAction(frame, e.data);
-  else if (type === 'scroll') paneFrameScroll.set(frame, { x: e.data.x, y: e.data.y });
-  else if (type === 'key') replayKey(e.data, frame);
+  else if (type === 'scroll') {
+    // The report of Chrome's reset to 0 can arrive while the frame is hidden.
+    if (!hiddenPaneFrames.has(frame)) paneFrameScroll.set(frame, { x: e.data.x, y: e.data.y });
+  } else if (type === 'key') replayKey(e.data, frame);
   else {
     const url = linkUrl(e.data.href);
     if (url) hub.openExternal(url);
@@ -10959,7 +10963,7 @@ let currentPreviewPath = null;
 let currentPreviewContent = null;
 // The session a CLI preview was sent for, which need not be the one on screen.
 let previewSessionId = null;
-let previewFromTerminal = false;
+let previewReturnFocus = null;
 
 function readStoredList(key) {
   const arr = store.readJson(key);
@@ -11106,7 +11110,11 @@ function createPreviewFrame(className, srcdoc, sandbox = 'allow-scripts allow-po
   frame.setAttribute('referrerpolicy', 'no-referrer');
   frame.srcdoc = srcdoc;
   bridgedFrames.add(frame);
-  frame.addEventListener('load', () => sendBridgeClaimsAll([frame], bridgeClaims(keyClaims())));
+  frame.addEventListener('load', () => {
+    sendBridgeClaimsAll([frame], bridgeClaims(keyClaims()));
+    // Focus given before the document loads stays on the frame element, out of the document's keys.
+    if (document.activeElement === frame) frame.contentWindow?.focus();
+  });
   return frame;
 }
 
@@ -11242,8 +11250,15 @@ function openPreviewModal(filePath, content, kind, sessionId, assetBase) {
   document.getElementById('preview-modal-meta').textContent = filePath;
   document.getElementById('preview-modal').classList.add('visible');
   // A preview the CLI opens finds focus in the terminal frame, whose keys never reach the board's Esc.
-  previewFromTerminal ||= terminalPaneFocused();
-  document.querySelector('#preview-modal .modal').focus();
+  const origin = focusOrigin();
+  if (origin === 'terminal' || !document.getElementById('preview-modal').contains(origin)) previewReturnFocus = origin;
+  const modalEl = document.querySelector('#preview-modal .modal');
+  modalEl.focus({ preventScroll: true });
+  // Not before the load: Chrome drops the focus of a frame that still loads.
+  const htmlFrame = bodyEl.querySelector(':scope > .preview-html-frame');
+  htmlFrame?.addEventListener('load', () => {
+    if (document.activeElement === modalEl) focusPaneTarget(htmlFrame);
+  });
   updatePreviewLinkBtn();
   syncPreviewPaneBtn();
   if (sessionId && sessionId !== paneSessionId()) fetchPaneLayout(sessionId);
@@ -11331,8 +11346,8 @@ function closePreviewModal() {
   currentPreviewPath = null;
   currentPreviewContent = null;
   previewSessionId = null;
-  if (previewFromTerminal) focusTerminalPane();
-  previewFromTerminal = false;
+  returnFocusTo(previewReturnFocus);
+  previewReturnFocus = null;
 }
 
 function openFileInEditor(filePath) {
@@ -16914,7 +16929,7 @@ function mountPane(sid, pane) {
   paneViews.appendChild(view);
   paneFrames.set(key, view);
   loadPaneView(sid, pane, view).then(() => {
-    if (paneFocusWanted === key && activePaneView() === view) focusActivePane();
+    grantPaneFocus(view);
   });
   while (paneFrames.size > PANE_FRAME_LIMIT) {
     const [oldKey, oldView] = paneFrames.entries().next().value;
@@ -17009,9 +17024,7 @@ async function loadPaneView(sid, pane, view, scroll) {
       : ['pane-frame modal-zoomable themed-frame', themedSrcdoc(data.content, data.assetBase)];
     const frame = createPreviewFrame(cls, doc);
     frame.title = pane.title;
-    // Focus given before the document loads stays on the frame element, out of the document's keys.
     frame.addEventListener('load', () => {
-      if (document.activeElement === frame) frame.contentWindow?.focus();
       if (scroll && !pane.show) postPaneScroll(frame, scroll);
     });
     view.appendChild(frame);
@@ -17243,20 +17256,46 @@ function activePaneView() {
   return wantsTerminal() ? null : paneViews.querySelector('.pane-view.on.pane-focus');
 }
 
-// A URL page is on another origin and would keep every key from the board, so it gets no focus.
+// A URL page would keep every key from the board, so it gets focus only after its hub:hostReady,
+// which says that it hands the board's keys back.
 function paneFocusTarget(view) {
-  return view?.querySelector(':scope > .pane-doc > .pane-doc-body, :scope > .pane-frame:not(.pane-url-frame)');
+  const frame = view?.classList.contains('keys-bridged') ? '.pane-frame' : '.pane-frame:not(.pane-url-frame)';
+  return view?.querySelector(`:scope > .pane-doc > .pane-doc-body, :scope > ${frame}`);
 }
 
-let paneFocusWanted = null;
+// The focus request of a pane that cannot take focus yet. The user's next key, click or focus change drops it.
+let paneFocusWait = null;
+
+function dropPaneFocusWait() {
+  paneFocusWait?.stop.abort();
+  paneFocusWait = null;
+}
 
 // The key that switches panes also moves focus into the pane, so its content takes the scroll keys.
 function focusActivePane() {
+  dropPaneFocusWait();
   const view = activePaneView();
   const target = paneFocusTarget(view);
-  paneFocusWanted = view && !view.firstElementChild ? view.dataset.key : null;
-  if (target) focusPaneTarget(target);
-  else if (paneViews.contains(document.activeElement)) document.activeElement.blur();
+  if (target) {
+    focusPaneTarget(target);
+    return;
+  }
+  if (paneViews.contains(document.activeElement)) document.activeElement.blur();
+  if (!view || (view.firstElementChild && !view.querySelector(':scope > .pane-url-frame'))) return;
+  const stop = new AbortController();
+  paneFocusWait = { key: view.dataset.key, active: document.activeElement, stop };
+  for (const type of ['keydown', 'pointerdown', 'focusin']) {
+    document.addEventListener(type, dropPaneFocusWait, { capture: true, signal: stop.signal });
+  }
+}
+
+// A click into another frame, such as the terminal, fires none of those events here, so the focus is checked too.
+function grantPaneFocus(view) {
+  if (!paneFocusWait || paneFocusWait.key !== view.dataset.key) return;
+  const active = document.activeElement;
+  const moved = active !== paneFocusWait.active && active !== document.body;
+  if (moved || !document.hasFocus() || isAnyModalOpen() || activePaneView() !== view) dropPaneFocusWait();
+  else focusActivePane();
 }
 
 function focusPaneTarget(target) {
@@ -17814,7 +17853,6 @@ async function addPane(raw, { sid = paneSessionId(), show = false, label } = {})
   closePanePop();
   if (!show) return syncPanes();
   revealPane(sid, onScreen);
-  if (sid === paneSessionId() && !wantsTerminal()) focusActivePane();
 }
 
 // Shows the added pane. True when its session is still on screen, null when the add failed.
@@ -18701,7 +18739,7 @@ function focusOrigin() {
 function returnFocusTo(origin) {
   document.activeElement.blur();
   if (origin === 'terminal') focusTerminalPane();
-  else if (origin?.isConnected) origin.focus();
+  else if (origin?.isConnected) focusPaneTarget(origin);
 }
 
 function leaveTerminalPane() {
@@ -19000,7 +19038,10 @@ window.addEventListener('message', (e) => {
   const { dock, frame } = pageFrameOf(e);
   if (!frame) return;
   if (type === 'hub:hostReady') {
-    if (!dock) frame.parentElement.classList.add('keys-bridged');
+    if (!dock) {
+      frame.parentElement.classList.add('keys-bridged');
+      grantPaneFocus(frame.parentElement);
+    }
     const plain = Array.isArray(e.data.plainKeys) ? e.data.plainKeys.filter((k) => typeof k === 'string') : [];
     if (plain.length) {
       frame.hostPlainKeys = plain;
@@ -19224,9 +19265,10 @@ for (const type of ['pointerup', 'pointercancel']) {
   document.addEventListener(type, () => (boardPointerDown = false), true);
 }
 window.addEventListener('focus', () => {
-  if (!terminalHadFocus || boardPointerDown) return;
+  if (boardPointerDown) return;
   setTimeout(() => {
     const active = document.activeElement;
+    if (active.matches('.pane-view.on > .pane-frame')) focusPaneTarget(active);
     if (terminalHadFocus && termState.shown && (active === document.body || active === termFrame.el)) {
       focusTerminalPane();
     }
@@ -20745,7 +20787,6 @@ function createShowFrame(title, srcdoc) {
     const waited = !frame.loaded && document.activeElement === frame.parentElement;
     frame.loaded = true;
     if (waited) frame.focus();
-    else if (frame === document.activeElement) frame.contentWindow?.focus();
   });
   showState.frame = frame;
   showState.frameFocused = false;
@@ -21489,16 +21530,20 @@ async function openShowInPane() {
 }
 
 // `onScreen` is postPane's result: null failed, true is already in view unless the terminal covers it.
-function revealPane(sid, onScreen) {
+async function revealPane(sid, onScreen, { focus = true } = {}) {
   if (onScreen && !wantsTerminal()) syncPanes();
-  else if (sid === currentSessionId && wantsTerminal()) toggleTerminal();
-  else openSession(sid);
+  else if (sid === currentSessionId && wantsTerminal()) {
+    setTerminalMode(sid, false);
+    syncTerminal();
+  } else await openSession(sid);
+  if (focus && sid === paneSessionId()) focusActivePane();
 }
 
 // `pane show` and `pane add --show`. Another session on screen stays there and gets a toast.
 function handlePaneShowEvent({ sessionId: sid, paneId, title }) {
   setActivePaneId(sid, paneId);
-  if (sid === paneSessionId()) revealPane(sid, true);
+  // An agent's pane takes no focus, except from the terminal that it covers.
+  if (sid === paneSessionId()) revealPane(sid, true, { focus: terminalPaneFocused() });
   else if (paneId !== 'board') {
     showToast(`${title} is ready to view`, 'success', { label: 'Open', onClick: () => revealPane(sid, false) });
   }
