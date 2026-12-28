@@ -10133,6 +10133,7 @@ function startReview(opts) {
   };
   if (!frame) {
     document.addEventListener('mouseup', () => setTimeout(offerReviewComment, 0), { signal });
+    onFoundSelection(() => reviewPopMode !== 'editor' && offerReviewComment(), signal);
     contentEl.addEventListener('mousemove', (e) => queueReviewHover(e.clientX, e.clientY), { signal });
   }
   window.addEventListener('message', onReviewFrameMessage, { signal });
@@ -10170,7 +10171,7 @@ function stopReview() {
   syncReviewSendClaims();
 }
 
-// The three helpers below are also handed to `reviewBridge` as source text, so each must use
+// The four helpers below are also handed to `reviewBridge` as source text, so each must use
 // only its arguments and the globals of whichever document it runs in.
 function reviewTextBefore(root, container, offset) {
   const before = root.ownerDocument.createRange();
@@ -10193,6 +10194,25 @@ function reviewRangeAt(x, y, entries) {
   if (!at?.offsetNode) return null;
   for (const [key, range] of entries) if (range?.isPointInRange(at.offsetNode, at.offset)) return key;
   return null;
+}
+
+// Closing the browser's find bar selects the match with no mouse event. The page has no focus while
+// the bar is open, and the selection can arrive before or after focus comes back.
+function onFoundSelection(offer, signal) {
+  let focusedAt = Number.NEGATIVE_INFINITY;
+  let pressed = false;
+  const press = (e) => (pressed = e.type === 'mousedown');
+  document.addEventListener('mousedown', press, { capture: true, signal });
+  document.addEventListener('mouseup', press, { capture: true, signal });
+  window.addEventListener('blur', () => (pressed = false), { signal });
+  window.addEventListener('focus', () => (focusedAt = performance.now()), { signal });
+  document.addEventListener(
+    'selectionchange',
+    () => {
+      if (!pressed && (!document.hasFocus() || performance.now() - focusedAt < 500)) offer();
+    },
+    { signal },
+  );
 }
 
 function queueReviewHover(x, y) {
@@ -10377,7 +10397,7 @@ function postToReviewFrame(type, id) {
 
 // Runs inside the preview iframe as source text, so it must not close over anything outside
 // its own body and arguments.
-function reviewBridge(textBefore, headingBefore, rangeAt, comboOf, fieldSelector, keepsArrow) {
+function reviewBridge(textBefore, headingBefore, rangeAt, onFound, comboOf, fieldSelector, keepsArrow) {
   const P = 'cck-review:';
   const marks = new Map();
   let pending = null;
@@ -10442,25 +10462,25 @@ function reviewBridge(textBefore, headingBefore, rangeAt, comboOf, fieldSelector
     }
     return { element, selector: parts.join(' > '), heading: headingBefore(document, el) };
   };
-  document.addEventListener('mouseup', () =>
-    setTimeout(() => {
-      const sel = getSelection();
-      const quote = sel && !sel.isCollapsed && sel.rangeCount ? sel.toString().trim() : '';
-      if (!quote) {
-        pending = null;
-        return;
-      }
-      pending = sel.getRangeAt(0).cloneRange();
-      const r = pending.getBoundingClientRect();
-      send({
-        type: 'select',
-        quote,
-        pos: textBefore(document.body, pending.startContainer, pending.startOffset).length,
-        rect: { left: r.left, top: r.top, bottom: r.bottom },
-        context: describe(pending.commonAncestorContainer),
-      });
-    }, 0),
-  );
+  const sendSelection = () => {
+    const sel = getSelection();
+    const quote = sel && !sel.isCollapsed && sel.rangeCount ? sel.toString().trim() : '';
+    if (!quote) {
+      pending = null;
+      return;
+    }
+    pending = sel.getRangeAt(0).cloneRange();
+    const r = pending.getBoundingClientRect();
+    send({
+      type: 'select',
+      quote,
+      pos: textBefore(document.body, pending.startContainer, pending.startOffset).length,
+      rect: { left: r.left, top: r.top, bottom: r.bottom },
+      context: describe(pending.commonAncestorContainer),
+    });
+  };
+  document.addEventListener('mouseup', () => setTimeout(sendSelection, 0));
+  onFound(() => pend?.size || sendSelection());
   document.addEventListener('mousemove', (e) => {
     if (!marks.size && !hotId) return;
     hoverAt = [e.clientX, e.clientY];
@@ -10571,7 +10591,7 @@ function keepsArrow(e) {
   return false;
 }
 
-const REVIEW_BRIDGE_TAG = `<script data-cck>(${reviewBridge})(${reviewTextBefore}, ${reviewHeadingBefore}, ${reviewRangeAt}, ${ClaudeHub.comboOf}, ${JSON.stringify(TEXT_FIELD_SELECTOR)}, ${keepsArrow});</script>`;
+const REVIEW_BRIDGE_TAG = `<script data-cck>(${reviewBridge})(${reviewTextBefore}, ${reviewHeadingBefore}, ${reviewRangeAt}, ${onFoundSelection}, ${ClaudeHub.comboOf}, ${JSON.stringify(TEXT_FIELD_SELECTOR)}, ${keepsArrow});</script>`;
 
 // The Vimium extension takes j, k, d, u and g before the page does, and scrolls the element of the
 // last trusted DOMActivate, which is a tab or a button after a click there. A click event from a
