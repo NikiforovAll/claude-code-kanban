@@ -24,8 +24,8 @@ function makePage(kinds) {
     dismissedSessionIds: new Map(),
     pinned: new Set(),
     isAnyPinned: (id) => ctx.pinned.has(id),
-    snoozed: new Map(),
-    inboxSnoozes: () => ctx.snoozed,
+    choices: new Map(),
+    inboxChoices: () => ctx.choices,
     inboxState: (s) => s.state,
     skipOffScreen: () => ctx.offScreen,
     renderInboxCount: (n) => {
@@ -80,16 +80,29 @@ describe('inbox count', () => {
     const page = makePage({ a: 'ask', b: 'ask' });
     page.setInboxCountList([row('a'), row('b')]);
     await settle();
-    page.snoozed.set('a', 'a-ask');
+    page.choices.set('a', 'a-ask');
     page.refreshInboxCount();
     assert.equal(page.shown, 1);
     page.dismissedSessionIds.set('b', 1);
     page.refreshInboxCount();
     assert.equal(page.shown, 0);
-    page.snoozed.clear();
+    page.choices.clear();
     page.refreshInboxCount();
     assert.equal(page.shown, 1);
     assert.equal(page.asked.length, 1);
+  });
+
+  it('counts a marked reply, also of an unread session, until the next one', async () => {
+    const page = makePage({ a: 'said', b: 'said', c: 'said' });
+    page.choices.set('a', 'marked:a-said').set('b', 'marked:b-said');
+    page.setInboxCountList([row('a'), row('b', 'unread'), row('c', 'unread')]);
+    await settle();
+    assert.equal(page.shown, 2);
+    assert.deepEqual(page.asked, [['a', 'b']]);
+    page.kinds.a = 'done';
+    page.setInboxCountList([row('a', 'idle', '2'), row('b', 'work')]);
+    await settle();
+    assert.equal(page.shown, 0);
   });
 
   it('does not count a reply just answered from the Inbox', async () => {

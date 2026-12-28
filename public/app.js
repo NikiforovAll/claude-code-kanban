@@ -15421,8 +15421,10 @@ let ibLoadedAt = 0;
 let ibLoadError = '';
 let ibAgeTimer = null;
 const INBOX_AGE_MS = 30 * 1000;
-const INBOX_SNOOZED_KEY = 'inbox-snoozed';
-const INBOX_SNOOZED_MAX = 300;
+// The name is from before the marks: it keeps the snoozes stored by 7.42.0 and later.
+const INBOX_CHOICES_KEY = 'inbox-snoozed';
+const INBOX_CHOICES_MAX = 300;
+const INBOX_SWITCH = { snooze: 'Snooze', wake: 'Wake', mark: 'Mark as waiting', unmark: 'Unmark' };
 
 function inboxState(s) {
   if (isWaitingSession(s)) return 'need';
@@ -15433,41 +15435,42 @@ function inboxState(s) {
 
 const inInbox = (s) => !dismissedSessionIds.has(s.id) || isAnyPinned(s.id);
 
-// [session id, reply id] pairs, oldest first.
-const inboxSnoozes = () => new Map(readStoredList(INBOX_SNOOZED_KEY));
+// The replies the user snoozed or marked as waiting, oldest first: session id to a reply id, or to its `inbox.markId()`.
+const inboxChoices = () => new Map(readStoredList(INBOX_CHOICES_KEY));
 
-function toggleInboxSnooze() {
+function switchInboxWaiting() {
   const idx = ibShown.findIndex((r) => r.id === ibSelectedId);
   const row = ibShown[idx];
-  if (!row || !inbox.canSnooze(row)) return;
-  const snooze = !inbox.isSnoozed(row);
-  const next = snooze ? (ibShown[idx + 1] ?? ibShown[idx - 1] ?? row) : row;
-  const snoozes = inboxSnoozes();
-  snoozes.delete(row.id);
-  if (snooze) snoozes.set(row.id, row.reply.id);
-  if (!store.writeJson(INBOX_SNOOZED_KEY, [...snoozes].slice(-INBOX_SNOOZED_MAX))) {
-    showToast('Could not save the snooze: the browser storage is full', 'error');
+  const action = row && inbox.switchOf(row);
+  if (!action) return;
+  const choice = { snooze: row.reply.id, mark: inbox.markId(row.reply) }[action];
+  const choices = inboxChoices();
+  choices.delete(row.id);
+  if (choice) choices.set(row.id, choice);
+  if (!store.writeJson(INBOX_CHOICES_KEY, [...choices].slice(-INBOX_CHOICES_MAX))) {
+    showToast('Could not save it: the browser storage is full', 'error');
     return;
   }
-  row.snoozedReply = snooze ? row.reply.id : undefined;
+  row.choice = choice;
   refreshInboxCount();
+  const stops = action === 'snooze' || action === 'unmark';
   ibPicked = true;
-  ibSelectedId = next.id;
+  ibSelectedId = ((stops && (ibShown[idx + 1] ?? ibShown[idx - 1])) || row).id;
   renderInbox();
 }
 
 // What the waiting rule reads, for the dialog's rows and the count on its button.
-const inboxRuleRow = (s, snoozes) => ({
+const inboxRuleRow = (s, choices) => ({
   id: s.id,
   state: inboxState(s),
-  snoozedReply: snoozes.get(s.id),
+  choice: choices.get(s.id),
   sent: ibSent.get(s.id)?.reply,
 });
 
-function inboxRow(s, snoozes) {
+function inboxRow(s, choices) {
   const projectKey = sessionProjectKey(s);
   return {
-    ...inboxRuleRow(s, snoozes),
+    ...inboxRuleRow(s, choices),
     session: s,
     name: sessionDisplayName(s),
     projectKey,
@@ -15530,11 +15533,11 @@ async function loadInboxRows(token) {
   const list = await getJson('/api/sessions', null, { query: { filter: 'active', limit: 'all' } });
   if (token !== ibOpenToken) return '';
   if (!list) return 'Could not refresh';
-  const snoozes = inboxSnoozes();
+  const choices = inboxChoices();
   const old = new Map(ibRows?.map((r) => [r.id, r]));
   const rows = list.filter(inInbox).map((s) => {
     const was = old.get(s.id);
-    return { ...inboxRow(s, snoozes), reply: was?.reply, prompt: was?.prompt };
+    return { ...inboxRow(s, choices), reply: was?.reply, prompt: was?.prompt };
   });
   if (again) keepInboxPlace(new Set(rows.map((r) => r.id)));
   ibRows = rows;
@@ -15598,14 +15601,14 @@ function setInboxCountList(list) {
 }
 
 function inboxCountRows() {
-  const snoozes = inboxSnoozes();
+  const choices = inboxChoices();
   return ibCountList
     .filter((s) => (s.active || isAnyPinned(s.id)) && inInbox(s))
     .map((s) => {
       const known = ibReplies.get(s.id);
       // An undefined reply is not known yet; null is a session with none.
       const reply = known?.at === s.modifiedAt ? known.reply : undefined;
-      return { ...inboxRuleRow(s, snoozes), at: s.modifiedAt, reply };
+      return { ...inboxRuleRow(s, choices), at: s.modifiedAt, reply };
     });
 }
 
@@ -15615,7 +15618,7 @@ async function refreshInboxCount() {
   try {
     while (true) {
       const rows = inboxCountRows();
-      const ask = rows.filter((r) => r.reply === undefined && inbox.rests(r)).slice(0, INBOX_BATCH);
+      const ask = rows.filter((r) => r.reply === undefined && inbox.needsReply(r)).slice(0, INBOX_BATCH);
       const found =
         ask.length && !skipOffScreen()
           ? await getJson('/api/inbox', null, { query: { ids: ask.map((r) => r.id).join(','), lite: 1 } })
@@ -15784,10 +15787,11 @@ function markInboxAsk(reply, quote) {
 
 function renderInboxDetail(row) {
   const el = document.getElementById('inbox-detail');
-  const hint = document.getElementById('inbox-snooze-hint');
+  const hint = document.getElementById('inbox-switch-hint');
+  const action = row && inbox.switchOf(row);
   document.getElementById('inbox-open-hint').hidden = !row;
-  hint.hidden = !row || !inbox.canSnooze(row);
-  if (!hint.hidden) hint.querySelector('span').textContent = inbox.isSnoozed(row) ? 'wake' : 'snooze';
+  hint.hidden = !action;
+  if (action) hint.querySelector('span').textContent = INBOX_SWITCH[action].toLowerCase();
   renderInboxReply(row);
   if (!row) {
     el.innerHTML = '';
@@ -15811,7 +15815,7 @@ function renderInboxDetail(row) {
     row.branch && `branch ${row.branch}`,
     pin !== 'none' && pin,
   ].filter(Boolean);
-  el.innerHTML = `<div class="ib-state">${ibDot(mark)}<b>${INBOX_STATES[mark]}</b>${inbox.isSnoozed(row) ? ' &middot; snoozed' : ''} &middot; last work ${formatDate(row.at)}</div>
+  el.innerHTML = `<div class="ib-state">${ibDot(mark)}<b>${INBOX_STATES[mark]}</b>${inbox.isSnoozed(row) ? ' &middot; snoozed' : inbox.isMarked(row) ? ' &middot; marked by you' : ''} &middot; last work ${formatDate(row.at)}</div>
       <h2 class="ib-title">${escapeHtml(row.name)}</h2>
       <div class="ib-meta">${escapeHtml(meta.join(' · '))}</div>
       ${facts ? `<div class="ib-facts">${facts}</div>` : ''}
@@ -15863,12 +15867,12 @@ function renderInboxReply(row) {
   const send = show
     ? `<button type="button" tabindex="-1" class="btn btn-primary" data-send${block || sending || !draft.trim() ? ' disabled' : ''}>Send</button>`
     : '';
-  const snooze =
-    row && inbox.canSnooze(row)
-      ? `<button type="button" tabindex="-1" class="btn btn-secondary" data-snooze title="Ctrl+S">${inbox.isSnoozed(row) ? 'Wake' : 'Snooze'}</button>`
-      : '';
+  const action = row && inbox.switchOf(row);
+  const waiting = action
+    ? `<button type="button" tabindex="-1" class="btn btn-secondary" data-switch title="Ctrl+S">${INBOX_SWITCH[action]}</button>`
+    : '';
   actions.hidden = !row;
-  actions.innerHTML = `${send}<button type="button" tabindex="-1" class="btn btn-${show ? 'secondary' : 'primary'}" data-open>Open session</button>${snooze}`;
+  actions.innerHTML = `${send}<button type="button" tabindex="-1" class="btn btn-${show ? 'secondary' : 'primary'}" data-open>Open session</button>${waiting}`;
 }
 
 const selectedInboxRow = () => ibShown.find((r) => r.id === ibSelectedId);
@@ -15967,7 +15971,7 @@ function initInbox() {
     else if (matchKey(e, 'Enter')) {
       if (!e.target.closest('button, a')) openInboxSession(ibSelectedId);
       else return;
-    } else if (comboIs(e, 'ctrl+s')) toggleInboxSnooze();
+    } else if (comboIs(e, 'ctrl+s')) switchInboxWaiting();
     else if (e.key === 'Tab') focusInboxReply();
     else {
       if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) input.focus();
@@ -15996,7 +16000,7 @@ function initInbox() {
   document.getElementById('inbox-actions').addEventListener('click', (e) => {
     if (e.target.closest('[data-send]')) sendInboxReply();
     else if (e.target.closest('[data-open]')) openInboxSession(ibSelectedId);
-    else if (e.target.closest('[data-snooze]')) toggleInboxSnooze();
+    else if (e.target.closest('[data-switch]')) switchInboxWaiting();
   });
   makeModalResizable('inbox-modal', _modalEl('inbox-modal'));
   for (const [id, cssVar, min] of [

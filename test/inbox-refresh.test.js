@@ -16,7 +16,7 @@ function makePage(ids) {
     draws: [],
     asked: [],
     inInbox: () => true,
-    inboxSnoozes: () => new Map(),
+    inboxChoices: () => new Map(),
     inboxRow: (s) => ({ id: s.id, session: s }),
     formatDate: () => 'just now',
     setInboxCountList: () => {},

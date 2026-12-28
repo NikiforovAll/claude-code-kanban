@@ -1710,7 +1710,8 @@ app.get('/api/inbox', asyncRoute(async (req, res) => {
     const last = file
       ? await cachedByMtime(inboxCache, key, file, () => readLastExchange(file, { replyOnly: lite }), none, INBOX_CACHE_MAX, 0)
       : none;
-    return [id, lite ? { reply: last.reply && { id: last.reply.id, kind: last.reply.kind } } : last];
+    const { reply } = last;
+    return [id, lite ? { reply: reply && { id: reply.id, kind: reply.kind, answered: reply.answered } } : last];
   }));
   res.json(Object.fromEntries(found));
 }));

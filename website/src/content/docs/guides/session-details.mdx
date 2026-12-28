@@ -139,14 +139,16 @@ The number on the tray button is how many sessions wait for your answer. It coun
 
 It lists the active and pinned sessions of all projects in these groups:
 
-- **Waiting for your answer**: Claude asks for permission or input, or its last reply ends on a question that you did not answer. The row shows the question.
+- **Waiting for your answer**: Claude asks for permission or input, or its last reply ends on a question that you did not answer, or you marked the session as waiting. The row shows the question.
 - **Finished, not read yet**: the session finished and you did not open it since.
 - **Working now**: the row shows your last prompt.
 - **Left off this week** and **No work for over a week**: the other sessions, by their last work.
 
 The left column lists the projects and the right column lists the sessions. A pin or a star at the right end of the row marks a pinned or a sticky session. The middle shows your last prompt and Claude's last reply for the selected session. Press <kbd>Enter</kbd>, double-click the row or click **Open session** to open it. Type to search the name, project, worktree and branch, the same way as in the [session picker](#session-picker). The best match comes first in each group, and the left column counts only the matches. The search does not cover prompts and replies. See [Keyboard shortcuts](/claude-code-kanban/reference/keyboard-shortcuts/#session-inbox) for the keys.
 
-To put a question aside, press <kbd>Ctrl+S</kbd> or click **Snooze**. The session stays in the list, marked as snoozed, but no longer counts as waiting for your answer. The snooze is for that reply only: when Claude replies again, the session can wait for you again. Press <kbd>Ctrl+S</kbd> on a snoozed session to wake it. A permission prompt cannot be snoozed. This browser keeps the snoozes.
+To put a question aside, press <kbd>Ctrl+S</kbd> or click **Snooze**. The session stays in the list, marked as snoozed, but no longer counts as waiting for your answer. The snooze is for that reply only: when Claude replies again, the session can wait for you again. Press <kbd>Ctrl+S</kbd> on a snoozed session to wake it. A permission prompt cannot be snoozed.
+
+When a finished session does wait for you but Claude's last reply does not ask, press <kbd>Ctrl+S</kbd> or click **Mark as waiting**. The session moves to **Waiting for your answer** and counts there. The mark is also for that reply only: it goes when Claude replies again. Press <kbd>Ctrl+S</kbd> again to remove it. This browser keeps the snoozes and the marks.
 
 Drag the bottom-right corner to resize the Inbox, or the line between two columns to change their widths. Double-click either one to reset it. The board keeps the sizes.
 

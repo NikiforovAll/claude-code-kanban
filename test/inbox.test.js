@@ -4,7 +4,7 @@ const { mkdtempSync, writeFileSync, rmSync } = require('fs');
 const os = require('os');
 const path = require('path');
 const { readLastExchange, replySummary } = require('../lib/inbox');
-const { markOf, canSnooze, isSnoozed, isSent, nextWaiting, countMarks, groupRows, matchRows, projectsOf } = require('../public/inbox');
+const { markOf, switchOf, markId, isSnoozed, isSent, nextWaiting, countMarks, groupRows, matchRows, projectsOf } = require('../public/inbox');
 
 const user = (content, extra) => ({ type: 'user', message: { role: 'user', content }, ...extra });
 const said = (text, extra) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] }, ...extra });
@@ -77,6 +77,7 @@ describe('readLastExchange', () => {
 
   it('does not wait when the user has written since the question', async () => {
     assert.equal((await last(user('a'), said('Commit it?'), user('yes'))).reply.kind, 'said');
+    assert.equal((await last(user('a'), said('Done.'), user('go on'))).reply.answered, true);
     assert.equal((await last(user('a'), said('Commit it?'), queued('yes'))).prompt, 'yes');
   });
 
@@ -142,7 +143,7 @@ describe('inbox groups', () => {
   });
 
   it('snoozes one reply, not the session', () => {
-    const asked = (id) => ({ reply: { id, kind: 'ask', line: 'Ship?' }, snoozedReply: 'r1' });
+    const asked = (id) => ({ reply: { id, kind: 'ask', line: 'Ship?' }, choice: 'r1' });
     const same = row('same', 'idle', 0, asked('r1'));
     assert.equal(isSnoozed(same), true);
     assert.equal(markOf(same), 'idle');
@@ -151,7 +152,33 @@ describe('inbox groups', () => {
     assert.equal(markOf(row('next', 'idle', 0, asked('r2'))), 'need');
     const prompt = row('perm', 'need', 0, asked('r1'));
     assert.equal(markOf(prompt), 'need');
-    assert.equal(canSnooze(prompt), false);
+    assert.equal(switchOf(prompt), null);
+  });
+
+  it('marks one reply as waiting, whatever it says', () => {
+    const plain = (id, kind = 'said') => ({ reply: { id, kind, line: 'Done.' }, choice: 'marked:r1' });
+    const at = (state, extra) => row('s', state, 0, extra);
+    for (const state of ['idle', 'closed', 'unread']) {
+      assert.equal(markOf(at(state, plain('r1'))), 'need');
+      assert.equal(switchOf(at(state, plain('r1'))), 'unmark');
+      assert.equal(markOf(at(state, plain('r2'))), state);
+      assert.equal(switchOf(at(state, plain('r2'))), 'mark');
+    }
+    const answered = { reply: { id: 'r1', kind: 'said', answered: true } };
+    assert.equal(markOf(at('idle', { ...answered, choice: 'marked:r1' })), 'idle');
+    assert.equal(markOf(at('idle', { ...answered, choice: markId(answered.reply) })), 'need');
+    assert.equal(markOf(at('work', plain('r1'))), 'work');
+    assert.equal(switchOf(at('work', plain('r1'))), null);
+    assert.equal(markOf(at('idle', { ...plain('r1'), sent: 'r1' })), 'work');
+    assert.equal(switchOf(at('idle', { reply: null })), null);
+  });
+
+  it('switches a question between waiting and not, one step a press', () => {
+    const ask = { reply: { id: 'r1', kind: 'ask' } };
+    assert.equal(switchOf(row('s', 'idle', 0, ask)), 'snooze');
+    assert.equal(switchOf(row('s', 'idle', 0, { ...ask, choice: 'r1' })), 'wake');
+    assert.equal(switchOf(row('s', 'unread', 0, ask)), 'mark');
+    assert.equal(switchOf(row('s', 'idle', 0, { ...ask, choice: 'marked:r1' })), 'snooze');
   });
 
   it('puts the best match first in a group, and the newest first among equal ones', () => {
@@ -179,7 +206,7 @@ describe('a reply sent from the Inbox', () => {
     assert.equal(markOf({ ...asked, state: 'unread', sent: 'r1' }), 'work');
     assert.equal(markOf({ ...asked, sent: 'r1', reply: { id: 'r2', kind: 'ask' } }), 'need');
     assert.equal(markOf({ ...asked, state: 'need', sent: 'r1' }), 'need');
-    assert.equal(canSnooze({ ...asked, sent: 'r1' }), false);
+    assert.equal(switchOf({ ...asked, sent: 'r1' }), null);
     assert.equal(isSent({ ...asked, sent: null, reply: null }), true);
     assert.equal(isSent({ ...asked, sent: null, reply: undefined }), false);
     assert.equal(isSent(asked), false);

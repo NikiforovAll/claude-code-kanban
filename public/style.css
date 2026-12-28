@@ -11165,7 +11165,7 @@ select.form-input option:checked {
   border-top: 1px solid var(--border);
 }
 
-:is(#inbox-open-hint, #inbox-reply-hint, #inbox-snooze-hint):not([hidden]) {
+:is(#inbox-open-hint, #inbox-reply-hint, #inbox-switch-hint):not([hidden]) {
   display: contents;
 }
 

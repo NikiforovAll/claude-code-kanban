@@ -12,24 +12,37 @@ const inbox = (() => {
 
   // A reply sent from the Inbox answers the last reply on file until the session writes a new one.
   const isSent = (row) =>
-    row.sent !== undefined &&
-    (rests(row) || row.state === 'unread') &&
-    row.reply !== undefined &&
-    (row.reply?.id ?? null) === row.sent;
+    row.sent !== undefined && finished(row) && row.reply !== undefined && (row.reply?.id ?? null) === row.sent;
 
   // A question counts only while the session rests: a working one has moved on, and an unread one
   // is new to the user whatever it says.
   const rests = (row) => row.state === 'idle' || row.state === 'closed';
+  const finished = (row) => rests(row) || row.state === 'unread';
   const restsOnAsk = (row) => rests(row) && row.reply?.kind === 'ask' && !isSent(row);
 
   function markOf(row) {
     if (isSent(row)) return 'work';
-    return restsOnAsk(row) && !isSnoozed(row) ? 'need' : row.state;
+    return isMarked(row) || (restsOnAsk(row) && !isSnoozed(row)) ? 'need' : row.state;
   }
 
-  // A snooze holds for one reply: the next one has another id.
-  const canSnooze = (row) => restsOnAsk(row) && !!row.reply.id;
-  const isSnoozed = (row) => canSnooze(row) && row.snoozedReply === row.reply.id;
+  // The user's word on the last reply: a snoozed question does not wait, and a marked reply waits
+  // whatever it says. The choice holds for one reply: the next one has another id.
+  const canSwitch = (row) => finished(row) && !isSent(row) && !!row.reply?.id;
+  const isSnoozed = (row) => canSwitch(row) && restsOnAsk(row) && row.choice === row.reply.id;
+  const isMarked = (row) => canSwitch(row) && row.choice === markId(row.reply);
+
+  // An answer ends a mark also when no new reply follows, as after an interrupt.
+  const markId = (reply) => `marked:${reply.id}${reply.answered ? ':answered' : ''}`;
+
+  // What the key does to the row now: 'snooze' and 'unmark' stop the wait, 'wake' and 'mark' start it. Null for none.
+  function switchOf(row) {
+    if (!canSwitch(row)) return null;
+    if (markOf(row) === 'need') return restsOnAsk(row) ? 'snooze' : 'unmark';
+    return isSnoozed(row) ? 'wake' : 'mark';
+  }
+
+  // Whether the count must know the last reply. An unread session waits only by the user's choice.
+  const needsReply = (row) => rests(row) || (row.state === 'unread' && row.choice !== undefined);
 
   function groupOf(row, now) {
     const mark = markOf(row);
@@ -89,7 +102,20 @@ const inbox = (() => {
       .sort((a, b) => b.at - a.at);
   }
 
-  return { rests, isSent, nextWaiting, markOf, canSnooze, isSnoozed, groupRows, matchRows, countMarks, projectsOf };
+  return {
+    isSent,
+    nextWaiting,
+    markOf,
+    isSnoozed,
+    isMarked,
+    markId,
+    switchOf,
+    needsReply,
+    groupRows,
+    matchRows,
+    countMarks,
+    projectsOf,
+  };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = inbox;
