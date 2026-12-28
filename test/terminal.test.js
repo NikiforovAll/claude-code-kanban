@@ -601,8 +601,8 @@ describe('ptyEnv', () => {
     assert.equal(env.PORT, undefined);
   });
 
-  it('keeps the hub settings and mod list of the board out of the session', () => {
-    for (const key of ['HUB_APP_SETTINGS', 'HUB_MODS']) {
+  it('keeps the hub settings, mod list and SDK path of the board out of the session', () => {
+    for (const key of ['HUB_APP_SETTINGS', 'HUB_MODS', 'HUB_SDK_SERVER']) {
       const saved = process.env[key];
       process.env[key] = '{"terminalHost":"bundled"}';
       try {
