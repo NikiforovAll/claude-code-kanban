@@ -21410,6 +21410,8 @@ function renderDockRail() {
     store.writeJson(DOCK_LAST_KEY, dockLast);
   }
   termPane.classList.toggle('dock-rail-on', on);
+  // Kept while the terminal is hidden, so the tabs do not shift between it and the other tabs.
+  if (sid) sessionView.classList.toggle('rail-tabs', on);
   rail.hidden = !on;
   card.classList.toggle('under-addon', !!active);
   const docked = !!active || card.classList.contains('docked');

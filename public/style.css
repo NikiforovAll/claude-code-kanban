@@ -5233,6 +5233,11 @@ body.show-resizing iframe {
   display: none;
 }
 
+/* The first tab starts at the rail's inner edge, where the terminal starts. */
+.sidebar-right .session-view.terminal-tab.rail-tabs .pane-strip {
+  padding-left: 29px;
+}
+
 .session-view.pane-mode .board-side {
   display: none;
 }
@@ -5546,6 +5551,10 @@ body.show-resizing iframe {
   align-items: center;
   gap: 2px;
   margin: 0 0 3px auto;
+}
+
+.session-view.terminal-mode .pane-tools {
+  display: none;
 }
 
 .pane-tool:disabled,
