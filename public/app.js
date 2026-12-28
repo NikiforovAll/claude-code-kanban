@@ -16478,7 +16478,8 @@ function applyPaneLayout(sid, layout) {
   for (const p of held?.panes || []) {
     if (targets.get(p.id) !== p.target) unmountPane(sid, p.id);
   }
-  if (!targets.has(getActivePaneId(sid))) setActivePaneId(sid, 'board');
+  const active = getActivePaneId(sid);
+  if (active !== 'board' && !targets.has(active)) leaveTab(sid, active);
   if (sid === dockSid) renderDockRail();
   if (sid === previewSessionId) syncPreviewPaneBtn();
   if (sid === _planSessionId) syncPlanPaneBtn();
@@ -16558,6 +16559,32 @@ function setActiveTab(sid, id) {
   if (dead) dropTerminalPair(sid);
   setTerminalMode(sid, id === 'terminal' || (beside && !dead));
   notePairFocus(sid, id);
+}
+
+// Session id -> its tabs in the order they were last on screen, the newest last.
+const tabHistory = new Map();
+
+function noteTabShown(sid) {
+  const id = terminalSelected() ? 'terminal' : getActivePaneId(sid);
+  const seen = tabHistory.get(sid) || [];
+  if (seen.at(-1) !== id) tabHistory.set(sid, [...seen.filter((t) => t !== id), id]);
+}
+
+// Selects the tab that was on screen before `id`, which closes. A terminal on screen stays there.
+function leaveTab(sid, id) {
+  const { panes } = paneLayout(sid);
+  const isOpen = (t) =>
+    t !== id && (t === 'terminal' ? runningTerminals.has(sid) : t === 'board' || panes.some((p) => p.id === t));
+  const seen = (tabHistory.get(sid) || []).filter(isOpen);
+  tabHistory.set(sid, seen);
+  const i = panes.findIndex((p) => p.id === id);
+  const beside = i < 0 ? null : panes[i + 1] || panes[i - 1];
+  const under = seen.findLast((t) => t !== 'terminal') || beside?.id || 'board';
+  setActivePaneId(sid, under);
+  if (wantsTerminalFor(sid)) return;
+  if (seen.at(-1) !== 'terminal') setActiveTab(sid, under);
+  else if (hasTerminalTab()) setActiveTab(sid, 'terminal');
+  else setTerminalMode(sid, true);
 }
 
 function dropTerminalPair(sid) {
@@ -16891,6 +16918,7 @@ function syncPanes() {
   const layout = sid ? paneLayout(sid) : null;
   const pane = sid ? activePane(sid) : null;
   const split = sid ? getPaneSplit(sid) : null;
+  if (sid) noteTabShown(sid);
   sessionView.classList.toggle('has-panes', !!layout);
   const boardSide = split ? splitSideOf(split, 'board') : null;
   const terminalSide = split ? splitSideOf(split, 'terminal') : null;
@@ -17693,17 +17721,19 @@ async function closePane(paneId, sid = paneSessionId()) {
   if (!sid) return;
   const split = getPaneSplit(sid);
   const side = split && splitSideOf(split, paneId);
+  const selected = sid === paneSessionId() && activeTabId(sid) === paneId && !terminalSelected();
   // The layout keeps the pane until the server answers, so its pair goes now.
   unsplitTab(sid, paneId);
   if (side && split[otherSide(side)] !== 'terminal') {
     setActivePaneId(sid, split[otherSide(side)]);
   } else if (getActivePaneId(sid) === paneId) {
-    const panes = paneLayout(sid).panes;
-    const i = panes.findIndex((p) => p.id === paneId);
-    setActivePaneId(sid, (panes[i + 1] || panes[i - 1])?.id || 'board');
+    leaveTab(sid, paneId);
   }
   unmountPane(sid, paneId);
-  syncPanes();
+  const focus = selected && !isAnyModalOpen();
+  if (focus && terminalSelected()) termState.focusNext = true;
+  syncTerminal();
+  if (focus) focusActivePane();
   const res = await paneRequest('DELETE', apiPath`/api/panes/${sid}/${paneId}`);
   if (res.layout) applyPaneLayout(sid, res.layout);
   else if (res.code === 'no_pane') fetchPaneLayout(sid);

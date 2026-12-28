@@ -38,13 +38,13 @@ describe('terminal style config', () => {
 });
 
 const CONSTS = ['splitSideOf', 'otherSide', 'pairOf', 'withoutTabs', 'isFixedTab', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems', 'unsplitTab'];
-const FNS = ['paneTabIds', 'getPanePairs', 'getPaneGroups', 'groupOfTabs', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'dropTerminalPair', 'dropTerminalPairs', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'notePairFocus', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'pairBeside', 'placeTab', 'handlePaneShowEvent', 'revealPane', 'updatePaneGroup', 'togglePaneGroup', 'insertNear', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'movedItems', 'wantsTerminal', 'wantsTerminalFor'];
+const FNS = ['paneTabIds', 'getPanePairs', 'getPaneGroups', 'groupOfTabs', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'dropTerminalPair', 'dropTerminalPairs', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'notePairFocus', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'pairBeside', 'placeTab', 'noteTabShown', 'leaveTab', 'handlePaneShowEvent', 'revealPane', 'updatePaneGroup', 'togglePaneGroup', 'insertNear', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'movedItems', 'wantsTerminal', 'wantsTerminalFor'];
 
 function board({ tab = true, panes = ['p1', 'p2'], place = 0, running = true, available = true, mode = false, active, pairs = [], groups = [], forwards = false } = {}) {
   const modes = new Set(mode ? ['s'] : []);
   const log = [];
   const ctx = {
-    log, modes, tab, viewMode: 'session', currentSessionId: 's', panes,
+    tabHistory: new Map(), log, modes, tab, viewMode: 'session', currentSessionId: 's', panes,
     panePairs: { s: pairs }, paneGroups: { s: groups }, paneActive: active ? { s: active } : {}, PANE_GROUP_COLORS: ['blue'],
     terminalTabPlace: place, termState: {}, paneStopCount: 9,
     runningTerminals: new Set(running ? ['s'] : []),
@@ -101,6 +101,57 @@ describe('the place of the Terminal tab', () => {
     assert.deepEqual(ids(b.movedItems(items, terminal, home, true)), ['board', 'terminal', 'p1', 'p2']);
     assert.deepEqual(ids(b.movedItems(items, home, terminal, false)), ['board', 'terminal', 'p1', 'p2']);
     assert.equal(b.movedItems(items, p1, home, false), null);
+  });
+});
+
+describe('closing the selected tab', () => {
+  const visit = (b, ...ids) => ids.forEach((id) => {
+    b.setActiveTab('s', id);
+    b.noteTabShown('s');
+  });
+
+  it('goes back through the tabs that were on screen', () => {
+    const b = board({ panes: ['p1', 'p2', 'p3'] });
+    visit(b, 'p3', 'terminal', 'p1', 'p2');
+    for (const [id, next] of [['p2', 'p1'], ['p1', 'terminal']]) {
+      b.leaveTab('s', id);
+      b.panes = b.panes.filter((p) => p !== id);
+      assert.equal(b.now().tab, next);
+    }
+    assert.equal(b.getActivePaneId('s'), 'p3');
+  });
+
+  it('skips a closed tab and a terminal that does not run', () => {
+    const b = board({ panes: ['p1', 'p2', 'p3'] });
+    visit(b, 'p1', 'p3', 'terminal', 'p2');
+    b.runningTerminals.clear();
+    b.panes = ['p1', 'p2'];
+    b.leaveTab('s', 'p2');
+    assert.deepEqual(b.now(), { tab: 'p1', shown: ['p1'] });
+  });
+
+  it('brings back the split the last tab is in', () => {
+    const b = board({ pairs: [{ l: 'terminal', r: 'p1', f: 'l' }] });
+    visit(b, 'p1', 'p2');
+    b.leaveTab('s', 'p2');
+    assert.deepEqual(b.now(), { tab: 'p1', shown: ['terminal', 'p1'] });
+  });
+
+  it('goes back to the terminal in Quake style, and leaves a terminal on screen there', () => {
+    const b = board({ tab: false, mode: true });
+    b.noteTabShown('s');
+    b.modes.clear();
+    visit(b, 'p1');
+    b.leaveTab('s', 'p1');
+    assert.equal(b.terminalCovers(), true);
+    b.leaveTab('s', 'board');
+    assert.equal(b.terminalCovers(), true);
+  });
+
+  it('goes to the neighbor when no other tab was on screen', () => {
+    const b = board({ active: 'p1' });
+    b.leaveTab('s', 'p1');
+    assert.equal(b.now().tab, 'p2');
   });
 });
 
