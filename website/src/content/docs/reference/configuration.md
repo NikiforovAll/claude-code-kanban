@@ -151,14 +151,14 @@ The **Toggle terminal style (Quake / tab)** command changes the [terminal style]
 ```json
 {
   "terminalTab": {
-    "enabled": true
+    "enabled": false
   }
 }
 ```
 
 | Field | Default | What it does |
 |---|---|---|
-| `enabled` | `false` | Only an explicit `true` sets the Tab style. Any other value is the Quake style. |
+| `enabled` | `true` | Only an explicit `false` sets the Quake style. Any other value is the Tab style. |
 
 The command keeps the other blocks of the file, as **Toggle top bar** does.
 

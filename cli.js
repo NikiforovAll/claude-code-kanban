@@ -82,10 +82,11 @@ const COMMANDS = {
     verbs: {
       add: {
         summary: 'Open files or URLs as tabs next to Board; --show switches to the first one',
-        usage: 'claude-code-kanban pane add <url|file>... | --shell [<folder>] [--run <cmd>] [--show] [--group <name>] [--title <text>] [--session <id>] [--json]',
+        usage: 'claude-code-kanban pane add <url|file>... | --shell [<folder>] [--run <cmd>] [--show] [--beside <tab>] [--group <name>] [--title <text>] [--session <id>] [--json]',
         flags: {
           '<url|file>': 'An http(s) URL, a local HTML, markdown, text or image file, or a scratchpad (its folder or scratchpad.json; needs the scratch CLI). Relative paths resolve against the current dir. Several give one pane each',
           '--show': 'Switch the board to the pane, the first of several. Use when the user asks to open something. Without it the pane waits in the background',
+          '--beside <tab>': 'Show the pane in a split with <tab>: `terminal`, `board` or another pane. Use when the user asks for "side by side" or "next to the terminal". Implies --show',
           '--group <name>': 'Put the panes in the tab group with this name, made when missing. Use when the user asks for a group. Works on the board pages open now',
           '--shell [<folder>]': 'A plain shell (the terminal shell, no claude) in <folder> (default: the current dir). Needs the board\'s terminal. Each add opens a new shell; closing the pane ends it',
           '--run <cmd>': 'With --shell: a one-line command the shell runs when it starts, and again on each restart',
@@ -97,6 +98,7 @@ const COMMANDS = {
         examples: [
           'claude-code-kanban pane add http://localhost:5173',
           'claude-code-kanban pane add ./report.html --title Report',
+          'claude-code-kanban pane add ./plan.html --beside terminal',
           'claude-code-kanban pane add ./plan.md ./notes.md --show --group Auth',
           'claude-code-kanban pane add --shell . --run "npm test -- --watch" --title Tests',
         ],
@@ -104,13 +106,15 @@ const COMMANDS = {
       },
       show: {
         summary: 'Switch the board to a pane the session has, or back to the board',
-        usage: 'claude-code-kanban pane show <pane|board> [--session <id>]',
+        usage: 'claude-code-kanban pane show <pane|board> [--beside <tab> | --alone] [--session <id>]',
         flags: {
           '<pane|board>': 'Its id, title or file name, as `pane list` prints them, or `board`',
+          '--beside <tab>': 'Split the view with <tab>: `terminal`, `board` or another pane. A tab that is in a split moves to the new one',
+          '--alone': 'End the split the pane is in and show only the pane',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
         },
-        notes: 'Leaves the terminal view when it covers the pane. When another session is on screen, the user gets a toast with an Open button instead.',
-        examples: ['claude-code-kanban pane show p3'],
+        notes: 'Leaves the terminal view when it covers the pane. When another session is on screen, the user gets a toast with an Open button instead. The terminal can be in a split only when the user\'s Terminal style is "Tab"; else the pane shows alone and a warning says so.',
+        examples: ['claude-code-kanban pane show p3', 'claude-code-kanban pane show p3 --beside terminal'],
         run: runPaneShowCli,
       },
       rename: {
@@ -950,7 +954,7 @@ const panesPath = (sessionId, paneId) =>
   `/api/panes/${encodeURIComponent(sessionId)}${paneId ? `/${encodeURIComponent(paneId)}` : ''}`;
 
 async function runPaneAddCli(args, entry) {
-  const targets = positionals(args, ['--session', '--title', '--run', '--group']);
+  const targets = positionals(args, ['--session', '--title', '--run', '--group', '--beside']);
   const shell = args.includes('--shell');
   if (!targets.length && !shell) {
     printLeafHelp(entry);
@@ -962,9 +966,12 @@ async function runPaneAddCli(args, entry) {
   const several = targets.length > 1;
   if (several && shell) return usageError(entry, '--shell takes one folder');
   if (several && title) return usageError(entry, '--title needs a single target');
+  if (flagLacksValue(args, 'beside')) return usageError(entry, '--beside needs a tab');
   const resolved = await resolveSessionArg(entry, args, PANES_WHY);
   if (!resolved) return 1;
   try {
+    const beside = await resolveBesideArg(resolved.id, args);
+    if (beside === null) return 1;
     const json = args.includes('--json');
     const added = [];
     let failed = false;
@@ -984,7 +991,7 @@ async function runPaneAddCli(args, entry) {
     const ids = added.map((a) => a.pane.id);
     const sent = [];
     if (group) sent.push(await cliPostJson(`${panesPath(resolved.id)}/group`, { ids, name: group }, 'Pane group'));
-    if (args.includes('--show')) sent.push(await showPane(resolved.id, ids[0]));
+    if (beside || args.includes('--show')) sent.push(await showPane(resolved.id, ids[0], { beside }));
     if (sent.includes(null)) failed = true;
     if (sent.some((r) => r?.tabs === 0)) console.error(NO_TAB_NOTE);
     const printed = await Promise.all(added.map(async ({ pane }) => {
@@ -1008,8 +1015,19 @@ async function runPaneAddCli(args, entry) {
 }
 
 // The board keeps neither the pane on screen nor the groups, so with no page open nothing happens.
-const NO_TAB_NOTE = 'note: no board page is open, so --show, --group and `pane show` changed nothing';
-const showPane = (sessionId, paneId) => cliPostJson(`${panesPath(sessionId, paneId)}/show`, {}, 'Pane show');
+const NO_TAB_NOTE = 'note: no board page is open, so --show, --beside, --group and `pane show` changed nothing';
+async function showPane(sessionId, paneId, place = {}) {
+  const out = await cliPostJson(`${panesPath(sessionId, paneId)}/show`, place, 'Pane show');
+  if (out?.noSplit) console.error('warning: not split. The Terminal style is "Quake style", so the pane shows alone and covers the terminal. Tell the user: for a split with the terminal, run "Toggle terminal style" in the command palette, then ask again.');
+  return out;
+}
+
+// undefined without the flag, null after printing why the tab is unknown.
+async function resolveBesideArg(sessionId, args) {
+  const arg = getArgValue(args, 'beside');
+  if (!arg) return undefined;
+  return arg === 'terminal' ? arg : resolvePaneArg(sessionId, arg);
+}
 
 async function runScreenCli(args) {
   try {
@@ -1037,7 +1055,7 @@ async function resolvePaneArg(sessionId, arg) {
 }
 
 async function withPane(args, entry, run) {
-  const [paneArg] = positionals(args, ['--session']);
+  const [paneArg] = positionals(args, ['--session', '--beside']);
   if (!paneArg) {
     printLeafHelp(entry);
     return 1;
@@ -1051,8 +1069,13 @@ async function withPane(args, entry, run) {
 }
 
 async function runPaneShowCli(args, entry) {
+  const alone = args.includes('--alone');
+  if (alone && hasFlag(args, 'beside')) return usageError(entry, 'use --beside or --alone, not both');
+  if (flagLacksValue(args, 'beside')) return usageError(entry, '--beside needs a tab');
   return withPane(args, entry, async (sessionId, paneId) => {
-    const out = await showPane(sessionId, paneId);
+    const beside = await resolveBesideArg(sessionId, args);
+    if (beside === null) return 1;
+    const out = await showPane(sessionId, paneId, { beside, alone });
     if (!out) return 1;
     if (out.tabs === 0) console.error(NO_TAB_NOTE);
     else console.log(`Showing ${paneId === 'board' ? 'the board' : `pane ${paneId}`} in session ${sessionId.slice(0, 8)}`);

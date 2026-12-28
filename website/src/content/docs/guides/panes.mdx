@@ -36,8 +36,8 @@ The Scratchpads app runs one scratch browser viewer per pad, and the pane frames
 
 The terminal has two styles:
 
-- **Quake style** is the default. The terminal covers the whole session view, and <kbd>Ctrl+`</kbd> shows and hides it. The tabs show when you hide it.
-- **Tab** adds Terminal to the session tabs, and the tabs stay on screen in the terminal.
+- **Tab** is the default. Terminal is one of the session tabs, and the tabs stay on screen in the terminal.
+- **Quake style**: the terminal covers the whole session view, and <kbd>Ctrl+`</kbd> shows and hides it. The tabs show when you hide it.
 
 To change the style, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, type `>toggle terminal style` and press <kbd>Enter</kbd>. In Claude Code Hub you can also set **Terminal style** on the **Kanban** page of the settings. The choice applies to all sessions and browsers on the same config dir, and the server [keeps it on disk](/claude-code-kanban/reference/configuration/#terminal-style-config).
 
@@ -45,7 +45,7 @@ With the Tab style:
 
 - **Terminal** starts as the first tab, so <kbd>Ctrl+Alt+1</kbd> goes to the terminal, <kbd>Ctrl+Alt+2</kbd> to the board and the next numbers to the panes. Drag the tab to change its place, and the numbers follow. The browser keeps the place for all sessions.
 - You can show the terminal beside the board or a pane, see [Split view](#split-view).
-- <kbd>Ctrl+`</kbd> goes to the terminal and back to the last tab. In a split with the terminal it moves the focus to the other side.
+- <kbd>Ctrl+`</kbd> goes to the terminal and back to the tab you came from. When that tab is beside the terminal, only the focus moves.
 - <kbd>[</kbd> and <kbd>]</kbd> stop at the terminal while it runs. In the terminal they type the character.
 - You cannot close the tab or put it in a group. It shows only when the [terminal is available](/claude-code-kanban/guides/embedded-terminal/), and it replaces the terminal button in the board header.
 - A dimmed tab means that the session has no running terminal. Click it, or press its number, to resume the session in the terminal.
@@ -76,6 +76,8 @@ Show two tabs side by side, for example the board next to a report Claude is wri
 
 - Press <kbd>|</kbd> or click the split button at the right of the tab strip. The tab on screen and the tab before it show side by side. Press <kbd>|</kbd> again to end the split.
 - Drag a tab onto a side to show it there.
+- <kbd>Ctrl</kbd>+click (<kbd>Cmd</kbd> on macOS) a file link to open the file beside the current tab. With <kbd>Shift</kbd> too, the file opens in a pane on its own. The keyboard goes to the file.
+- Ask Claude to show a file next to the terminal. It runs [`pane add --beside terminal`](/claude-code-kanban/reference/cli/#pane-add).
 - Drag the divider to resize the sides, or to an edge to end the split. Double-click it to reset.
 - <kbd>&#123;</kbd> and <kbd>&#125;</kbd> move focus to the left or right side.
 - <kbd>[</kbd> and <kbd>]</kbd> treat a split as one tab.

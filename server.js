@@ -4715,8 +4715,14 @@ app.post('/api/panes/:sessionId/:paneId/show', (req, res) => {
   const { sessionId, paneId } = req.params;
   const pane = panes.get(sessionId).panes.find((p) => p.id === paneId);
   if (!pane && paneId !== 'board') return res.status(404).json({ error: `No pane ${paneId} in session ${sessionId}`, code: 'no_pane' });
-  broadcast({ type: 'pane:show', sessionId, paneId, title: pane?.title });
-  res.json({ success: true, tabs: clients.size });
+  const { beside, alone } = req.body || {};
+  const isTab = (id) => id === 'board' || id === 'terminal' || panes.get(sessionId).panes.some((p) => p.id === id);
+  if (beside !== undefined && (!isTab(beside) || beside === paneId)) {
+    return res.status(400).json({ error: 'beside must be another pane of the session, board or terminal', code: 'bad_beside' });
+  }
+  broadcast({ type: 'pane:show', sessionId, paneId, title: pane?.title, beside, alone: alone === true });
+  const noSplit = beside === 'terminal' && !terminalTabEnabled(openCckConfig().load());
+  res.json({ success: true, tabs: clients.size, noSplit });
 });
 
 app.patch('/api/panes/:sessionId/:paneId', (req, res) => {

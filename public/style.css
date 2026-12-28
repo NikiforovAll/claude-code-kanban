@@ -5553,7 +5553,7 @@ body.show-resizing iframe {
   margin: 0 0 3px auto;
 }
 
-.session-view.terminal-mode .pane-tools {
+.session-view.terminal-mode .pane-tool {
   display: none;
 }
 
@@ -5723,6 +5723,11 @@ body.show-resizing iframe {
   background: var(--accent);
   pointer-events: none;
   z-index: 3;
+}
+
+.session-view.split-mode .terminal-pane.pane-focus::after {
+  left: var(--dock-start);
+  right: var(--dock-end);
 }
 
 .session-view.split-mode:not(.terminal-mode) .pane-divider {

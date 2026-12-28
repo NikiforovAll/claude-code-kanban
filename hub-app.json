@@ -134,10 +134,10 @@
       "key": "terminalTab",
       "type": "choice",
       "label": "Terminal style",
-      "help": "Quake style covers the whole session view. Tab adds Terminal to the session tabs, where you can move it and split it with the board or a pane.",
+      "help": "Tab adds Terminal to the session tabs, where you can move it and split it with the board or a pane. Quake style covers the whole session view.",
       "options": [
-        { "value": "quake", "label": "Quake style" },
-        { "value": "tab", "label": "Tab" }
+        { "value": "tab", "label": "Tab" },
+        { "value": "quake", "label": "Quake style" }
       ],
       "path": "/api/config/terminal-tab",
       "after": "topBar"

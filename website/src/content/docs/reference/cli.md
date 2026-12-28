@@ -207,20 +207,24 @@ Adds live panes to a session's view: a web URL or a local file, each a tab next 
 ### pane add
 
 ```bash
-claude-code-kanban pane add <url|file>... [--show] [--group <name>] [--title <text>] [--session <id>] [--json]
+claude-code-kanban pane add <url|file>... [--show] [--beside <tab>] [--group <name>] [--title <text>] [--session <id>] [--json]
 ```
 
-Adds a pane for each target and prints its id and title. The board does not switch to it, unless you add `--show`, which does what [`pane show`](#pane-show) does with the first pane. `--group` puts the panes in the [tab group](/claude-code-kanban/guides/panes/#tab-groups) with that name and makes the group when there is none. Groups are kept in the browser, so it works only on board pages that are open at that moment. `--title` needs a single target. The same target added again prints the pane it already has, marked `(already there)`. A URL on the board's or the hub's own origin is refused. A file must be one the board can preview: HTML, markdown, text or an image. A relative path resolves against the current directory.
+Adds a pane for each target and prints its id and title. The board does not switch to it, unless you add `--show`, which does what [`pane show`](#pane-show) does with the first pane. `--beside` also shows the first pane, in a split with another tab. `--group` puts the panes in the [tab group](/claude-code-kanban/guides/panes/#tab-groups) with that name and makes the group when there is none. Groups are kept in the browser, so it works only on board pages that are open at that moment. `--title` needs a single target. The same target added again prints the pane it already has, marked `(already there)`. A URL on the board's or the hub's own origin is refused. A file must be one the board can preview: HTML, markdown, text or an image. A relative path resolves against the current directory.
 
 A site whose headers refuse framing (`X-Frame-Options` or CSP `frame-ancestors`) is still added, and a note line says that its pane shows an "Open in new tab" card. `--json` prints the new pane with `frameable`: `true`, `false`, or `null` when the check could not tell. With several targets it prints an array.
 
 ### pane show
 
 ```bash
-claude-code-kanban pane show <pane|board> [--session <id>]
+claude-code-kanban pane show <pane|board> [--beside <tab> | --alone] [--session <id>]
 ```
 
 Switches the board to a pane of the session, or back to the board with `board`. If the terminal covers the pane, the board leaves the terminal. If another session is on screen, the board stays there and shows a toast with an **Open** button.
+
+`--beside` shows the pane in a [split](/claude-code-kanban/guides/panes/#split-view) with `terminal`, `board` or another pane. A pane that is in a split already moves to the new one. When the other tab is the selected one, it stays selected, so you can go on typing in the terminal. `--alone` ends the split the pane is in and shows only the pane.
+
+The terminal can be in a split only in the **Tab** [style](/claude-code-kanban/guides/panes/#terminal-tab). In Quake style the pane shows alone, and the command prints a warning that says how to change the style.
 
 ### pane rename
 

@@ -188,9 +188,10 @@
       rel.oldestId = rel.id + 1;
     }
 
-    // Ctrl+click (Cmd on macOS) on a folder skips the board's toast and opens the folder at once.
+    // Ctrl+click (Cmd on macOS) opens a file as a pane, and a folder without the board's toast. Shift asks for no split.
     function upLink(e, href) {
-      up('link', e?.ctrlKey || e?.metaKey ? { href, ctrl: true } : { href });
+      const ctrl = e?.ctrlKey || e?.metaKey;
+      up('link', { href, ...(ctrl && { ctrl: true }), ...(ctrl && e.shiftKey && { shift: true }) });
     }
 
     function send(msg) {

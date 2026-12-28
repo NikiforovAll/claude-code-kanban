@@ -11,23 +11,25 @@ const fn = (name) => new RegExp(`^(?:async )?function ${name}\\([^)]*\\) \\{[\\s
 const line = (name) => new RegExp(`^const ${name} = .*;$`, 'm').exec(src)[0];
 
 describe('terminal style config', () => {
-  it('is the tab only with an explicit true', () => {
-    assert.equal(terminalTabEnabled({ terminalTab: { enabled: true } }), true);
-    for (const cfg of [null, [], {}, { terminalTab: null }, { terminalTab: { enabled: 'true' } }]) assert.equal(terminalTabEnabled(cfg), false);
+  it('is Quake only with an explicit false', () => {
+    assert.equal(terminalTabEnabled({ terminalTab: { enabled: false } }), false);
+    for (const cfg of [null, [], {}, { terminalTab: null }, { terminalTab: { enabled: 'false' } }, { terminalTab: { enabled: true } }]) assert.equal(terminalTabEnabled(cfg), true);
   });
 
-  it('is Quake at first, is saved per config dir, and keeps the top bar', async (t) => {
+  it('is the tab at first, is saved per config dir, and keeps the top bar', async (t) => {
     const dirs = [scratchConfigDir(), scratchConfigDir()];
     const [a, b] = await Promise.all(dirs.map((d) => startServer(t, d)));
     const get = async (base) => (await fetch(`${base}/api/config/terminal-tab`)).json();
     const post = (base, route, body) =>
       fetch(`${base}/api/config/${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
+    assert.deepEqual(await get(a), { value: 'tab' });
+    assert.deepEqual(await (await post(a, 'terminal-tab', { value: 'quake' })).json(), { enabled: false });
     assert.deepEqual(await get(a), { value: 'quake' });
+    assert.deepEqual(await get(b), { value: 'tab' });
     assert.equal((await post(a, 'top-bar', { hidden: true })).status, 200);
     assert.deepEqual(await (await post(a, 'terminal-tab', { value: 'tab' })).json(), { enabled: true });
     assert.deepEqual(await get(a), { value: 'tab' });
-    assert.deepEqual(await get(b), { value: 'quake' });
     const cfg = await (await fetch(`${a}/api/config`)).json();
     assert.deepEqual([cfg.terminalTab, cfg.topBar], [{ enabled: true }, { hidden: true }]);
     for (const bad of [{ value: true }, { value: 'constructor' }, {}]) assert.equal((await post(a, 'terminal-tab', bad)).status, 400);
@@ -35,8 +37,8 @@ describe('terminal style config', () => {
   });
 });
 
-const CONSTS = ['splitSideOf', 'otherSide', 'pairOf', 'withoutTabs', 'isFixedTab', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems'];
-const FNS = ['paneTabIds', 'getPanePairs', 'getPaneGroups', 'groupOfTabs', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'dropTerminalPair', 'dropTerminalPairs', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'notePairFocus', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'updatePaneGroup', 'togglePaneGroup', 'insertNear', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'movedItems', 'wantsTerminal', 'wantsTerminalFor'];
+const CONSTS = ['splitSideOf', 'otherSide', 'pairOf', 'withoutTabs', 'isFixedTab', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems', 'unsplitTab'];
+const FNS = ['paneTabIds', 'getPanePairs', 'getPaneGroups', 'groupOfTabs', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'dropTerminalPair', 'dropTerminalPairs', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'notePairFocus', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'pairBeside', 'placeTab', 'handlePaneShowEvent', 'revealPane', 'updatePaneGroup', 'togglePaneGroup', 'insertNear', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'movedItems', 'wantsTerminal', 'wantsTerminalFor'];
 
 function board({ tab = true, panes = ['p1', 'p2'], place = 0, running = true, available = true, mode = false, active, pairs = [], groups = [], forwards = false } = {}) {
   const modes = new Set(mode ? ['s'] : []);
@@ -66,7 +68,7 @@ function board({ tab = true, panes = ['p1', 'p2'], place = 0, running = true, av
     noteGroupFocus() {}, splitPaneFrameFocused: () => false, syncTabs() {}, syncPanes() {}, syncTerminal() {}, closePanePop() {},
     focusActivePane: () => log.push('focus pane'),
     focusTerminalPane: () => log.push('focus terminal'),
-    zoomDelta: () => undefined, matchKey: () => false, inPageField: () => false, isAnyModalOpen: () => false,
+    terminalPaneFocused: () => modes.has('s'), zoomDelta: () => undefined, matchKey: () => false, inPageField: () => false, isAnyModalOpen: () => false,
     PANE_ACTIVE_KEY: '', PANE_PAIRS_KEY: '',
   };
   vm.createContext(ctx);
@@ -147,6 +149,63 @@ describe('a split with the terminal', () => {
     assert.deepEqual(b.now(), { tab: 'terminal', shown: ['p1', 'terminal'] });
     b.dropPaneOnSide('p2', 'l');
     assert.deepEqual(b.now(), { tab: 'p2', shown: ['p2', 'terminal'] });
+  });
+
+  it('opens with a pane an agent puts beside the terminal, which stays selected', () => {
+    const b = board({ mode: true });
+    b.handlePaneShowEvent({ sessionId: 's', paneId: 'p1', beside: 'terminal' });
+    assert.deepEqual([b.now(), b.wantsTerminal()], [{ tab: 'terminal', shown: ['terminal', 'p1'] }, true]);
+    b.handlePaneShowEvent({ sessionId: 's', paneId: 'p2', beside: 'terminal' });
+    assert.deepEqual(b.now(), { tab: 'terminal', shown: ['terminal', 'p2'] });
+  });
+
+  it('goes from the terminal back to the tab the user came from, not to the other side', () => {
+    const b = board({ active: 'p2', pairs: [{ l: 'terminal', r: 'p1', f: 'l' }] });
+    b.toggleTerminal();
+    assert.deepEqual(b.now(), { tab: 'terminal', shown: ['terminal', 'p1'] });
+    b.toggleTerminal();
+    assert.deepEqual([b.now(), b.wantsTerminal()], [{ tab: 'p2', shown: ['p2'] }, false]);
+    b.selectTab('p1');
+    b.toggleTerminal();
+    b.toggleTerminal();
+    assert.deepEqual(b.now(), { tab: 'p1', shown: ['terminal', 'p1'] });
+  });
+
+  it('goes from the terminal to a pane that an agent has put beside it', () => {
+    const b = board({ mode: true, active: 'p2' });
+    b.handlePaneShowEvent({ sessionId: 's', paneId: 'p1', beside: 'terminal' });
+    b.toggleTerminal();
+    assert.deepEqual(b.now(), { tab: 'p1', shown: ['terminal', 'p1'] });
+  });
+
+  it('goes to the other side when the tab the user came from is closed', () => {
+    const b = board({ mode: true, active: 'p2', pairs: [{ l: 'terminal', r: 'p1', f: 'l' }] });
+    b.panes = ['p1'];
+    b.toggleTerminal();
+    assert.deepEqual(b.now(), { tab: 'p1', shown: ['terminal', 'p1'] });
+  });
+
+  it('moves a pane out of the terminal split, to another split or alone', () => {
+    const b = board({ mode: true, pairs: [{ l: 'terminal', r: 'p1', f: 'l' }] });
+    b.handlePaneShowEvent({ sessionId: 's', paneId: 'p1', beside: 'p2' });
+    assert.deepEqual([b.now(), b.wantsTerminal()], [{ tab: 'p1', shown: ['p2', 'p1'] }, false]);
+    b.handlePaneShowEvent({ sessionId: 's', paneId: 'p1', alone: true });
+    assert.deepEqual([b.now(), b.items()], [{ tab: 'p1', shown: ['p1'] }, ['terminal', 'board', 'p1', 'p2']]);
+  });
+
+  it('starts no terminal for a pane beside one that does not run', () => {
+    const b = board({ running: false });
+    b.handlePaneShowEvent({ sessionId: 's', paneId: 'p1', beside: 'terminal' });
+    assert.deepEqual([b.now(), b.wantsTerminal()], [{ tab: 'p1', shown: ['p1'] }, false]);
+  });
+
+  it('in Quake style shows the pane alone beside the terminal, and splits it with a pane', () => {
+    const b = board({ tab: false, mode: true });
+    b.handlePaneShowEvent({ sessionId: 's', paneId: 'p1', beside: 'terminal' });
+    assert.deepEqual([b.now(), b.wantsTerminal()], [{ tab: 'p1', shown: ['p1'] }, false]);
+    b.modes.add('s');
+    b.handlePaneShowEvent({ sessionId: 's', paneId: 'p1', beside: 'p2' });
+    assert.deepEqual([b.now(), b.wantsTerminal()], [{ tab: 'p1', shown: ['p2', 'p1'] }, false]);
   });
 
   it('shows another tab alone, and comes back with one of its own', () => {

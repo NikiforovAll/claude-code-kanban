@@ -539,12 +539,14 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       req.on('end', () => {
         res.setHeader('Content-Type', 'application/json');
         if (req.url.startsWith('/api/session/resolve')) return res.end('{"id":"abcdef12-full"}');
-        const { target, ids, name } = JSON.parse(raw);
-        seen.push(`${req.url} ${target ? path.basename(target) : ids ? `${ids} ${name}` : ''}`.trim());
+        const { target, ids, name, beside, alone } = JSON.parse(raw);
+        const place = beside ? `beside ${beside}` : alone ? 'alone' : '';
+        seen.push(`${req.url} ${target ? path.basename(target) : ids ? `${ids} ${name}` : place}`.trim());
         if (target?.endsWith('missing.md')) {
           res.statusCode = 404;
           return res.end('{"error":"File not found"}');
         }
+        if (req.url.endsWith('/show')) return res.end(JSON.stringify({ success: true, tabs: 1, ...(beside === 'terminal' && { noSplit: true }) }));
         res.end(JSON.stringify({ pane: { id: `p${++n}`, kind: 'markdown', target, title: 'T' }, added: true }));
       });
     });
@@ -563,6 +565,18 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       assert.equal(titled.code, 1);
       assert.match(titled.stderr, /--title needs a single target/);
       assert.deepEqual(seen, [`${panes}/board/show`]);
+      seen.length = 0;
+      const split = await run(['add', 'c.md', '--beside', 'terminal']);
+      const id = split.stdout.split(' ')[0];
+      const moved = await run(['show', 'p1', '--beside', 'p2']);
+      const alone = await run(['show', 'p1', '--alone']);
+      assert.deepEqual([split.code, moved.code, alone.code], [0, 0, 0], split.stderr + moved.stderr + alone.stderr);
+      assert.deepEqual(seen, [`${panes} c.md`, `${panes}/${id}/show beside terminal`, `${panes}/p1/show beside p2`, `${panes}/p1/show alone`]);
+      assert.match(split.stderr, /^warning: not split\..*Toggle terminal style/);
+      assert.equal(moved.stderr, '');
+      const bad = await Promise.all([run(['show', 'p1', '--beside']), run(['add', 'c.md', '--beside']), run(['show', 'p1', '--beside', 'p2', '--alone'])]);
+      assert.deepEqual(bad.map((r) => r.code), [1, 1, 1]);
+      assert.equal(seen.length, 4);
     } finally {
       srv.close();
     }

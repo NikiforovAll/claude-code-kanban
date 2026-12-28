@@ -8191,6 +8191,8 @@ const SHORTCUT_TABS = [
           { keys: ['Alt', '[ / ]'], combo: true, label: 'Previous / next tab, from a shell or the Terminal tab too' },
           { keys: ['|'], label: 'Split with the tab before it / unsplit (or drag a tab onto a side)' },
           { keys: ['Alt', '|'], combo: true, label: 'Split / unsplit, from a shell or the Terminal tab too' },
+          { keys: ['Ctrl', 'Click'], combo: true, label: 'Open a file link as a pane beside the current tab' },
+          { keys: ['Ctrl', 'Shift', 'Click'], combo: true, label: 'Open a file link as a pane on its own' },
           { keys: ['{', '}'], label: 'Focus left / right side of a split' },
           {
             keys: ['Alt', '{ / }'],
@@ -11152,7 +11154,8 @@ function bindPreviewRelativeLinks(bodyEl, baseOf = () => currentPreviewPath) {
     if (isUrlRef(href)) return;
     const cleanHref = href.replace(/#.*$/, '');
     e.preventDefault();
-    openPreviewByPath(cleanHref, baseOf(a), openFileInEditor);
+    const place = linkPlace(e.ctrlKey || e.metaKey, e.shiftKey);
+    openPreviewByPath(cleanHref, baseOf(a), openFileInEditor, undefined, place);
   });
   bodyEl.dataset.relLinkBound = '1';
 }
@@ -11375,7 +11378,7 @@ async function openPreviewByPath(
   base,
   onUnsupported,
   sessionId = previewSessionId || currentSessionId,
-  folderDirect = false,
+  direct = null,
 ) {
   if (!filePath) return;
   try {
@@ -11390,12 +11393,16 @@ async function openPreviewByPath(
       return;
     }
     if (data.dir) {
-      openFolder(data.path, folderDirect);
+      openFolder(data.path, direct);
       return;
     }
     if (data.kind === null) {
       if (onUnsupported) onUnsupported(data.path);
       else showToast('Nothing to preview in this file');
+      return;
+    }
+    if (direct && paneSessionId() && !isAnyModalOpen()) {
+      openLinkPane(paneSessionId(), data.path, direct);
       return;
     }
     openPreviewModal(data.path, data.content, data.kind, sessionId, data.assetBase);
@@ -16557,7 +16564,7 @@ function dropTerminalPair(sid) {
   const pair = pairOf(sid, 'terminal');
   if (!pair) return;
   const beside = getActivePaneId(sid);
-  setPanePairs(sid, withoutTabs(getPanePairs(sid), 'terminal'));
+  unsplitTab(sid, 'terminal');
   setActivePaneId(sid, beside);
 }
 
@@ -16730,7 +16737,7 @@ const openStripItems = (sid) => paneStripItems(sid).filter(isOpenItem);
 
 function unpairPanes(sid, pair, keep) {
   const last = getActivePaneId(sid);
-  setPanePairs(sid, withoutTabs(getPanePairs(sid), pair.l));
+  unsplitTab(sid, pair.l);
   if (keep === 'terminal') setActivePaneId(sid, last);
   if (keep) setActiveTab(sid, keep);
   syncTabs();
@@ -16793,6 +16800,31 @@ function dropPaneOnSide(id, side) {
   setPanePairs(sid, [...withoutTabs(pairs, id, partner), { [side]: id, [other]: partner, f: side }]);
   setActiveTab(sid, id);
   syncTabs();
+}
+
+// Pairs the tab with `partner`, which keeps its side and the selection when it is the selected tab.
+function pairBeside(sid, id, partner) {
+  const selected = activeTabId(sid);
+  if (id !== partner) {
+    const pairs = getPanePairs(sid);
+    const pair = pairOf(sid, partner);
+    const side = pair ? splitSideOf(pair, partner) : 'l';
+    setPanePairs(sid, [...withoutTabs(pairs, id, partner), { [side]: partner, [otherSide(side)]: id, f: side }]);
+  }
+  setActivePaneId(sid, id);
+  setActiveTab(sid, selected === partner ? partner : id);
+}
+
+const unsplitTab = (sid, id) => setPanePairs(sid, withoutTabs(getPanePairs(sid), id));
+
+// Quake style has no split with the terminal, so there the tab shows alone. True when the tab is in a split.
+function placeTab(sid, id, { beside, alone }) {
+  if (beside && (beside !== 'terminal' || hasTerminalTab())) {
+    pairBeside(sid, id, beside);
+    return true;
+  }
+  if (beside || alone) unsplitTab(sid, id);
+  return false;
 }
 
 const PANE_FRAME_LIMIT = 3;
@@ -17072,7 +17104,10 @@ function mountPane(sid, pane) {
   paneViews.appendChild(view);
   paneFrames.set(key, view);
   loadPaneView(sid, pane, view).then(() => {
-    grantPaneFocus(view);
+    // Beside the terminal, a page that is still loading loses the focus again.
+    const page = view.querySelector(':scope > .pane-frame:not(.pane-url-frame)');
+    if (page) page.addEventListener('load', () => grantPaneFocus(view), { once: true });
+    else grantPaneFocus(view);
   });
   while (paneFrames.size > PANE_FRAME_LIMIT) {
     const [oldKey, oldView] = paneFrames.entries().next().value;
@@ -17659,7 +17694,7 @@ async function closePane(paneId, sid = paneSessionId()) {
   const split = getPaneSplit(sid);
   const side = split && splitSideOf(split, paneId);
   // The layout keeps the pane until the server answers, so its pair goes now.
-  setPanePairs(sid, withoutTabs(getPanePairs(sid), paneId));
+  unsplitTab(sid, paneId);
   if (side && split[otherSide(side)] !== 'terminal') {
     setActivePaneId(sid, split[otherSide(side)]);
   } else if (getActivePaneId(sid) === paneId) {
@@ -18046,6 +18081,21 @@ function applyPaneLine(view) {
   if (!line || !body || !view.offsetParent) return;
   paneLineWanted.delete(view.dataset.key);
   markSourceLine(body, line);
+}
+
+// The user opened it, so it takes the focus, unlike a pane that an agent puts beside the terminal.
+async function openLinkPane(sid, target, place) {
+  const res = await paneRequest('POST', apiPath`/api/panes/${sid}`, { target });
+  if (!res.pane) {
+    showToast(res.error, 'error');
+    return;
+  }
+  applyPaneLayout(sid, res.layout);
+  if (sid !== paneSessionId()) return;
+  const shown = terminalSelected() ? 'terminal' : activeTabId(sid);
+  placeTab(sid, res.pane.id, place === 'beside' ? { beside: shown } : { alone: true });
+  selectTab(res.pane.id);
+  focusActivePane();
 }
 
 // The same pad again returns its pane, so a second click only shows it.
@@ -18710,10 +18760,16 @@ function wantsTerminalFor(sessionId) {
   return terminalAvailable() && !!sessionId && terminalModes().has(sessionId);
 }
 
+// The tab the user came from, which can be outside the terminal's split. The tab beside it when that one is closed.
+function tabBeforeTerminal(sid) {
+  const last = lastPaneId(sid);
+  return paneTabIds(sid).includes(last) ? last : getActivePaneId(sid);
+}
+
 function toggleTerminal() {
   if (!terminalAvailable() || viewMode !== 'session' || !currentSessionId) return;
   if (hasTerminalTab()) {
-    selectTab(terminalSelected() ? getActivePaneId(currentSessionId) : 'terminal');
+    selectTab(terminalSelected() ? tabBeforeTerminal(currentSessionId) : 'terminal');
     if (!terminalSelected()) focusActivePane();
     return;
   }
@@ -19120,8 +19176,8 @@ function terminalInitOptions(themeOptions) {
   };
 }
 
-function openTerminalLink({ href, ctrl }) {
-  if (typeof href === 'string' && isLocalHref(href)) return openLocalHref(href, ctrl === true);
+function openTerminalLink({ href, ctrl, shift }) {
+  if (typeof href === 'string' && isLocalHref(href)) return openLocalHref(href, linkPlace(ctrl, shift));
   const url = linkUrl(href);
   if (url) hub.openExternal(url);
 }
@@ -21809,15 +21865,29 @@ async function revealPane(sid, onScreen, { focus = true } = {}) {
 }
 
 // `pane show` and `pane add --show`. Another session on screen stays there and gets a toast.
-function handlePaneShowEvent({ sessionId: sid, paneId, title }) {
+function handlePaneShowEvent({ sessionId: sid, paneId, title, beside, alone }) {
+  const typing = terminalPaneFocused();
+  if (sid === paneSessionId() && placeTab(sid, paneId, { beside, alone })) {
+    if (terminalCovers()) hideTerminal();
+    else syncTabs();
+    if (typing && !terminalSelected()) focusActivePane();
+    return;
+  }
   // Beside the terminal it is in view already, and the user goes on typing.
   const split = sid === paneSessionId() && terminalSelected() && shownPaneSplit();
   if (split && splitSideOf(split, paneId)) return;
   setActivePaneId(sid, paneId);
   // An agent's pane takes no focus, except from the terminal that it covers.
-  if (sid === paneSessionId()) revealPane(sid, true, { focus: terminalPaneFocused() });
+  if (sid === paneSessionId()) revealPane(sid, true, { focus: typing });
   else if (paneId !== 'board') {
-    showToast(`${title} is ready to view`, 'success', { label: 'Open', onClick: () => revealPane(sid, false) });
+    showToast(`${title} is ready to view`, 'success', {
+      label: 'Open',
+      onClick: async () => {
+        if (beside || alone) await fetchPaneLayout(sid);
+        placeTab(sid, paneId, { beside, alone });
+        revealPane(sid, false);
+      },
+    });
   }
 }
 
@@ -23715,8 +23785,12 @@ function isLocalHref(href) {
   return /^(file:|~[\\/])/i.test(href) || (isAbsolutePath(href) && !href.startsWith('//'));
 }
 
-function openLocalHref(href, folderDirect) {
-  openPreviewByPath(href.replace(/#.*$/, ''), undefined, openFileInEditor, undefined, folderDirect);
+// Ctrl+click (Cmd on macOS) opens a file as a pane, beside the selected tab or, with Shift, on its own, and a folder
+// at once. From a dialog, which covers the panes, a file opens in the preview.
+const linkPlace = (ctrl, shift) => (ctrl ? (shift ? 'alone' : 'beside') : null);
+
+function openLocalHref(href, direct) {
+  openPreviewByPath(href.replace(/#.*$/, ''), undefined, openFileInEditor, undefined, direct);
 }
 
 // Capture, because the modals stop a click's propagation, and stopped here so a link in a message
@@ -23738,7 +23812,7 @@ document.addEventListener(
     if (!local && (!external || hub.inHub)) return;
     e.preventDefault();
     e.stopPropagation();
-    if (local) openLocalHref(href, e.ctrlKey || e.metaKey);
+    if (local) openLocalHref(href, linkPlace(e.ctrlKey || e.metaKey, e.shiftKey));
     else hub.openExternal(url.href);
   },
   true,

@@ -267,6 +267,10 @@ describe('createTerminalFrame', () => {
     assert.deepEqual(w.posted.at(-1).message, { type: 'cck-term:link', href: 'C:/a/b.js' });
     links[0].activate({ ctrlKey: true });
     assert.deepEqual(w.posted.at(-1).message, { type: 'cck-term:link', href: 'C:/a/b.js', ctrl: true });
+    links[0].activate({ ctrlKey: true, shiftKey: true });
+    assert.deepEqual(w.posted.at(-1).message, { type: 'cck-term:link', href: 'C:/a/b.js', ctrl: true, shift: true });
+    links[0].activate({ shiftKey: true });
+    assert.deepEqual(w.posted.at(-1).message, { type: 'cck-term:link', href: 'C:/a/b.js' });
     term.linkProviders[0].provideLinks(1, (l) => {
       links = l;
     });
