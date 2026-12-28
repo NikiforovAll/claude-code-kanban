@@ -5902,27 +5902,46 @@ body.show-resizing iframe {
   outline-offset: -2px;
 }
 
-.pane-view:has(> .review-panel) {
-  flex-direction: row;
+/* A container cannot restyle itself, so the grid has a place for the comments on both sides
+   and the panel picks one from the pane's width. */
+.pane-view.on:has(> .review-panel) {
+  container: pane / size;
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) auto;
 }
 
 .pane-view:has(> .pane-doc) {
-  gap: 16px;
   padding: 16px;
 }
 
-.pane-view:has(> .review-panel) > :not(.review-panel) {
-  width: auto;
-  min-width: 0;
+.pane-view > .review-panel {
+  grid-area: 1 / 2;
+  width: calc(var(--review-panel-w) - 14px);
+  padding: 12px;
 }
 
-.pane-view > .review-panel {
-  padding: 12px;
+.pane-view:has(> .pane-doc) > .review-panel {
+  margin-left: 16px;
+}
+
+@container pane (max-width: 880px) {
+  .pane-view > .review-panel {
+    grid-area: 2 / 1;
+    width: auto;
+    max-height: 40cqh;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .pane-view:has(> .pane-doc) > .review-panel {
+    margin: 16px 0 0;
+  }
 }
 
 .pane-frame {
   flex: 1;
   width: 100%;
+  height: 100%;
   min-height: 0;
   border: 0;
   background: #fff;
@@ -9359,6 +9378,24 @@ body.light .msg-assistant .msg-text {
 .preview-split > #plan-modal-body {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+@media (max-width: 980px) {
+  .modal.review-host.has-review {
+    --review-extra: 0px;
+  }
+
+  .preview-split {
+    flex-direction: column;
+  }
+
+  .preview-split > .review-panel {
+    flex: none;
+    max-height: 35vh;
+    padding: 10px 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
 }
 
 .preview-html .modal-body,
