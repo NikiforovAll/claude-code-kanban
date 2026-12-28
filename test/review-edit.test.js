@@ -37,7 +37,7 @@ function panel(items, editing = null) {
 
 function ctrlEnter(value) {
   const target = { value, focused: false, focus() { this.focused = true; } };
-  return { key: 'Enter', ctrlKey: true, target, stopPropagation() {} };
+  return { key: 'Enter', ctrlKey: true, target, stopPropagation() {}, preventDefault() {} };
 }
 
 describe('unsent review', () => {
@@ -82,13 +82,30 @@ describe('review comment edit', () => {
   it('saves a trimmed comment on Ctrl+Enter, keeps the quote, and refuses an empty one', () => {
     const c = { quote: 'q', comment: 'old', range: {}, pos: 3 };
     const { ctx, panelEl } = panel([c], { c, draft: 'old' });
+    const press = (e) => ctx.onReviewEditorKey(e, { querySelector: () => e.target }, ctx.saveReviewEdit, ctx.endReviewEdit);
     const empty = ctrlEnter('   ');
-    ctx.onReviewEditorKey(empty, ctx.saveReviewEdit, ctx.endReviewEdit);
+    press(empty);
     assert.equal(c.comment, 'old');
     assert.equal(empty.target.focused, true);
-    ctx.onReviewEditorKey(ctrlEnter('  new text \n'), ctx.saveReviewEdit, ctx.endReviewEdit);
+    press(ctrlEnter('  new text \n'));
     assert.deepEqual([c.comment, c.quote, c.pos], ['new text', 'q', 3]);
     assert.match(panelEl.innerHTML, /<div class="review-card-comment"[^>]*>new text<\/div>/);
     assert.doesNotMatch(panelEl.innerHTML, /review-card-edit/);
+  });
+
+  it('keeps Tab inside the editor, in both directions', () => {
+    const { ctx } = panel([]);
+    let at;
+    const stops = ['text', 'mic', 'cancel', 'add'].map((name) => ({ name, focus() { at = this; } }));
+    const root = { querySelectorAll: () => stops };
+    const walk = (shiftKey) => stops.map(() => {
+      let stopped = 0;
+      ctx.onReviewEditorKey({ key: 'Tab', shiftKey, target: at, stopPropagation: () => stopped++, preventDefault: () => stopped++ }, root);
+      assert.equal(stopped, 2);
+      return at.name;
+    });
+    at = stops[0];
+    assert.deepEqual(walk(false), ['mic', 'cancel', 'add', 'text']);
+    assert.deepEqual(walk(true), ['add', 'cancel', 'mic', 'text']);
   });
 });

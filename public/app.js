@@ -10791,6 +10791,7 @@ function closeReviewPop() {
   reviewPopMode = null;
   const el = reviewPopEl();
   cancelDictationIn(el);
+  el.onkeydown = null;
   el.className = '';
   el.replaceChildren();
 }
@@ -10850,7 +10851,7 @@ function openReviewEditor(picked, text = '') {
   ta.value = text;
   addMic(ta);
   const add = (comment) => addReviewComment(picked, comment);
-  ta.addEventListener('keydown', (e) => onReviewEditorKey(e, add, closeReviewPop));
+  el.onkeydown = (e) => onReviewEditorKey(e, el, add, closeReviewPop);
   el.querySelector('[data-act="cancel"]').addEventListener('click', closeReviewPop);
   el.querySelector('[data-act="add"]').addEventListener('click', () => {
     const comment = reviewEditorText(ta);
@@ -10866,12 +10867,17 @@ function reviewEditorText(ta) {
   return text;
 }
 
-function onReviewEditorKey(e, save, cancel) {
+function onReviewEditorKey(e, root, save, cancel) {
   e.stopPropagation();
   if (e.key === 'Escape') cancel();
   else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-    const text = reviewEditorText(e.target);
+    e.preventDefault();
+    const text = reviewEditorText(root.querySelector('textarea'));
     if (text) save(text);
+  } else if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    const stops = [...root.querySelectorAll('textarea, button')];
+    stops.at((stops.indexOf(e.target) + (e.shiftKey ? -1 : 1)) % stops.length).focus();
   }
 }
 
@@ -10980,7 +10986,8 @@ function saveReviewEdit(comment) {
 }
 
 function onReviewPanelKey(e) {
-  if (e.target.matches('.review-card-edit')) onReviewEditorKey(e, saveReviewEdit, endReviewEdit);
+  const field = e.target.closest('.mic-field');
+  if (field) onReviewEditorKey(e, field, saveReviewEdit, endReviewEdit);
 }
 
 function onReviewPanelInput(e) {
