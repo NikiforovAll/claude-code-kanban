@@ -47,7 +47,7 @@ function validateDir(dir, schemaName, fileFilter = f => f.endsWith('.json')) {
           const filePath = path.join(subdir, file);
           const data = JSON.parse(readFileSync(filePath, 'utf8'));
           check(schemaName, filePath, data);
-        } catch (e) { /* skip unparseable */ }
+        } catch { /* skip unparseable */ }
       }
     }
   }
@@ -76,7 +76,7 @@ if (existsSync(agentDir)) {
         } else {
           check('agent', filePath, data);
         }
-      } catch (e) { /* skip */ }
+      } catch { /* skip */ }
     }
   }
 }
@@ -91,7 +91,7 @@ if (existsSync(teamsDir)) {
     if (existsSync(configPath)) {
       try {
         check('teamConfig', configPath, JSON.parse(readFileSync(configPath, 'utf8')));
-      } catch (e) { /* skip */ }
+      } catch { /* skip */ }
     }
   }
 }
@@ -106,7 +106,7 @@ if (existsSync(projectsDir)) {
     if (existsSync(indexPath)) {
       try {
         check('sessionsIndex', indexPath, JSON.parse(readFileSync(indexPath, 'utf8')));
-      } catch (e) { /* skip */ }
+      } catch { /* skip */ }
     }
   }
 }
@@ -131,10 +131,10 @@ if (existsSync(projectsDir)) {
         if (!line.trim()) continue;
         try {
           check('jsonlLine', filePath, JSON.parse(line));
-        } catch (e) { /* skip partial */ }
+        } catch { /* skip partial */ }
       }
       jsonlCount++;
-    } catch (e) { /* skip */ }
+    } catch { /* skip */ }
   }
 }
 

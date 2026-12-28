@@ -411,7 +411,6 @@ describe('Parser: readRecentMessages', () => {
 
   it('uses default protocolLabel with underscores replaced by spaces', () => {
     const messages = readRecentMessages(jsonlPath, 30);
-    const taskAssign = messages.find(m => m.type === 'teammate' && m.protocolType === 'task_assignment');
     // There's no teammate message with task_assignment in our fixture via teammate-message tag,
     // but we can test the protocol label via SendMessage protocol. Skip if not present.
     // Instead let's verify teammate_terminated label is not the default handler
@@ -1374,12 +1373,12 @@ describe('readRecentMessages: task-notification rendering', () => {
 
   it('normalizes the normally-delivered (type:"user") notification', () => {
     const msgs = readOne(JSON.stringify({ type: 'user', message: { role: 'user', content: raw }, timestamp: '2026-06-09T20:36:00Z' }));
-    assertCleanNotification(msgs.find((m) => m.systemLabel && m.systemLabel.startsWith('Agent "Emulate work A"')));
+    assertCleanNotification(msgs.find((m) => m.systemLabel?.startsWith('Agent "Emulate work A"')));
   });
 
   it('normalizes the queued (queue-operation enqueue) notification', () => {
     const msgs = readOne(JSON.stringify({ type: 'queue-operation', operation: 'enqueue', content: raw, timestamp: '2026-06-09T20:36:00Z' }));
-    assertCleanNotification(msgs.find((m) => m.systemLabel && m.systemLabel.startsWith('Agent "Emulate work A"')));
+    assertCleanNotification(msgs.find((m) => m.systemLabel?.startsWith('Agent "Emulate work A"')));
   });
 
   it('emits the enqueue+delivered pair sharing one taskId (so the client groups them)', () => {

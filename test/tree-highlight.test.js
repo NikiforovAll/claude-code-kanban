@@ -199,7 +199,7 @@ describe('renderTree', () => {
     const html = renderTree(STACK);
     assert.match(rowFor(html, 'validateCart'), /<span class="ct-m"> <\/span><span class="ct-g ct-t"> <\/span><span class="ct-g ct-h"> <\/span>/);
     assert.match(rowFor(html, 'placeOrder'), /<span class="ct-g ct-l"> <\/span><span class="ct-g ct-h"> <\/span>/);
-    assert.match(rowFor(html, 'sendReceipt'), /<span class="ct-m">\+<\/span>  <span class="ct-g ct-t">/);
+    assert.match(rowFor(html, 'sendReceipt'), /<span class="ct-m">\+<\/span> {2}<span class="ct-g ct-t">/);
     assert.match(rowFor(html, 'chargeCard'), /<span class="ct-g ct-t">/);
   });
 

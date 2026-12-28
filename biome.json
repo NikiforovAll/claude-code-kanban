@@ -41,6 +41,8 @@
       "install.js",
       "lib/**/*.js",
       "evals/*/*.cjs",
+      "test/**/*.js",
+      "!test/vendor",
       "!!**/.claude/worktrees"
     ]
   },
@@ -71,9 +73,19 @@
       }
     },
     {
-      "includes": ["server.js", "cli.js", "install.js", "lib/**/*.js"],
+      "includes": ["server.js", "cli.js", "install.js", "lib/**/*.js", "test/**/*.js"],
       "formatter": {
         "enabled": false
+      }
+    },
+    {
+      "includes": ["test/**/*.js"],
+      "linter": {
+        "rules": {
+          "complexity": { "noCommaOperator": "off", "useLiteralKeys": "off" },
+          "style": { "useNodejsImportProtocol": "off", "useTemplate": "off" },
+          "suspicious": { "noAssignInExpressions": "off" }
+        }
       }
     }
   ]

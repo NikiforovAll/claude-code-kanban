@@ -94,7 +94,7 @@ describe('terminalClaims', () => {
 
   it('passes the probe flag to terminalShortcut', () => {
     const seen = [];
-    claimsFor((e, probe) => {
+    claimsFor((_e, probe) => {
       seen.push(probe);
       return null;
     });
@@ -204,7 +204,7 @@ describe('createTerminalFrame', () => {
     createTerminalFrame(win);
     const send = (data, from = {}) =>
       listeners.message({ source: from.source ?? parent, origin: from.origin ?? BOARD, data });
-    const flush = () => microtasks.splice(0).forEach((fn) => fn());
+    const flush = () => microtasks.splice(0).forEach((fn) => { fn(); });
     return { posted, terms, send, docListeners, win, focus, flush, webLinks };
   }
 
