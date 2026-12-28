@@ -5219,9 +5219,11 @@ body.show-resizing iframe {
   border-bottom: 1px solid var(--border);
 }
 
+/* Gives up width only when the other tabs are down to their smallest. */
 .pane-pin {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   margin-bottom: -1px;
 }
 
@@ -5244,13 +5246,19 @@ body.show-resizing iframe {
 
 .pane-tabs {
   display: flex;
+  flex-shrink: 1000;
   gap: 2px;
-  min-width: 0;
+  min-width: 32px;
   margin-bottom: -1px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
   overscroll-behavior-x: contain;
+  scroll-padding-inline: clamp(0px, 50% - 80px, 28px);
+}
+
+.pane-tabs:empty {
+  min-width: 0;
 }
 
 .pane-tabs::-webkit-scrollbar {
@@ -5272,21 +5280,22 @@ body.show-resizing iframe {
 
 .pane-tabs.fade-l,
 .agent-footer-content.fade-l {
-  --fade-l: 28px;
+  --fade-l: min(28px, 15%);
 }
 
 .pane-tabs.fade-r,
 .agent-footer-content.fade-r {
-  --fade-r: 28px;
+  --fade-r: min(28px, 15%);
 }
 
 .pane-tab {
+  position: relative;
   display: flex;
   flex: 0 1 auto;
   align-items: center;
   gap: 6px;
   min-width: 112px;
-  max-width: 190px;
+  max-width: 220px;
   padding: 4px 5px 4px 9px;
   border: 1px solid transparent;
   border-bottom: 0;
@@ -5332,19 +5341,30 @@ body.show-resizing iframe {
   display: flex;
   flex: 0 1 auto;
   align-items: stretch;
-  min-width: 0;
   border: 1px solid var(--border);
   border-bottom: 0;
   border-radius: 7px 7px 0 0;
   background: none;
 }
 
-.pane-pair.on {
-  border-color: var(--accent-dim);
+.pane-pin .pane-pair {
+  min-width: 0;
+}
+
+.pane-pin .pane-pair .pane-tab:not(.pinned) {
+  min-width: 80px;
 }
 
 .pane-pair .pane-tab {
-  min-width: 80px;
+  border-radius: 0;
+}
+
+.pane-pair .pane-tab:first-child {
+  border-top-left-radius: 6px;
+}
+
+.pane-pair .pane-tab:last-child {
+  border-top-right-radius: 6px;
 }
 
 .pane-pair .pane-tab.on,
@@ -5352,10 +5372,21 @@ body.show-resizing iframe {
   border-color: transparent;
 }
 
+/* Its line replaces the frame's top line. */
+.pane-pair .pane-tab.on {
+  margin-top: -1px;
+  padding-top: 5px;
+  border-top-color: var(--accent);
+}
+
+.pane-pair .pane-tab.shown {
+  color: var(--text-tertiary);
+}
+
 .pane-pair-sep {
   flex: none;
   width: 1px;
-  margin: 5px 0;
+  margin: 0;
   background: var(--border);
 }
 
@@ -5363,7 +5394,11 @@ body.show-resizing iframe {
   position: relative;
   display: flex;
   gap: 2px;
-  min-width: 0;
+  margin: 0 6px;
+}
+
+.pane-group:first-child {
+  margin-left: 0;
 }
 
 /* Over the tabs, so a tab's own background does not hide it. */
@@ -5409,7 +5444,6 @@ body.show-resizing iframe {
 
 .pane-group-count {
   font-weight: 400;
-  opacity: 0.75;
 }
 
 .pane-group-count:not(:first-child) {
@@ -5474,10 +5508,27 @@ body.show-resizing iframe {
   height: 13px;
 }
 
+/* A short name takes only the width it needs. */
+@supports (width: calc-size(auto, size)) {
+  .pane-tab {
+    min-width: calc-size(max-content, min(size, 160px));
+  }
+
+  .pane-tabs > .pane-tab {
+    min-width: calc-size(max-content, min(size, 160px, 100%));
+  }
+
+  .pane-pin .pane-pair {
+    min-width: calc-size(max-content, min(size, 180px));
+  }
+}
+
+/* The dot and the close button share one 16px slot. */
 .pane-tab .state {
   flex: none;
   width: 6px;
   height: 6px;
+  margin: 0 5px;
   border: 1px solid var(--text-muted);
   border-radius: 50%;
 }
@@ -5492,22 +5543,31 @@ body.show-resizing iframe {
   border-color: var(--warning);
 }
 
+.pane-tab:is(.on, :hover, :focus-within) .state {
+  visibility: hidden;
+}
+
 .pane-tab .pane-x {
-  flex: none;
+  position: absolute;
+  right: 5px;
   width: 16px;
   height: 16px;
   padding: 0;
   border: 0;
   border-radius: 4px;
   background: none;
-  color: var(--text-muted);
-  font-size: 13px;
+  color: var(--text-tertiary);
+  font-size: 15px;
   line-height: 1;
   cursor: pointer;
 }
 
 .pane-tab:not(.on, :hover, :focus-within) .pane-x {
   visibility: hidden;
+}
+
+.pane-pair .pane-tab.on .pane-x {
+  margin-top: -1px;
 }
 
 .pane-tab .pane-x:hover {
@@ -5520,6 +5580,17 @@ body.show-resizing iframe {
   width: 1px;
   margin: 5px 6px 7px;
   background: var(--border);
+}
+
+.pane-sep:has(+ :is(.pane-tab.on, .pane-pair)),
+:is(.pane-tab.on, .pane-pair) + .pane-sep,
+.pane-pin:has(+ .pane-tabs:not(.fade-l) > :is(.pane-tab.on, .pane-pair):first-child) > .pane-sep:last-child {
+  background: none;
+}
+
+.pane-pair + :is(.pane-tab, .pane-pair),
+.pane-tab.on + .pane-pair {
+  margin-left: 6px;
 }
 
 .pane-add,
@@ -5548,6 +5619,7 @@ body.show-resizing iframe {
 
 .pane-tools {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 2px;
   margin: 0 0 3px auto;
