@@ -16,6 +16,8 @@ function setup() {
     AbortController,
     document: doc,
     paneViews: { contains: () => false },
+    hasTerminalTab: () => false,
+    terminalPane: { contains: () => false },
     activePaneView: () => page.view,
     isAnyModalOpen: () => page.modal,
     focusPaneTarget: (t) => page.focused.push(t),

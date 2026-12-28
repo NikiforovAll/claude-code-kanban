@@ -342,6 +342,7 @@ const shortcut = appFunction('terminalShortcut', {
   toggleSessionSticky: (id) => stickied.push(id),
   currentSessionId: 's1',
   hubModDown: appFunction('hubModDown'),
+  paneNumberOf: () => 0,
   zoomDelta: () => undefined,
   matchKey: () => false,
 });
@@ -457,7 +458,7 @@ describe('PANE_CLAIMS', () => {
   it('claims Ctrl+Alt+1 to 9 by code, so an HTML pane hands the tab keys back', () => {
     const digits = appConst('PANE_CLAIMS').filter((c) => c.ctrlKey && c.altKey && /^Digit/.test(c.code));
     assert.deepEqual(
-      [...digits.map((c) => c.code)],
+      [...digits.map((c) => c.code)].sort(),
       [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `Digit${n}`),
     );
   });

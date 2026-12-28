@@ -120,6 +120,9 @@ describe('createTerminalFrame', () => {
     const posted = [];
     const listeners = {};
     const docListeners = {};
+    const textareaListeners = {};
+    const host = { offsetWidth: 0, offsetHeight: 0 };
+    const frames = [];
     const parent = { postMessage: (message, origin) => posted.push({ message, origin }) };
     const terms = [];
     const focus = { frame: false, element: null };
@@ -138,7 +141,7 @@ describe('createTerminalFrame', () => {
           registerOscHandler() {},
           registerCsiHandler: (id, fn) => this.csiHandlers.push({ id, fn }),
         };
-        this.textarea = { addEventListener() {} };
+        this.textarea = { addEventListener: (type, fn) => (textareaListeners[type] = fn) };
         this.buffer = { active: { getLine() {}, getNullCell: () => ({}) } };
         terms.push(this);
       }
@@ -163,7 +166,8 @@ describe('createTerminalFrame', () => {
       parent,
       location: { hash: `#p=${encodeURIComponent(BOARD)}`, protocol: 'http:', host: '127.0.0.1:3541' },
       document: {
-        getElementById: () => ({ offsetWidth: 0, offsetHeight: 0 }),
+        getElementById: () => host,
+        body: {},
         documentElement: { style: { setProperty() {} } },
         hasFocus: () => focus.frame,
         get activeElement() {
@@ -195,7 +199,7 @@ describe('createTerminalFrame', () => {
       ResizeObserver: class {
         observe() {}
       },
-      requestAnimationFrame: () => 0,
+      requestAnimationFrame: (fn) => frames.push(fn),
       setTimeout: () => 0,
       clearTimeout() {},
       navigator: {},
@@ -205,7 +209,7 @@ describe('createTerminalFrame', () => {
     const send = (data, from = {}) =>
       listeners.message({ source: from.source ?? parent, origin: from.origin ?? BOARD, data });
     const flush = () => microtasks.splice(0).forEach((fn) => { fn(); });
-    return { posted, terms, send, docListeners, win, focus, flush, webLinks };
+    return { posted, terms, send, docListeners, listeners, textareaListeners, host, frames, win, focus, flush, webLinks };
   }
 
   const init = { type: 'cck-term:init', fontFamily: 'mono', fontSize: 13, scrollback: 1000, themeOptions: { theme: {} } };
@@ -402,6 +406,18 @@ describe('createTerminalFrame', () => {
     assert.equal(term.keyFilter(ev({ ctrlKey: true, key: 'l', code: 'KeyL' })), true);
   });
 
+  it('keeps a claimed Option press that types a kept character', () => {
+    const w = stubWindow();
+    w.send(init);
+    const claim = press({ altKey: true, key: 'Unidentified', code: 'BracketLeft' });
+    const ev = (key, mods) => ({ type: 'keydown', preventDefault() {}, ...press({ altKey: true, key, code: 'BracketLeft', ...mods }) });
+    const goesToProgram = (key) => w.terms[0].keyFilter(ev(key));
+    w.send({ type: 'cck-term:claims', keys: [claim], keepTyped: '[]{}|€' });
+    assert.deepEqual(['[', '“'].map(goesToProgram), [true, false]);
+    w.send({ type: 'cck-term:claims', keys: [claim] });
+    assert.equal(goesToProgram('['), false);
+  });
+
   it('hands back a hub key the way the SDK names it', () => {
     const { comboOf } = require('./vendor/claude-hub-sdk.js');
     const w = stubWindow({ ClaudeHub: { comboOf } });
@@ -449,6 +465,38 @@ describe('createTerminalFrame', () => {
     );
     assert.deepEqual(w.posted.at(-1).message, { type: 'cck-term:opening', socketId: 7 });
     assert.equal(sockets.length, 1);
+  });
+
+  it('sends the Escape that Vimium ate, but not when the board takes the focus and gives it back', () => {
+    const sent = [];
+    let ws;
+    const w = openFrame(
+      class {
+        static OPEN = 1;
+        readyState = 1;
+        constructor() {
+          ws = this;
+        }
+        send(data) {
+          sent.push(JSON.parse(data));
+        }
+      },
+    );
+    ws.onmessage({ data: JSON.stringify({ t: 'ready' }) });
+    w.host.offsetWidth = 100;
+    w.focus.frame = true;
+    w.focus.element = w.win.document.body;
+    const blur = (boardTook) => {
+      sent.length = 0;
+      w.frames.length = 0;
+      w.terms[0].focused = false;
+      w.textareaListeners.blur();
+      if (boardTook) w.listeners.blur();
+      for (const fn of w.frames) fn();
+      return [sent.filter((m) => m.t === 'in').map((m) => m.d), w.terms[0].focused];
+    };
+    assert.deepEqual(blur(false), [['\x1b'], true]);
+    assert.deepEqual(blur(true), [[], true]);
   });
 
   describe('focus reporting', () => {
@@ -515,6 +563,7 @@ describe('ending a terminal from the board', () => {
       terminalPaneFocused: () => false,
       leaveTerminalPane: () => {},
       detachTerminal: () => calls.push('detach'),
+      dropTerminalPair: () => {},
       setTerminalMode: (id, on) => calls.push(`mode ${id} ${on}`),
       syncTerminal: () => calls.push('sync'),
     });

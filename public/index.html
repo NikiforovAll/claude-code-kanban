@@ -388,7 +388,6 @@
         <div id="pane-divider" class="pane-divider" title="Drag to resize · drag to an edge to unsplit · double-click to reset"></div>
         <div id="pane-views" class="pane-views"></div>
         <div id="pane-drop" class="pane-drop"><div data-side="l"></div><div data-side="r"></div></div>
-        </div>
         <div id="terminal-pane" class="terminal-pane">
           <div class="terminal-bar">
             <span id="terminal-status" class="terminal-status"></span>
@@ -430,6 +429,7 @@
             </div>
           </div>
           <textarea id="terminal-key-proxy" class="terminal-key-proxy" tabindex="-1" aria-hidden="true"></textarea>
+        </div>
         </div>
       </div>
       <div id="shell-drawer" class="shell-drawer" hidden></div>
@@ -1035,11 +1035,11 @@
     </div>
   </div>
 
-  <div id="pane-pop" class="modal-overlay" onclick="closePanePop()">
+  <div id="pane-pop" class="modal-overlay" onclick="cancelPanePop()">
     <div class="modal pane-pop-dialog" role="dialog" aria-labelledby="pane-pop-title" onclick="event.stopPropagation()">
       <div class="modal-header">
         <h3 id="pane-pop-title" class="modal-title">Add a pane</h3>
-        <button class="modal-close" aria-label="Close dialog" onclick="closePanePop()">
+        <button class="modal-close" aria-label="Close dialog" onclick="cancelPanePop()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
         </button>
       </div>

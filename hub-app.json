@@ -129,6 +129,18 @@
       "help": "Shows the bar at the top of the board, for this config dir only.",
       "path": "/api/config/top-bar",
       "after": "sidebarSide"
+    },
+    {
+      "key": "terminalTab",
+      "type": "choice",
+      "label": "Terminal style",
+      "help": "Quake style covers the whole session view. Tab adds Terminal to the session tabs, where you can move it and split it with the board or a pane.",
+      "options": [
+        { "value": "quake", "label": "Quake style" },
+        { "value": "tab", "label": "Tab" }
+      ],
+      "path": "/api/config/terminal-tab",
+      "after": "topBar"
     }
   ],
   "keys": { "keeps": ["ctrl+alt+1", "ctrl+alt+2", "ctrl+alt+3", "ctrl+alt+4", "ctrl+alt+5", "ctrl+alt+6", "ctrl+alt+7", "ctrl+alt+8", "ctrl+alt+9", "ctrl+alt+n", "ctrl+alt+r", "ctrl+alt+s", "ctrl+alt+shift+p", "ctrl+alt+shift+s", "ctrl+alt+t", "ctrl+alt+shift+t", "ctrl+shift+d", "ctrl+shift+k", "ctrl+shift+l", "ctrl+shift+m", "ctrl+shift+p", "ctrl+shift+z"] },

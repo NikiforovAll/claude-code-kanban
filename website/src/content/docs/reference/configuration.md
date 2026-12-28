@@ -144,6 +144,24 @@ The **Toggle top bar** command [hides or shows the board header](/claude-code-ka
 
 The command keeps the other blocks of the file. If the file is not valid JSON, the command does not change it and the board shows an error. A change made by hand, in another tab or in another browser shows when you reload the page.
 
+## Terminal style config
+
+The **Toggle terminal style (Quake / tab)** command changes the [terminal style](/claude-code-kanban/guides/panes/#terminal-tab) and saves the choice in a `terminalTab` block of the same file:
+
+```json
+{
+  "terminalTab": {
+    "enabled": true
+  }
+}
+```
+
+| Field | Default | What it does |
+|---|---|---|
+| `enabled` | `false` | Only an explicit `true` sets the Tab style. Any other value is the Quake style. |
+
+The command keeps the other blocks of the file, as **Toggle top bar** does.
+
 ## Network and security
 
 The server binds to `127.0.0.1` and also listens on `::1` on the same port. It has no authentication. Anyone who can reach the port can read your sessions.
@@ -201,7 +219,7 @@ The server, the plugin and the installer keep their state in `<config-dir>/.cck/
 | `server.json` | Server | `{port, pid}` of the running server. The CLI and the plugin use it to find the port. |
 | `terminal-tokens/<port>.json` | Server | Terminal token of the board on `<port>` (file mode 600), used by `dispatch start`. Written only when the terminal is available. One file per board, so two boards on one config dir each keep their own. |
 | `kanbot/` | Server, Kanbot | Kanbot's working folder: its prompt file, written at each start, and its memory in `.claude/agent-memory/` |
-| `config.json` | You, Server | Optional [UI approvals config](#ui-approvals-config), [board events config](#board-events-config), [Kanbot config](#kanbot-config) and [top bar config](#top-bar-config). The server writes only the `topBar` block. |
+| `config.json` | You, Server | Optional [UI approvals config](#ui-approvals-config), [board events config](#board-events-config), [Kanbot config](#kanbot-config), [top bar config](#top-bar-config) and [terminal style config](#terminal-style-config). The server writes only the `topBar` and `terminalTab` blocks. |
 | `plugin/` | Installer | Copy of the Claude Code plugin |
 
 The server removes `server.json` and its `terminal-tokens/<port>.json` when it exits, if they still belong to it. At start it also removes token files left by servers that are no longer running.

@@ -75,6 +75,7 @@ const { createUserGroupStore } = require('./lib/user-groups');
 const { createSessionPinStore } = require('./lib/session-pins');
 const { stampedJsonFile } = require('./lib/stamped-json-file');
 const { topBarHidden, saveTopBar } = require('./lib/top-bar');
+const { terminalTabEnabled, saveTerminalTab } = require('./lib/terminal-tab');
 const { ownerLinks, moveRecipients } = require('./lib/owner-routing');
 const { parseReviewSource, parseActionBody, formatActionMarkdown } = require('./lib/preview-action');
 const { createDispatchedStore, scanTranscripts, pruneSessionDirs, pruneContextStatus, pruneTaskMaps, retentionMs } = require('./lib/retention');
@@ -3253,6 +3254,7 @@ app.get('/api/version', (_req, res) => {
 });
 
 app.get('/api/config', (_req, res) => {
+  const cfg = openCckConfig().load();
   res.json({
     marketplaceUrl: MARKETPLACE_URL,
     costUrl: COST_URL,
@@ -3260,7 +3262,8 @@ app.get('/api/config', (_req, res) => {
     scratchAvailable: !!whichSync('scratch'),
     terminal: terminal.clientConfig(),
     kanbot: kanbotEnabled(),
-    topBar: { hidden: topBarHidden(openCckConfig().load()) },
+    topBar: { hidden: topBarHidden(cfg) },
+    terminalTab: { enabled: terminalTabEnabled(cfg) },
   });
 });
 
@@ -3274,6 +3277,18 @@ app.post('/api/config/top-bar', (req, res) => {
   const { hidden, value } = req.body ?? {};
   const saved = saveTopBar(openCckConfig(), typeof value === 'boolean' ? !value : hidden);
   broadcast({ type: 'top-bar:changed', ...saved });
+  res.json(saved);
+});
+
+app.get('/api/config/terminal-tab', (_req, res) => {
+  res.json({ value: terminalTabEnabled(openCckConfig().load()) ? 'tab' : 'quake' });
+});
+
+app.post('/api/config/terminal-tab', (req, res) => {
+  const value = req.body?.value;
+  if (value !== 'tab' && value !== 'quake') return res.status(400).json({ error: 'value must be tab or quake' });
+  const saved = saveTerminalTab(openCckConfig(), value === 'tab');
+  broadcast({ type: 'terminal-tab:changed', ...saved });
   res.json(saved);
 });
 

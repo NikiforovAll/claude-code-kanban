@@ -41,16 +41,17 @@ The terminal has these limits:
 
 ## Show and hide the terminal
 
-Open a session, then click the terminal button in the board header or press <kbd>Ctrl+&#96;</kbd>. The terminal takes the place of the board and hides the Session Log. Press <kbd>Ctrl+&#96;</kbd> again to go back to the board.
+Open a session, then click the terminal button in the board header or press <kbd>Ctrl+&#96;</kbd>. The terminal takes the place of the board and hides the Session Log. Press <kbd>Ctrl+&#96;</kbd> again to go back to the board. This is the Quake style. To have the terminal as one of the session tabs, which you can move and split, change the terminal style to [Tab](/claude-code-kanban/guides/panes/#terminal-tab). The tab replaces the terminal button.
 
 The terminal process runs on the server. When you switch sessions or reload the page, it keeps running. Come back to the session and the page attaches to the same screen again.
 
 | Key | Action |
 | --- | --- |
 | <kbd>Ctrl+&#96;</kbd> | Show or hide the terminal |
+| <kbd>Ctrl+Alt+1</kbd> to <kbd>Ctrl+Alt+9</kbd> | Go to that [tab](/claude-code-kanban/guides/panes/#work-with-tabs). The board is 1, or the terminal in the Tab style. A number without a tab is left to the terminal. |
 | <kbd>Alt+&#96;</kbd> | Move focus between the terminal and the page |
 | <kbd>Alt+Shift+&#96;</kbd> | End the terminal and close it |
-| <kbd>Ctrl+Shift+&#96;</kbd> | Open the Terminals manager. <kbd>Shift</kbd>+click on the terminal button does the same. |
+| <kbd>Ctrl+Shift+&#96;</kbd> | Open the Terminals manager. <kbd>Shift</kbd>+click on the terminal button or the Terminal tab does the same. |
 | <kbd>Tab</kbd> | Move focus from the sidebar to the terminal. In the terminal, <kbd>Tab</kbd> goes to Claude Code. Use <kbd>Alt+&#96;</kbd> to go back to the page. |
 
 In the terminal, <kbd>Ctrl+C</kbd> copies when you have a selection. With no selection it goes to the process as usual. <kbd>Ctrl+Shift+C</kbd> always copies the selection, and <kbd>Ctrl+V</kbd> pastes.
@@ -139,7 +140,7 @@ A session in the terminal can post charts, diagrams, mockups and explanations of
 
 ## Terminals manager
 
-Press <kbd>Ctrl+Shift+&#96;</kbd>, or press <kbd>Shift</kbd> and click the terminal button. The Terminals manager shows "N of M running" and a row for each terminal on the server, with:
+Press <kbd>Ctrl+Shift+&#96;</kbd>, or press <kbd>Shift</kbd> and click the terminal button or the Terminal tab. The Terminals manager shows "N of M running" and a row for each terminal on the server, with:
 
 - the mode (resume, fork, pick, new or shell)
 - how long it has run

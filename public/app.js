@@ -8186,17 +8186,17 @@ const SHORTCUT_TABS = [
             keys: ['Ctrl', 'Alt', '1…9'],
             combo: true,
             yields: 'ctrl+alt+1',
-            label: 'Go to tab or group N (the board is 1)',
+            label: 'Go to tab or group N, from the terminal too',
           },
-          {
-            keys: ['Alt', '[ / ]'],
-            combo: true,
-            label: 'Change the tab in the focused side of a split, else previous / next tab',
-          },
+          { keys: ['Alt', '[ / ]'], combo: true, label: 'Previous / next tab, from a shell or the Terminal tab too' },
           { keys: ['|'], label: 'Split with the tab before it / unsplit (or drag a tab onto a side)' },
-          { keys: ['Alt', '|'], combo: true, label: 'Split / unsplit, from a shell too' },
+          { keys: ['Alt', '|'], combo: true, label: 'Split / unsplit, from a shell or the Terminal tab too' },
           { keys: ['{', '}'], label: 'Focus left / right side of a split' },
-          { keys: ['Alt', '{ / }'], combo: true, label: 'Focus left / right side of a split, from a shell too' },
+          {
+            keys: ['Alt', '{ / }'],
+            combo: true,
+            label: 'Focus left / right side of a split, from a shell or the Terminal tab too',
+          },
           { keys: ['Alt', 'W'], combo: true, label: 'Close the focused pane' },
           { keys: ['Esc'], label: 'From a pane to the sidebar, when nothing in the pane or on the board is open' },
           { keys: ['Shift', 'F10'], combo: true, label: 'Focused tab menu (or Menu key)' },
@@ -9544,7 +9544,7 @@ const MODAL_CLOSERS = {
   'task-modal': () => closeTaskDialog(),
   'confirm-modal': () => closeConfirmModal?.(false),
   'name-modal': () => closeNameModal?.(false),
-  'pane-pop': () => closePanePop(),
+  'pane-pop': () => cancelPanePop(),
 };
 
 function topModalId() {
@@ -9718,19 +9718,18 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   const altOnly = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
-  // The Alt forms work from a shell pane, which types the plain [ ] { }.
+  // The Alt forms work from a shell pane and the Terminal tab, which type the plain [ ] { } |.
   const bracket = e.code === 'BracketLeft' ? -1 : e.code === 'BracketRight' ? 1 : 0;
   if (altOnly && bracket) {
-    if (cyclePane(bracket) || cyclePaneStrip(bracket)) {
+    if (cyclePaneStrip(bracket)) {
       e.preventDefault();
       focusActivePane();
     }
     return;
   }
-  // The hub binds Ctrl+Alt+digit on macOS for its app keys.
-  if (hubModDown(e) && /^Digit[1-9]$/.test(e.code) && !hub.forwards(e) && selectPaneByNumber(Number(e.code.slice(5)))) {
+  const paneNumber = paneNumberOf(e);
+  if (paneNumber && selectPaneByNumber(paneNumber)) {
     e.preventDefault();
-    focusActivePane();
     return;
   }
   if (altOnly && e.code === 'KeyW' && closeFocusedPane()) {
@@ -9811,7 +9810,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (inPane) e.target.blur();
     // The terminal replaces the board, so it takes the board's place in the Tab cycle.
-    if (wantsTerminal()) {
+    if (terminalSelected()) {
       if (focusZone === 'sidebar') focusTerminalPane();
       else leaveTerminalPane();
       return;
@@ -12352,6 +12351,10 @@ function setupEventSource() {
         setTopBarHidden(data.hidden);
       }
 
+      if (data.type === 'terminal-tab:changed') {
+        setTerminalTab(data.enabled);
+      }
+
       if (data.type === 'group:changed') {
         onGroupChanged(data);
       }
@@ -12426,7 +12429,7 @@ function setupEventSource() {
   onHubActive = (active) => {
     hubActive = active;
     catchUp();
-    if (hubActive && wantsTerminal()) onTerminalShown();
+    if (hubActive && wantsTerminal()) onTerminalShown(terminalSelected());
   };
 
   // Fallback poll every 30s in case SSE silently drops; skip when not on screen
@@ -14195,15 +14198,34 @@ function setTopBarHidden(hidden) {
 
 async function toggleTopBar() {
   const hidden = !sessionView.classList.contains('top-bar-hidden');
+  if (await saveDirSetting('/api/config/top-bar', { hidden }, 'Top bar')) setTopBarHidden(hidden);
+}
+
+function setTerminalTab(on) {
+  if (!on) dropTerminalPairs();
+  if (sessionView.classList.contains('terminal-tab') === on) return;
+  sessionView.classList.toggle('terminal-tab', on);
+  syncTerminal();
+}
+
+async function toggleTerminalTab() {
+  const value = !sessionView.classList.contains('terminal-tab');
+  const body = { value: value ? 'tab' : 'quake' };
+  if (await saveDirSetting('/api/config/terminal-tab', body, 'Terminal style')) setTerminalTab(value);
+}
+
+// Returns true when the server saved it, else shows a toast.
+async function saveDirSetting(path, body, label) {
   let error;
   try {
-    const res = await api('/api/config/top-bar', { method: 'POST', body: { hidden } });
-    if (res.ok) return setTopBarHidden(hidden);
+    const res = await api(path, { method: 'POST', body });
+    if (res.ok) return true;
     error = (await res.json().catch(() => null))?.error || `HTTP ${res.status}`;
   } catch (e) {
     error = e.message;
   }
-  showToast(`Top bar not changed (${error})`, 'error');
+  showToast(`${label} not changed (${error})`, 'error');
+  return false;
 }
 
 // Shared drag-session lifecycle for every resize grip (sidebar, panels, modal) and the agent view pan:
@@ -14724,6 +14746,13 @@ const SP_COMMANDS = [
     general: true,
     when: () => true,
     run: toggleTopBar,
+  },
+  {
+    id: 'view.toggleTerminalTab',
+    title: 'Toggle terminal style (Quake / tab)',
+    general: true,
+    when: () => true,
+    run: toggleTerminalTab,
   },
 ];
 const SP_COMMAND_KEYS = new Map(
@@ -16448,7 +16477,7 @@ function applyPaneLayout(sid, layout) {
   if (sid === _planSessionId) syncPlanPaneBtn();
   if (sid !== paneSessionId()) return;
   syncMsgDetailPaneBtn();
-  syncPanes();
+  syncTerminal();
 }
 
 async function fetchPaneLayout(sid) {
@@ -16492,18 +16521,69 @@ function savePaneState(key, map, sid, value, area = tabStore) {
 const PANE_ACTIVE_KEY = 'pane-active';
 let paneActive = loadPaneState(PANE_ACTIVE_KEY);
 
+const focusedTabOf = (pair) => pair[pair.f || 'l'];
+const lastPaneId = (sid) => paneActive[sid] || 'board';
+
+// The board or a pane, also while the terminal is selected: then the tab beside it, else the tab it covers.
 function getActivePaneId(sid) {
-  return paneActive[sid] || 'board';
+  const pair = pairOf(sid, 'terminal');
+  return pair && wantsTerminalFor(sid) ? pair[otherSide(splitSideOf(pair, 'terminal'))] : lastPaneId(sid);
+}
+
+// The selected tab, which can be the Terminal tab.
+function activeTabId(sid) {
+  if (!hasTerminalTab() || !wantsTerminalFor(sid)) return getActivePaneId(sid);
+  const pair = pairOf(sid, 'terminal');
+  return pair ? focusedTabOf(pair) : 'terminal';
+}
+
+const terminalSelected = () => wantsTerminal() && (!hasTerminalTab() || activeTabId(currentSessionId) === 'terminal');
+const terminalCovers = () => wantsTerminal() && !pairOf(currentSessionId, 'terminal');
+
+// With the Terminal tab, the terminal is on screen exactly when the selected tab is it or is split with it.
+function setActiveTab(sid, id) {
+  if (id !== 'terminal') setActivePaneId(sid, id);
+  if (!hasTerminalTab()) return;
+  const pair = id === 'terminal' ? null : pairOf(sid, id);
+  const beside = !!pair && !!splitSideOf(pair, 'terminal');
+  // Showing the terminal of a session that has none starts Claude, which only a pick of Terminal may do.
+  const dead = beside && !wantsTerminalFor(sid) && !runningTerminals.has(sid);
+  if (dead) dropTerminalPair(sid);
+  setTerminalMode(sid, id === 'terminal' || (beside && !dead));
+  notePairFocus(sid, id);
+}
+
+function dropTerminalPair(sid) {
+  const pair = pairOf(sid, 'terminal');
+  if (!pair) return;
+  const beside = getActivePaneId(sid);
+  setPanePairs(sid, withoutTabs(getPanePairs(sid), 'terminal'));
+  setActivePaneId(sid, beside);
+}
+
+// Quake style has no split with the terminal: it shows the side that was selected.
+function dropTerminalPairs() {
+  for (const [sid, pairs] of Object.entries(panePairs)) {
+    const pair = pairs.find((p) => splitSideOf(p, 'terminal'));
+    if (!pair) continue;
+    if (focusedTabOf(pair) !== 'terminal') setTerminalMode(sid, false);
+    setPanePairs(sid, withoutTabs(pairs, 'terminal'));
+  }
+}
+
+function syncTabs() {
+  if (hasTerminalTab()) syncTerminal();
+  else syncPanes();
 }
 
 function setActivePaneId(sid, id) {
-  if (getActivePaneId(sid) === id) return;
+  if (lastPaneId(sid) === id) return;
   paneActive = savePaneState(PANE_ACTIVE_KEY, paneActive, sid, id === 'board' ? null : id);
   notePairFocus(sid, id);
   noteGroupFocus(sid, id);
 }
 
-// {[sessionId]: [{l, r, f}]}; sides are pane ids or 'board', `f` the side focused
+// {[sessionId]: [{l, r, f}]}; sides are tab ids, `f` the side focused
 // last. A tab is in one pair at most, and the pair that holds the active tab is the split on
 // screen. Clicks never change a pair; only the split keys and drags do.
 const PANE_PAIRS_KEY = 'pane-pairs';
@@ -16512,7 +16592,17 @@ let panePairs = loadPaneState(PANE_PAIRS_KEY);
 const clampSplitRatio = (r) => Math.min(0.85, Math.max(0.15, r));
 let paneSplitRatio = clampSplitRatio(Number.parseFloat(store.getItem(PANE_SPLIT_RATIO_KEY)) || 0.5);
 
-const paneTabIds = (sid) => ['board', ...paneLayout(sid).panes.map((p) => p.id)];
+const isFixedTab = (id) => id === 'board' || id === 'terminal';
+
+// How many tabs come before Terminal, in every session. A session with fewer tabs has it last.
+const TERMINAL_TAB_PLACE_KEY = 'terminal-tab-place';
+let terminalTabPlace = Math.max(0, Number.parseInt(store.getItem(TERMINAL_TAB_PLACE_KEY), 10) || 0);
+
+function paneTabIds(sid) {
+  const ids = ['board', ...paneLayout(sid).panes.map((p) => p.id)];
+  if (hasTerminalTab()) ids.splice(terminalTabPlace, 0, 'terminal');
+  return ids;
+}
 const splitSideOf = (split, id) => (split.l === id ? 'l' : split.r === id ? 'r' : null);
 const otherSide = (side) => (side === 'l' ? 'r' : 'l');
 
@@ -16536,7 +16626,8 @@ const withoutTabs = (pairs, ...ids) => pairs.filter((p) => !ids.some((id) => spl
 const pairOf = (sid, id) => getPanePairs(sid).find((p) => splitSideOf(p, id)) || null;
 
 function getPaneSplit(sid) {
-  return pairOf(sid, getActivePaneId(sid));
+  const pair = pairOf(sid, getActivePaneId(sid));
+  return pair && splitSideOf(pair, 'terminal') && !wantsTerminalFor(sid) ? null : pair;
 }
 
 function notePairFocus(sid, id) {
@@ -16548,14 +16639,19 @@ function notePairFocus(sid, id) {
   setPanePairs(sid, pairs);
 }
 
+// Terminal is a step for the keys only while a terminal runs, because its tab else starts Claude.
+const isIdleTerminal = (sid, id) => id === 'terminal' && !runningTerminals.has(sid);
+
 // Tabs that are not in a pair, plus `id`.
 function freePaneTabs(sid, id, pairs) {
-  return paneTabIds(sid).filter((t) => t === id || !pairs.some((p) => splitSideOf(p, t)));
+  return paneTabIds(sid).filter((t) => t === id || !(isIdleTerminal(sid, t) || pairs.some((p) => splitSideOf(p, t))));
 }
 
-// The free tab before it, else the one after it.
+// The free tab before it, else the one after it. The terminal takes the tab it covers.
 function neighborPair(sid, id, pairs) {
-  const free = freePaneTabs(sid, id, pairs);
+  let free = freePaneTabs(sid, id, pairs);
+  const covered = getActivePaneId(sid);
+  if (id === 'terminal' && free.includes(covered)) free = free.filter((t) => t === id || t === covered);
   const i = free.indexOf(id);
   if (i < 0 || free.length < 2) return null;
   return i > 0 ? { l: free[i - 1], r: id } : { l: id, r: free[1] };
@@ -16589,9 +16685,9 @@ function setPaneGroups(sid, groups) {
   paneGroups = savePaneState(PANE_GROUPS_KEY, map, sid, groups.length ? groups : null, store);
 }
 
-// A pair is in the group of either side, and the board is in none.
+// A pair is in the group of either side, and the board and the terminal are in none.
 function groupOfTabs(groups, ids) {
-  return ids.includes('board') ? null : groups.find((g) => ids.some((t) => g.ids.includes(t))) || null;
+  return ids.some(isFixedTab) ? null : groups.find((g) => ids.some((t) => g.ids.includes(t))) || null;
 }
 
 function noteGroupFocus(sid, id) {
@@ -16633,17 +16729,19 @@ const isOpenItem = (it) => !it.group?.closed;
 const openStripItems = (sid) => paneStripItems(sid).filter(isOpenItem);
 
 function unpairPanes(sid, pair, keep) {
+  const last = getActivePaneId(sid);
   setPanePairs(sid, withoutTabs(getPanePairs(sid), pair.l));
-  if (keep) setActivePaneId(sid, keep);
-  syncPanes();
+  if (keep === 'terminal') setActivePaneId(sid, last);
+  if (keep) setActiveTab(sid, keep);
+  syncTabs();
 }
 
 // Returns false when the panes are not on screen, so the key keeps its other meaning.
 function togglePaneSplit() {
   const sid = paneSessionId();
-  if (!sid || wantsTerminal()) return false;
-  const active = getActivePaneId(sid);
-  const split = getPaneSplit(sid);
+  if (!sid || (wantsTerminal() && !hasTerminalTab())) return false;
+  const active = activeTabId(sid);
+  const split = shownPaneSplit();
   if (split) {
     unpairPanes(sid, split, active);
     return true;
@@ -16654,22 +16752,24 @@ function togglePaneSplit() {
     showToast(paneLayout(sid).panes.length ? 'No free tab to split with' : 'Add a pane to split the board with');
     return true;
   }
-  setPanePairs(sid, [...pairs, { ...pair, f: splitSideOf(pair, active) }]);
-  syncPanes();
+  setPanePairs(sid, [...withoutTabs(pairs, active), { ...pair, f: splitSideOf(pair, active) }]);
+  setActiveTab(sid, active);
+  syncTabs();
+  if (splitPaneFrameFocused()) focusFrame(document.activeElement);
   return true;
 }
 
 function shownPaneSplit() {
   const sid = paneSessionId();
-  return sid && !wantsTerminal() && getPaneSplit(sid);
+  return sid && !terminalCovers() && getPaneSplit(sid);
 }
 
 function focusPaneSide(side) {
   const sid = paneSessionId();
   const split = shownPaneSplit();
   if (!split) return false;
-  if (getActivePaneId(sid) !== split[side]) {
-    setActivePaneId(sid, split[side]);
+  if (activeTabId(sid) !== split[side]) {
+    setActiveTab(sid, split[side]);
     syncPanes();
   }
   return true;
@@ -16678,10 +16778,10 @@ function focusPaneSide(side) {
 function dropPaneOnSide(id, side) {
   const sid = paneSessionId();
   if (!sid) return;
-  const split = getPaneSplit(sid);
+  const split = shownPaneSplit();
   const other = otherSide(side);
   const pairs = getPanePairs(sid);
-  const shownId = getActivePaneId(sid);
+  const shownId = activeTabId(sid);
   let partner;
   if (split) partner = split[other] === id ? split[side] : split[other];
   else if (shownId !== id) partner = shownId;
@@ -16691,8 +16791,8 @@ function dropPaneOnSide(id, side) {
   }
   if (!partner) return;
   setPanePairs(sid, [...withoutTabs(pairs, id, partner), { [side]: id, [other]: partner, f: side }]);
-  setActivePaneId(sid, id);
-  syncPanes();
+  setActiveTab(sid, id);
+  syncTabs();
 }
 
 const PANE_FRAME_LIMIT = 3;
@@ -16727,6 +16827,7 @@ const paneDivider = document.getElementById('pane-divider');
 const paneDrop = document.getElementById('pane-drop');
 const paneSplitBtn = document.getElementById('pane-split-btn');
 const paneBoard = document.getElementById('board-side');
+const terminalPane = document.getElementById('terminal-pane');
 const paneLog = document.getElementById('message-panel');
 const paneLogHome = { parent: paneLog.parentNode, next: paneLog.nextSibling };
 const paneTabs = document.getElementById('pane-tabs');
@@ -16760,22 +16861,26 @@ function syncPanes() {
   const split = sid ? getPaneSplit(sid) : null;
   sessionView.classList.toggle('has-panes', !!layout);
   const boardSide = split ? splitSideOf(split, 'board') : null;
+  const terminalSide = split ? splitSideOf(split, 'terminal') : null;
   sessionView.classList.toggle('pane-mode', split ? !boardSide : !!pane);
   sessionView.classList.toggle('split-mode', !!split);
-  const term = wantsTerminal();
-  if (!layout || term) closePanePop();
+  const term = terminalCovers();
+  sessionView.classList.toggle('terminal-mode', term);
+  const inTerminal = terminalSelected();
+  const besideTerminal = !!terminalSide && inTerminal;
+  if (!layout || (term && !hasTerminalTab())) closePanePop();
   // key → side ('' unsplit). The focused side mounts last, so the frame limit evicts it last.
   const sides = new Map();
   if (split) {
-    const focusSide = splitSideOf(split, pane?.id || 'board');
+    const focusSide = besideTerminal ? terminalSide : splitSideOf(split, pane?.id || 'board');
     for (const side of [otherSide(focusSide), focusSide]) {
-      if (side !== boardSide) sides.set(mountPane(sid, paneById(split[side])), side);
+      if (side !== boardSide && side !== terminalSide) sides.set(mountPane(sid, paneById(split[side])), side);
     }
     applySplitRatio();
   } else if (pane) {
     sides.set(mountPane(sid, pane), '');
   }
-  const focusKey = pane ? `${sid}/${pane.id}` : null;
+  const focusKey = pane && !besideTerminal ? `${sid}/${pane.id}` : null;
   for (const el of paneViews.children) {
     const side = sides.get(el.dataset.key);
     el.classList.toggle('on', side !== undefined);
@@ -16784,7 +16889,8 @@ function syncPanes() {
     restorePaneFrameScroll(el, side !== undefined && !term);
   }
   const boardWasSplit = boardInSplit();
-  markPaneSide(paneBoard, boardSide, !!boardSide && !pane);
+  markPaneSide(paneBoard, boardSide, !!boardSide && !pane && !besideTerminal);
+  markPaneSide(terminalPane, terminalSide, besideTerminal);
   if (boardWasSplit !== !!boardSide) applyAgentFooterCollapsed();
   placeSessionLog(term ? null : boardSide);
   // Off screen, a framed page keeps focus and takes keys the user aims at the board.
@@ -16792,12 +16898,17 @@ function syncPanes() {
   if (paneViews.contains(focused) && (term || !focused.closest('.pane-view.on'))) focused.blur();
   syncPaneReview();
   if (!layout) return;
-  for (const b of document.querySelectorAll('.pane-tool')) b.disabled = !pane;
-  paneSplitBtn.disabled = !layout.panes.length;
-  paneSplitBtn.classList.toggle('on', !!split);
-  paneSplitBtn.setAttribute('aria-pressed', String(!!split));
-  paneSplitBtn.title = split ? 'Unsplit (|)' : 'Split with the tab before it (|)';
-  renderPaneTabs(sid, layout, split);
+  for (const b of document.querySelectorAll('.pane-tool')) b.disabled = !pane || inTerminal;
+  paneSplitBtn.disabled = !hasTerminalTab() && (!layout.panes.length || term);
+  const splitShown = !!split && !term;
+  paneSplitBtn.classList.toggle('on', splitShown);
+  paneSplitBtn.setAttribute('aria-pressed', String(splitShown));
+  paneSplitBtn.title = splitShown
+    ? 'Unsplit (|)'
+    : term && hasTerminalTab()
+      ? 'Split with the last tab'
+      : 'Split with the tab before it (|)';
+  renderPaneTabs(sid, layout);
 }
 
 // With the board in a split, the session log docks in the board's side instead of the window.
@@ -16830,11 +16941,23 @@ function paneMenuLabel(pane, label) {
   return `<div class="pane-menu-label pane-menu-path" title="${escapeHtml(label)}"><span class="pane-menu-dir">&lrm;${escapeHtml(label.slice(0, cut))}&lrm;</span><span class="pane-menu-name">${escapeHtml(label.slice(cut))}</span></div>`;
 }
 
-function renderPaneTabs(sid, layout, split) {
+const hasTerminalTab = () => sessionView.classList.contains('terminal-tab') && terminalAvailable();
+
+const PANE_SEP = '<span class="pane-sep"></span>';
+let paneStopCount = 0;
+
+function renderPaneTabs(sid, layout) {
+  const stops = paneStripStops(sid);
+  // The terminal hands back only the number keys that have a tab.
+  if (paneStopCount !== stops.length) {
+    paneStopCount = stops.length;
+    pushTerminalClaims();
+  }
   // A rebuild mid-drag removes the dragged tab, and then no dragend fires. Mid-rename it drops the input.
   if (paneDragId || stripRename) return;
-  const active = getActivePaneId(sid);
-  const state = (id) => (active === id ? ' on' : split && splitSideOf(split, id) ? ' shown' : '');
+  const active = activeTabId(sid);
+  const shown = shownPaneSplit();
+  const state = (id) => (active === id ? ' on' : shown && splitSideOf(shown, id) ? ' shown' : '');
   const tab = (id, cls, inner, tip) =>
     `<div class="pane-tab ${escapeHtml(cls)}${state(id)}" role="tab" draggable="true" data-pane="${escapeHtml(id)}" title="${escapeHtml(tip)}">${inner}</div>`;
   const byId = new Map(layout.panes.map((p) => [p.id, p]));
@@ -16845,6 +16968,15 @@ function renderPaneTabs(sid, layout, split) {
         'pinned',
         `${PANE_ICONS.board}<span class="pane-title">Board</span><span class="pin-meta">${currentTasks.length}</span>`,
         'Board',
+      );
+    }
+    if (id === 'terminal') {
+      const running = runningTerminals.has(sid);
+      return tab(
+        'terminal',
+        running ? 'pinned' : 'pinned idle',
+        `${PANE_ICONS.shell}<span class="pane-title">Terminal</span>`,
+        running ? 'Terminal · Shift+click for all terminals' : 'Resume in terminal',
       );
     }
     const p = byId.get(id);
@@ -16859,7 +16991,7 @@ function renderPaneTabs(sid, layout, split) {
   };
   const itemHtml = ({ ids, pair }) =>
     pair
-      ? `<div class="pane-pair${pair === split ? ' on' : ''}">${ids.map(tabHtml).join('<span class="pane-pair-sep"></span>')}</div>`
+      ? `<div class="pane-pair${pair === shown ? ' on' : ''}">${ids.map(tabHtml).join('<span class="pane-pair-sep"></span>')}</div>`
       : tabHtml(ids[0]);
   const groupHtml = (g, items) => {
     const n = items.flatMap((it) => it.ids).length;
@@ -16869,8 +17001,11 @@ function renderPaneTabs(sid, layout, split) {
       (g.closed ? `<span class="pane-group-count">${n}</span>` : '');
     return `<div class="pane-group${g.closed ? ' closed' : ''}" style="${paneGroupStyle(g.color)}"><button class="pane-group-chip" data-group="${escapeHtml(g.id)}" title="${escapeHtml(tip)}">${label}</button>${g.closed ? '' : items.map(itemHtml).join('')}</div>`;
   };
-  const [first, ...rest] = paneStripStops(sid);
-  const pin = itemHtml(first.items[0]) + (rest.length ? '<span class="pane-sep"></span>' : '');
+  // Only Terminal can come before the board, so the tabs up to the board stay in view and the rest scroll.
+  const boardAt = stops.findIndex((s) => s.items[0].ids.includes('board'));
+  const rest = stops.slice(boardAt + 1);
+  const pinned = stops.slice(0, boardAt + 1).map((s) => itemHtml(s.items[0]));
+  const pin = pinned.join(PANE_SEP) + (rest.length ? PANE_SEP : '');
   const html = rest.map(({ group, items }) => (group ? groupHtml(group, items) : itemHtml(items[0]))).join('');
   // syncPanes runs on every task refresh and search keystroke; skip the rebuild and the reflows.
   if (pin + html === paneTabsHtml) return;
@@ -16879,6 +17014,14 @@ function renderPaneTabs(sid, layout, split) {
   paneTabs.innerHTML = html;
   paneTabs.querySelector('.pane-tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   updateScrollFades(paneTabs);
+}
+
+function syncTerminalTab() {
+  const sid = paneSessionId();
+  if (!sid || !hasTerminalTab()) return;
+  const tab = paneStrip.querySelector('[data-pane="terminal"]');
+  if (tab?.classList.contains('idle') === !runningTerminals.has(sid)) return;
+  renderPaneTabs(sid, paneLayout(sid));
 }
 
 function updateScrollFades(el) {
@@ -17253,7 +17396,7 @@ function paneDocGrip(doc) {
 }
 
 function activePaneView() {
-  return wantsTerminal() ? null : paneViews.querySelector('.pane-view.on.pane-focus');
+  return terminalSelected() ? null : paneViews.querySelector('.pane-view.on.pane-focus');
 }
 
 // A URL page would keep every key from the board, so it gets focus only after its hub:hostReady,
@@ -17274,6 +17417,10 @@ function dropPaneFocusWait() {
 // The key that switches panes also moves focus into the pane, so its content takes the scroll keys.
 function focusActivePane() {
   dropPaneFocusWait();
+  if (hasTerminalTab() && terminalSelected()) {
+    focusTerminalPane();
+    return;
+  }
   const view = activePaneView();
   const target = paneFocusTarget(view);
   if (target) {
@@ -17281,6 +17428,10 @@ function focusActivePane() {
     return;
   }
   if (paneViews.contains(document.activeElement)) document.activeElement.blur();
+  else if (terminalPane.contains(document.activeElement)) {
+    terminalHadFocus = false;
+    document.activeElement.blur();
+  }
   if (!view || (view.firstElementChild && !view.querySelector(':scope > .pane-url-frame'))) return;
   const stop = new AbortController();
   paneFocusWait = { key: view.dataset.key, active: document.activeElement, stop };
@@ -17298,9 +17449,23 @@ function grantPaneFocus(view) {
   else focusActivePane();
 }
 
+// Chrome keeps an element that the page focused as `activeElement`, also after a click into another frame.
+// Beside the terminal that click selects the other side, so there only the frame's window keeps the focus.
+let refocusingFrame = false;
+function focusFrame(frame) {
+  refocusingFrame = wantsTerminal() && !terminalCovers();
+  frame.focus({ preventScroll: true });
+  if (refocusingFrame) {
+    frame.blur();
+    terminalHadFocus = frame === termFrame.el;
+  }
+  frame.contentWindow.focus();
+  refocusingFrame = false;
+}
+
 function focusPaneTarget(target) {
-  target.focus({ preventScroll: true });
-  target.contentWindow?.focus();
+  if (target.contentWindow) focusFrame(target);
+  else target.focus({ preventScroll: true });
   shellFrames.get(target)?.post('focus');
 }
 
@@ -17331,51 +17496,50 @@ function unmountPane(sid, paneId) {
   if (hadFocus) window.focus();
 }
 
-function selectPane(id) {
+function selectTab(id) {
+  if (id === 'terminal') {
+    selectTerminal();
+    return;
+  }
   const sid = paneSessionId();
   if (!sid) return;
-  setActivePaneId(sid, id);
+  setActiveTab(sid, id);
   closePanePop();
-  syncPanes();
-}
-
-// Flips the focused side of the split through the free tabs. Returns false with no split on
-// screen or no other free tab, so the key keeps its other meaning.
-function cyclePane(step) {
-  const sid = paneSessionId();
-  const split = sid && !wantsTerminal() && getPaneSplit(sid);
-  if (!split) return false;
-  const active = getActivePaneId(sid);
-  const pairs = getPanePairs(sid);
-  const ids = freePaneTabs(sid, active, pairs);
-  if (ids.length < 2) return false;
-  const next = ids[(ids.indexOf(active) + step + ids.length) % ids.length];
-  const side = splitSideOf(split, active);
-  setPanePairs(
-    sid,
-    pairs.map((p) => (p === split ? { ...p, [side]: next } : p)),
-  );
-  selectPane(next);
-  return true;
+  syncTabs();
+  hideTerminal();
 }
 
 function selectStripItem({ ids, pair }) {
-  selectPane(pair ? pair[pair.f || 'l'] : ids[0]);
+  const id = pair ? focusedTabOf(pair) : ids[0];
+  selectTab(pair && isIdleTerminal(paneSessionId(), id) ? pair[otherSide(splitSideOf(pair, id))] : id);
 }
 
-function selectPaneByNumber(n) {
+// 0 for any other key. The hub binds Ctrl+Alt+digit on macOS for its app keys.
+function paneNumberOf(e) {
+  return hubModDown(e) && /^Digit[1-9]$/.test(e.code) && !hub.forwards(e) ? Number(e.code.slice(5)) : 0;
+}
+
+function paneStop(n) {
   const sid = paneSessionId();
-  if (!sid || wantsTerminal()) return false;
-  const stop = paneStripStops(sid)[n - 1];
-  if (stop) selectStripItem(stop.items.find((it) => it.ids.includes(stop.group?.last)) || stop.items[0]);
+  return sid ? paneStripStops(sid)[n - 1] : undefined;
+}
+
+// Returns false when no tab has the number, so the key keeps its other meaning.
+function selectPaneByNumber(n) {
+  const stop = paneStop(n);
+  if (!stop) return false;
+  selectStripItem(stop.items.find((it) => it.ids.includes(stop.group?.last)) || stop.items[0]);
+  focusActivePane();
   return true;
 }
 
 function cyclePaneStrip(step) {
   const sid = paneSessionId();
-  if (!sid || wantsTerminal()) return false;
-  const active = getActivePaneId(sid);
-  const items = openStripItems(sid);
+  if (!sid || (wantsTerminal() && !hasTerminalTab())) return false;
+  const active = activeTabId(sid);
+  const items = openStripItems(sid).filter(
+    (it) => it.ids.includes(active) || it.pair || !isIdleTerminal(sid, it.ids[0]),
+  );
   const i = items.findIndex((it) => it.ids.includes(active));
   selectStripItem(items[(i + step + items.length) % items.length]);
   return true;
@@ -17393,7 +17557,7 @@ function updatePaneGroup(sid, groupId, change) {
 function groupPaneTab(id, to) {
   const sid = paneSessionId();
   const item = sid && paneStripItems(sid).find((it) => it.ids.includes(id));
-  if (!item || item.ids.includes('board')) return;
+  if (!item || item.ids.some(isFixedTab)) return;
   const target = movePanesToGroup(sid, item.ids, to);
   if (to === 'new') beginPaneGroupRename(target.id);
 }
@@ -17420,7 +17584,7 @@ async function handlePaneGroupEvent({ sessionId: sid, ids: paneIds, name }) {
   if (!paneLayouts.has(sid)) await fetchPaneLayout(sid);
   paneGroups = loadPaneState(PANE_GROUPS_KEY, store);
   const ids = paneStripItems(sid)
-    .filter((it) => !it.ids.includes('board') && it.ids.some((id) => paneIds.includes(id)))
+    .filter((it) => !it.ids.some(isFixedTab) && it.ids.some((id) => paneIds.includes(id)))
     .flatMap((it) => it.ids);
   if (!ids.length) return;
   const same = getPaneGroups(sid).find((g) => g.name.toLowerCase() === name.toLowerCase());
@@ -17440,7 +17604,12 @@ function togglePaneGroup(groupId) {
     syncPanes();
     return;
   }
-  selectStripItem(items.slice(i).find(isOpenItem) || items.slice(0, i).findLast(isOpenItem));
+  const isTarget = (it) => isOpenItem(it) && (it.pair || it.ids[0] !== 'terminal');
+  const next = items.slice(i).find(isTarget) || items.slice(0, i).findLast(isTarget);
+  if (terminalCovers()) {
+    setActivePaneId(sid, next.ids[0]);
+    syncPanes();
+  } else selectStripItem(next);
 }
 
 function ungroupPanes(groupId) {
@@ -17466,7 +17635,7 @@ function isMenuKey(e) {
 
 function focusedPaneId() {
   const sid = paneSessionId();
-  return sid && !wantsTerminal() && getActivePaneId(sid);
+  return sid && !terminalSelected() && getActivePaneId(sid);
 }
 
 function openFocusedPaneMenu() {
@@ -17491,7 +17660,7 @@ async function closePane(paneId, sid = paneSessionId()) {
   const side = split && splitSideOf(split, paneId);
   // The layout keeps the pane until the server answers, so its pair goes now.
   setPanePairs(sid, withoutTabs(getPanePairs(sid), paneId));
-  if (side) {
+  if (side && split[otherSide(side)] !== 'terminal') {
     setActivePaneId(sid, split[otherSide(side)]);
   } else if (getActivePaneId(sid) === paneId) {
     const panes = paneLayout(sid).panes;
@@ -17677,7 +17846,7 @@ const paneGroupDot = (g) => `<span class="pane-menu-dot" style="${paneGroupStyle
 function paneGroupMenuItems(id) {
   const sid = paneSessionId();
   const item = paneStripItems(sid).find((it) => it.ids.includes(id));
-  if (!item || item.ids.includes('board')) return '';
+  if (!item || item.ids.some(isFixedTab)) return '';
   const others = getPaneGroups(sid).filter((g) => g.id !== item.group?.id);
   return (
     paneMenuItem('group', 'Add to new group', 'new') +
@@ -17851,7 +18020,7 @@ async function addPane(raw, { sid = paneSessionId(), show = false, label } = {})
     return;
   }
   closePanePop();
-  if (!show) return syncPanes();
+  if (!show) return syncTabs();
   revealPane(sid, onScreen);
 }
 
@@ -17864,6 +18033,7 @@ async function postPane(sid, body) {
   }
   setActivePaneId(sid, res.pane.id);
   applyPaneLayout(sid, res.layout);
+  if (sid === paneSessionId() && !terminalCovers()) setActiveTab(sid, res.pane.id);
   return sid === paneSessionId();
 }
 
@@ -17891,8 +18061,8 @@ function openScratchpadTab(sid, manifest) {
 async function openPaneAtLine(sid, { path, line }, base) {
   const onScreen = await postPane(sid, { target: path, base });
   if (onScreen === null) return;
-  paneLineWanted.set(`${sid}/${getActivePaneId(sid)}`, line);
-  if (onScreen) syncPanes();
+  paneLineWanted.set(`${sid}/${lastPaneId(sid)}`, line);
+  if (onScreen) syncTabs();
   toastPaneAdded(sid, onScreen, pathBasename(path));
 }
 
@@ -17994,7 +18164,7 @@ async function toggleMsgPane() {
   const d = new Date(m.timestamp);
   const title = `${msgDetailTitle(m) || 'Message'} ${d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
   closeMsgDetailModal();
-  if (await postPane(sid, { kind: 'message', target: getPinId(m), title })) syncPanes();
+  if (await postPane(sid, { kind: 'message', target: getPinId(m), title })) syncTabs();
 }
 
 let panePopMatches = [];
@@ -18060,6 +18230,13 @@ function closePanePop() {
   panePop.classList.remove('visible');
 }
 
+const addPaneFromPop = (target) => addPane(target, { show: wantsTerminal() });
+
+function cancelPanePop() {
+  closePanePop();
+  if (terminalSelected()) focusTerminalPane();
+}
+
 paneStrip.addEventListener('keydown', (e) => {
   const input = e.target.closest?.('.strip-rename');
   if (input && (e.key === 'Enter' || e.key === 'Escape')) {
@@ -18070,6 +18247,12 @@ paneStrip.addEventListener('keydown', (e) => {
 paneStrip.addEventListener('focusout', (e) => {
   const input = e.target.closest?.('.strip-rename');
   if (input) endStripRename(input, true);
+});
+// The terminal keeps the keyboard through a click on the strip. A tab takes it, because a cancelled mousedown
+// starts no drag; its click or its drop gives the focus to the selected tab.
+paneStrip.addEventListener('mousedown', (e) => {
+  if (!wantsTerminal() || e.target.closest('.strip-rename')) return;
+  if (!e.target.closest('.pane-tab') || e.target.closest('.pane-x')) e.preventDefault();
 });
 paneStrip.addEventListener('click', (e) => {
   if (e.target.closest('.strip-rename')) return;
@@ -18085,16 +18268,20 @@ paneStrip.addEventListener('click', (e) => {
   }
   const tab = e.target.closest('.pane-tab');
   if (!tab) return;
-  selectPane(tab.dataset.pane);
+  if (tab.dataset.pane === 'terminal' && e.shiftKey) {
+    openTerminalManager();
+    return;
+  }
+  selectTab(tab.dataset.pane);
   focusActivePane();
 });
 paneStrip.addEventListener('auxclick', (e) => {
-  const tab = e.target.closest('.pane-tab');
-  if (e.button === 1 && tab && tab.dataset.pane !== 'board') closePane(tab.dataset.pane);
+  const tab = e.target.closest('.pane-tab[data-pane]');
+  if (e.button === 1 && tab && !isFixedTab(tab.dataset.pane)) closePane(tab.dataset.pane);
 });
 paneStrip.addEventListener('contextmenu', (e) => {
   const chip = e.target.closest('[data-group]');
-  const tab = e.target.closest('.pane-tab');
+  const tab = e.target.closest('.pane-tab[data-pane]');
   if (!chip && !tab) return;
   e.preventDefault();
   if (chip) openPaneGroupMenu(e.clientX, e.clientY, chip.dataset.group);
@@ -18129,13 +18316,13 @@ window.addEventListener('focus', () => {
 });
 
 function syncPaneFrameFocus() {
-  focusSideOf(document.activeElement?.closest?.('.pane-view.on'));
+  focusSideOf(document.activeElement?.closest?.('.pane-view.on, .terminal-pane'));
   markPaneFrameFocus();
 }
 
 function splitPaneFrameFocused() {
   const el = document.activeElement;
-  return el?.tagName === 'IFRAME' && paneViews.contains(el) && !!shownPaneSplit();
+  return el?.tagName === 'IFRAME' && (paneViews.contains(el) || terminalPane.contains(el)) && !!shownPaneSplit();
 }
 
 // A click from one frame into another fires no event in this document, so while a split's frame
@@ -18147,11 +18334,14 @@ function watchPaneFrameFocus() {
   let last = document.activeElement;
   paneFrameFocusPoll = setInterval(() => {
     const el = document.activeElement;
-    if (!splitPaneFrameFocused()) clearInterval(paneFrameFocusPoll);
-    else if (el !== last) {
-      last = el;
-      syncPaneFrameFocus();
+    if (el === last) return;
+    last = el;
+    if (!splitPaneFrameFocused()) {
+      clearInterval(paneFrameFocusPoll);
+      return;
     }
+    terminalHadFocus = terminalPaneFocused();
+    syncPaneFrameFocus();
   }, 250);
 }
 paneSplitBox.addEventListener(
@@ -18172,7 +18362,7 @@ function endPaneDrag() {
 
 paneStrip.addEventListener('dragstart', (e) => {
   const tab = e.target.closest('.pane-tab');
-  if (!tab || !paneSessionId() || wantsTerminal()) return;
+  if (!tab || !paneSessionId()) return;
   paneDragId = tab.dataset.pane;
   e.dataTransfer.effectAllowed = 'move';
   e.dataTransfer.setData('text/plain', paneDragId);
@@ -18180,8 +18370,8 @@ paneStrip.addEventListener('dragstart', (e) => {
   paneSplitBox.classList.add('dropping');
 });
 
-// A split shows as one strip item, so a drop moves the dragged tab's whole item; the first item
-// holds the board and stays put. A moved item joins the group it lands in, and a drop on a
+// A split shows as one strip item, so a drop moves the dragged tab's whole item. The board comes before
+// every pane, and only Terminal can go to either side of it. A moved item joins the group it lands in, and a drop on a
 // group's chip adds it to that group. Elsewhere on the strip, a split tab's drop ends its split.
 function paneDropAction(e) {
   const sid = paneSessionId();
@@ -18189,19 +18379,34 @@ function paneDropAction(e) {
   const chip = e.target.closest?.('[data-group]');
   if (!sid || !paneDragId) return null;
   if (chip || tab) {
-    const [fixed, ...movable] = paneStripItems(sid);
-    const itemOf = (id) => movable.find((it) => it.ids.includes(id));
+    const items = paneStripItems(sid);
+    const itemOf = (id) => items.find((it) => it.ids.includes(id));
     const from = itemOf(paneDragId);
-    if (chip) return from ? { kind: 'group', sid, el: chip, group: chip.dataset.group } : null;
+    if (chip)
+      return from && !from.ids.some(isFixedTab) ? { kind: 'group', sid, el: chip, group: chip.dataset.group } : null;
     const to = itemOf(tab.dataset.pane);
     if (from && to && from !== to) {
       const el = to.pair ? tab.closest('.pane-pair') : tab;
       const box = el.getBoundingClientRect();
-      return { kind: 'move', sid, el, fixed, movable, from, to, after: e.clientX > box.left + box.width / 2 };
+      const after = e.clientX > box.left + box.width / 2;
+      const order = movedItems(items, from, to, after);
+      if (order) return { kind: 'move', sid, el, order, from, to, after };
     }
   }
   const pair = pairOf(sid, paneDragId);
   return pair ? { kind: 'unpair', sid, pair } : null;
+}
+
+// Returns null for a move that puts a pane before the board.
+function movedItems(items, from, to, after) {
+  const order = insertNear(
+    items.filter((it) => it !== from),
+    (it) => it === to,
+    from,
+    after,
+  );
+  const boardAt = order.findIndex((it) => it.ids.includes('board'));
+  return order.slice(0, boardAt).every((it) => it.ids.includes('terminal')) ? order : null;
 }
 
 function markPaneDrop(action) {
@@ -18214,16 +18419,36 @@ function markPaneDrop(action) {
   }
 }
 
-async function movePaneItem({ sid, fixed, movable, from, to, after }) {
-  const items = movable.filter((it) => it !== from);
-  items.splice(items.indexOf(to) + (after ? 1 : 0), 0, from);
-  const order = [fixed, ...items].flatMap((it) => it.ids).filter((id) => id !== 'board');
+async function movePaneItem({ sid, order: items }) {
+  const terminalAt = items.findIndex((it) => it.ids.includes('terminal'));
+  const place = items.slice(0, Math.max(0, terminalAt)).flatMap((it) => it.ids).length;
+  if (terminalAt >= 0 && place !== terminalTabPlace) {
+    terminalTabPlace = place;
+    store.setItem(TERMINAL_TAB_PLACE_KEY, String(terminalTabPlace));
+    syncPanes();
+  }
+  const order = items.flatMap((it) => it.ids).filter((id) => !isFixedTab(id));
+  if (
+    order.join() ===
+    paneLayout(sid)
+      .panes.map((p) => p.id)
+      .join()
+  )
+    return;
   const res = await paneRequest('PATCH', apiPath`/api/panes/${sid}`, { order });
   if (res.error) showToast(res.error, 'error');
   else applyPaneLayout(sid, res.layout);
 }
 
-paneStrip.addEventListener('dragend', endPaneDrag);
+function focusAfterDrag() {
+  if (hasTerminalTab()) focusActivePane();
+}
+
+paneStrip.addEventListener('dragend', () => {
+  if (!paneDragId) return;
+  endPaneDrag();
+  focusAfterDrag();
+});
 paneStrip.addEventListener('dragover', (e) => {
   const action = paneDropAction(e);
   markPaneDrop(action);
@@ -18238,14 +18463,14 @@ paneStrip.addEventListener('drop', (e) => {
   e.preventDefault();
   const { sid, pair } = action;
   const id = paneDragId;
-  const shown = pair && !!splitSideOf(pair, getActivePaneId(sid));
-  const keep = shown ? pair[otherSide(splitSideOf(pair, id))] : null;
+  const keep = pair && pair === shownPaneSplit() ? pair[otherSide(splitSideOf(pair, id))] : null;
   endPaneDrag();
   if (action.kind === 'group') groupPaneTab(id, action.group);
   else if (action.kind === 'move') {
     if (action.from.group?.id !== action.to.group?.id) groupPaneTab(id, action.to.group?.id ?? null);
     movePaneItem(action);
   } else unpairPanes(sid, pair, keep);
+  focusAfterDrag();
 });
 paneDrop.addEventListener('dragover', (e) => {
   if (!paneDragId) return;
@@ -18262,6 +18487,7 @@ paneDrop.addEventListener('drop', (e) => {
   const side = e.target.closest('[data-side]')?.dataset.side;
   endPaneDrag();
   if (id && side) dropPaneOnSide(id, side);
+  focusAfterDrag();
 });
 
 // syncPanes calls this on every refresh; an unchanged value is not written again.
@@ -18280,6 +18506,8 @@ function applySplitRatio() {
       start = paneSplitRatio;
       width = paneSplitBox.clientWidth;
       paneSplitBox.classList.add('resizing');
+      // The terminal keeps its size until the drop, or Claude Code redraws on every move.
+      if (termFrame.el) termFrame.el.style.width = `${termFrame.el.offsetWidth}px`;
     },
     onMove(dx) {
       const raw = start + dx / width;
@@ -18291,6 +18519,7 @@ function applySplitRatio() {
     },
     onEnd() {
       paneSplitBox.classList.remove('resizing', 'collapse-l', 'collapse-r');
+      if (termFrame.el) termFrame.el.style.width = '';
       const hidden = collapse;
       collapse = null;
       const sid = paneSessionId();
@@ -18339,14 +18568,14 @@ document.getElementById('pane-reload').addEventListener('click', () => reloadPan
 document.getElementById('pane-open').addEventListener('click', () => openPaneExternally());
 panePopDocs.addEventListener('click', (e) => {
   const row = e.target.closest('[data-doc]');
-  if (row) addPane(row.dataset.doc);
+  if (row) addPaneFromPop(row.dataset.doc);
 });
 panePopInput.addEventListener('input', renderPanePopDocs);
 panePop.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     e.preventDefault();
     e.stopPropagation();
-    closePanePop();
+    cancelPanePop();
     return;
   }
   if (e.target !== panePopInput) return;
@@ -18355,7 +18584,7 @@ panePop.addEventListener('keydown', (e) => {
     if (!document.getElementById('pane-pop-shell').hidden) addShellPane();
   } else if (e.key === 'Enter') {
     e.preventDefault();
-    addPane(panePopMatches[panePopIdx] ?? panePopInput.value);
+    addPaneFromPop(panePopMatches[panePopIdx] ?? panePopInput.value);
   } else if (matchKey(e, 'ArrowDown', 'ArrowUp')) {
     e.preventDefault();
     movePanePopHighlight(e.key === 'ArrowDown' ? 1 : -1);
@@ -18483,10 +18712,30 @@ function wantsTerminalFor(sessionId) {
 
 function toggleTerminal() {
   if (!terminalAvailable() || viewMode !== 'session' || !currentSessionId) return;
+  if (hasTerminalTab()) {
+    selectTab(terminalSelected() ? getActivePaneId(currentSessionId) : 'terminal');
+    if (!terminalSelected()) focusActivePane();
+    return;
+  }
   setTerminalMode(currentSessionId, !terminalModes().has(currentSessionId));
   termState.focusNext = true;
   syncTerminal();
   if (!wantsTerminal()) focusActivePane();
+}
+
+function selectTerminal() {
+  const onScreen = wantsTerminal();
+  setActiveTab(currentSessionId, 'terminal');
+  closePanePop();
+  if (!onScreen) termState.focusNext = true;
+  syncTerminal();
+  if (onScreen) focusTerminalPane();
+}
+
+function hideTerminal() {
+  if (!terminalCovers()) return;
+  setTerminalMode(currentSessionId, false);
+  syncTerminal();
 }
 
 // The show card sits in the pane but is not the terminal, so Alt+` from it goes to the terminal.
@@ -18522,12 +18771,17 @@ function terminalShortcut(e, probe = false) {
     return () => adjustTerminalFontSize(Math.sign(zoom));
   }
   if (ctrlAlt && e.code === 'KeyS') return swapToPreviousSession;
+  const paneNumber = paneNumberOf(e);
+  if (paneNumber) {
+    const hasTab = probe ? paneNumber <= paneStopCount : paneStop(paneNumber) && !(inPageField(e) || isAnyModalOpen());
+    if (hasTab && wantsTerminal()) return () => selectPaneByNumber(paneNumber);
+  }
   if ((ctrlAlt || ctrlAltShift) && e.code === 'KeyT' && terminalAvailable()) {
     return () => toggleShellDrawer(!e.shiftKey);
   }
   if (ctrlAltShift && e.code === 'KeyS') return nextNeedsYou;
   if (ctrlAltShift && e.code === 'KeyP') return toggleInbox;
-  if (matchKey(e, 'KeyR') && terminalConnectSlow() && wantsTerminal() && !inPageField(e)) return reconnectTerminal;
+  if (matchKey(e, 'KeyR') && terminalConnectSlow() && terminalSelected() && !inPageField(e)) return reconnectTerminal;
   // Cancelling the default also stops Chrome's system print dialog, which this page has no use for.
   if (ctrlShift && e.code === 'KeyP') return toggleSessionPicker;
   // Ctrl+Shift+Z is redo in a text field, so only the terminal's own textarea gives it up.
@@ -18651,10 +18905,10 @@ function syncTerminal() {
     } else if (!on && arrived && termState.panelHidden) toggleMessagePanel();
   }
   if (btn) {
-    btn.style.display = terminalAvailable() && viewMode === 'session' && currentSessionId ? '' : 'none';
+    const show = terminalAvailable() && !hasTerminalTab() && viewMode === 'session' && currentSessionId;
+    btn.style.display = show ? '' : 'none';
     btn.classList.toggle('active', on);
   }
-  sessionView.classList.toggle('terminal-mode', on);
   syncPanes();
   syncShowCard();
   pushTerminalClaims();
@@ -18720,10 +18974,11 @@ function onTerminalShown(focus = true) {
 }
 
 function focusTerminalPane() {
+  focusSideOf(terminalPane);
   const prompt = document.getElementById('terminal-prompt');
   if (prompt.classList.contains('visible')) prompt.querySelector('button')?.focus();
   else if (termFrame.inited) {
-    termFrame.el.focus();
+    focusFrame(termFrame.el);
     terminalFrameSend('focus');
   }
   // After a page load the frame may still be loading; its socket's ready takes the focus then.
@@ -18899,12 +19154,17 @@ function onTerminalFrameMessage(t, m) {
       termFrame.reload = false;
       reconnectTerminal();
     }
-  } else if (t === 'key') replayKey(m, document.getElementById('terminal-key-proxy'));
+  } else if (t === 'key') replayKey(m, isTabKey(m) ? termFrame.el : document.getElementById('terminal-key-proxy'));
   else if (t === 'link') openTerminalLink(m);
   else if (t === 'paths') answerTerminalPaths(m, sessionFolders(termState.sessionId), postToTerminalFrame);
   // Chrome does not always fire focusin on the iframe element when its content takes focus.
-  else if (t === 'focused') terminalHadFocus = terminalPaneFocused();
-  else if (t === 'opening') {
+  else if (t === 'focused') {
+    terminalHadFocus = terminalPaneFocused();
+    if (terminalHadFocus) {
+      focusSideOf(terminalPane);
+      watchPaneFrameFocus();
+    }
+  } else if (t === 'opening') {
     if (current) clearTimeout(socket.aliveTimer);
   } else if (t === 'output') {
     if (current && terminalBootTimer) hideTerminalBoot();
@@ -19078,7 +19338,10 @@ function pushTerminalClaims() {
     sendHostKeys(dockEls, { keys: [...base.keys, ...DOCK_CLAIMS, ...claims.forward.flatMap(comboClaims)] });
     const sig = JSON.stringify(claims);
     sendFrameClaims(kanbotState, claims, sig, postToKanbotFrame);
-    sendFrameClaims(termFrame, claims, sig, terminalFrameSend);
+    const termClaims = hasTerminalTab()
+      ? { ...claims, keys: [...claims.keys, ...TAB_KEY_CLAIMS], keepTyped: IS_MAC ? '[]{}|€' : '' }
+      : claims;
+    sendFrameClaims(termFrame, termClaims, JSON.stringify(termClaims), terminalFrameSend);
     if (!shellFrames.size) return;
     const shellClaims = { ...claims, keys: [...claims.keys, ...SHELL_PANE_CLAIMS] };
     const shellSig = JSON.stringify(shellClaims);
@@ -19265,7 +19528,7 @@ for (const type of ['pointerup', 'pointercancel']) {
   document.addEventListener(type, () => (boardPointerDown = false), true);
 }
 window.addEventListener('focus', () => {
-  if (boardPointerDown) return;
+  if (boardPointerDown || refocusingFrame) return;
   setTimeout(() => {
     const active = document.activeElement;
     if (active.matches('.pane-view.on > .pane-frame')) focusPaneTarget(active);
@@ -19301,7 +19564,8 @@ function takeBoardZone() {
   clearKbSelection();
   focusZone = 'board';
 }
-document.getElementById('terminal-pane').addEventListener('focusin', takeBoardZone);
+terminalPane.addEventListener('focusin', takeBoardZone);
+terminalPane.addEventListener('focusin', () => focusSideOf(terminalPane));
 paneViews.addEventListener('focusin', takeBoardZone);
 
 function detachTerminal() {
@@ -19499,6 +19763,7 @@ function exitTerminalMode(id) {
     if (terminalPaneFocused()) leaveTerminalPane();
     detachTerminal();
   }
+  dropTerminalPair(id);
   setTerminalMode(id, false);
   syncTerminal();
 }
@@ -19876,6 +20141,10 @@ const SHELL_PANE_CLAIMS = [
   })),
   ...'123456789'.split('').map((n) => ({ ctrlKey: true, altKey: true, key: 'Unidentified', code: `Digit${n}` })),
 ];
+// The Terminal tab keeps Alt+W, since it cannot be closed, and claims its own digits.
+const TAB_KEY_CLAIMS = SHELL_PANE_CLAIMS.filter((c) => c.altKey && !c.ctrlKey && c.code !== 'KeyW');
+const isTabKey = (m) =>
+  m.alt && !m.ctrl && !m.meta && TAB_KEY_CLAIMS.some((c) => c.code === m.code && !!c.shiftKey === !!m.shift);
 const SHELL_RETRY_MS = 1000;
 const SHELL_RETRIES = 5;
 
@@ -19947,10 +20216,8 @@ async function openShellForSession(sid, folder = getSessionBaseDir(sid)) {
     return;
   }
   if (sid !== paneSessionId()) await openSession(sid);
-  if (wantsTerminalFor(sid)) exitTerminalMode(sid);
-  if (!(await postPane(sid, { kind: 'shell', target: folder }))) return;
-  syncPanes();
-  focusActivePane();
+  if (!hasTerminalTab() && wantsTerminalFor(sid)) exitTerminalMode(sid);
+  if (await postPane(sid, { kind: 'shell', target: folder })) await revealPane(sid, true);
 }
 
 window.addEventListener('message', (e) => {
@@ -21531,16 +21798,19 @@ async function openShowInPane() {
 
 // `onScreen` is postPane's result: null failed, true is already in view unless the terminal covers it.
 async function revealPane(sid, onScreen, { focus = true } = {}) {
-  if (onScreen && !wantsTerminal()) syncPanes();
-  else if (sid === currentSessionId && wantsTerminal()) {
-    setTerminalMode(sid, false);
-    syncTerminal();
-  } else await openSession(sid);
+  if (hasTerminalTab()) setActiveTab(sid, lastPaneId(sid));
+  if (hasTerminalTab() && sid === paneSessionId()) syncTerminal();
+  else if (onScreen && !wantsTerminal()) syncPanes();
+  else if (sid === currentSessionId && wantsTerminal()) hideTerminal();
+  else await openSession(sid);
   if (focus && sid === paneSessionId()) focusActivePane();
 }
 
 // `pane show` and `pane add --show`. Another session on screen stays there and gets a toast.
 function handlePaneShowEvent({ sessionId: sid, paneId, title }) {
+  // Beside the terminal it is in view already, and the user goes on typing.
+  const split = sid === paneSessionId() && terminalSelected() && shownPaneSplit();
+  if (split && splitSideOf(split, paneId)) return;
   setActivePaneId(sid, paneId);
   // An agent's pane takes no focus, except from the terminal that it covers.
   if (sid === paneSessionId()) revealPane(sid, true, { focus: terminalPaneFocused() });
@@ -21562,7 +21832,7 @@ function screenSnapshot() {
     focusedAt: lastFocusAt,
     session: sid ? sessionCardOf(sid) : null,
     project: viewMode === 'project' ? currentProjectPath : null,
-    terminal: terminal ? 'shown' : sid && terminalAvailable() ? 'hidden' : null,
+    terminal: terminal ? (terminalCovers() ? 'shown' : 'split') : sid && terminalAvailable() ? 'hidden' : null,
     shown: split ? [split.l, split.r] : sid ? [getActivePaneId(sid)] : [],
     panes: sid ? paneLayout(sid).panes.map(({ id, kind, title, target }) => ({ id, kind, title, target })) : [],
     dock: {
@@ -21608,7 +21878,7 @@ function sessionCardOf(id) {
 }
 
 function toastPaneAdded(sid, onScreen, label) {
-  if (onScreen === null || (onScreen && !wantsTerminal())) return;
+  if (onScreen === null || (onScreen && (!wantsTerminal() || hasTerminalTab()))) return;
   showToast(`${label} added as a pane`, 'success', { label: 'Open', onClick: () => revealPane(sid, false) });
 }
 
@@ -21940,6 +22210,7 @@ async function loadTerminals() {
   hintSilentStatus(list.filter((t) => t.statusSilent).map((t) => t.id));
   rememberTerminalIds(list);
   syncShowCard();
+  syncTerminalTab();
   pushTerminalClaims();
   if (ibRows) renderInboxReply(selectedInboxRow());
   renderActivityChip();
@@ -21971,6 +22242,7 @@ function setRunningTerminals(ids, awaitingTrust = [], programStatus = {}) {
   setTrustWaiting(awaitingTrust);
   forgetEndedTerminals();
   syncShowCard();
+  syncTerminalTab();
   pushTerminalClaims();
   if (ibRows) renderInboxReply(selectedInboxRow());
   if (ids.some((id) => !sessions.some((s) => s.id === id))) fetchSessions(false).catch(() => {});
@@ -23006,6 +23278,7 @@ getJson('/api/config')
     if (c) appConfig = c;
     // Before the first session opens, so a hidden bar never shows on load.
     setTopBarHidden(!!appConfig.topBar?.hidden);
+    setTerminalTab(!!appConfig.terminalTab?.enabled);
     syncTerminalOptions();
     renderHomeKeys();
     if (appConfig.kanbot && footerState.version) renderSidebarFooter(footerState.rl);

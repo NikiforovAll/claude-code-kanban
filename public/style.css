@@ -3979,6 +3979,7 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
   flex: 1;
   display: none;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   padding: 8px 12px 12px;
   gap: 6px;
@@ -5228,7 +5229,7 @@ body.show-resizing iframe {
   display: flex;
 }
 
-.session-view.terminal-mode .pane-strip {
+.session-view.terminal-mode:not(.terminal-tab) .pane-strip {
   display: none;
 }
 
@@ -5433,6 +5434,10 @@ body.show-resizing iframe {
   font-weight: 500;
 }
 
+.pane-tab.idle {
+  opacity: 0.6;
+}
+
 .pane-tab .pane-title {
   flex: 1;
   min-width: 0;
@@ -5623,7 +5628,7 @@ body.show-resizing iframe {
   }
 }
 
-.session-view.terminal-mode .pane-split {
+.session-view.terminal-mode .board-side {
   display: none;
 }
 
@@ -5643,11 +5648,20 @@ body.show-resizing iframe {
 
 .session-view.split-mode .pane-split > .board-side.side-l,
 .session-view.split-mode .pane-split > .board-side.side-r,
+.session-view.split-mode .terminal-pane.side-l,
+.session-view.split-mode .terminal-pane.side-r,
 .session-view.split-mode .pane-view {
   position: absolute;
   top: 0;
   bottom: 0;
   background: var(--bg-deep);
+}
+
+/* Its overlays stay under the divider and the drop zones. */
+.session-view.split-mode .terminal-pane.side-l,
+.session-view.split-mode .terminal-pane.side-r {
+  display: flex;
+  isolation: isolate;
 }
 
 .session-view.split-mode .side-l {

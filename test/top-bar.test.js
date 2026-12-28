@@ -34,9 +34,10 @@ function board({ drawerOpen = false, respond = (body) => ({ ok: true, json: asyn
     placeShellDrawer: (session) => placed.push(session),
     terminalAvailable: () => false,
     openTerminalManager() {},
+    toggleTerminalTab() {},
   });
   const commands = /^const SP_COMMANDS = \[[\s\S]*?^\];/m.exec(src)[0];
-  vm.runInContext(`${['setTopBarHidden', 'toggleTopBar'].map(fn).join('\n')}\n${commands}`, context);
+  vm.runInContext(`${['setTopBarHidden', 'toggleTopBar', 'saveDirSetting'].map(fn).join('\n')}\n${commands}`, context);
   const command = vm.runInContext('SP_COMMANDS', context).find((c) => c.id === 'view.toggleTopBar');
   return {
     placed,

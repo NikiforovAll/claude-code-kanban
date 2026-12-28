@@ -8,12 +8,13 @@ const src = readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
 const fn = (name) => new RegExp(`^function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(src)[0];
 const one = (name) => new RegExp(`^const ${name} = .*;$`, 'm').exec(src)[0];
 
-const ctx = { panePairs: {}, paneGroups: {}, panes: [] };
+const ctx = { panePairs: {}, paneGroups: {}, panes: [], hasTerminalTab: () => false };
 ctx.paneLayout = () => ({ panes: ctx.panes.map((id) => ({ id })) });
 vm.runInNewContext(
   [
     one('PANE_GROUP_COLORS'),
-    one('paneTabIds'),
+    one('isFixedTab'),
+    fn('paneTabIds'),
     one('splitSideOf'),
     fn('getPanePairs'),
     fn('getPaneGroups'),

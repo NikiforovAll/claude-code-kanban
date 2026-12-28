@@ -12,6 +12,7 @@ function board({ modes, open = null, focused = false }) {
   const ctx = {
     termState: { sessionId: open },
     terminalModes: () => modes,
+    dropTerminalPair: () => {},
     setTerminalMode: (id, on) => {
       if (!on) modes.delete(id);
       calls.push(`mode:${id}:${on}`);

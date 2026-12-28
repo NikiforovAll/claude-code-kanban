@@ -26,11 +26,33 @@ The Scratchpads app runs one scratch browser viewer per pad, and the pane frames
 
 ## Work with tabs
 
-- Press <kbd>[</kbd> or <kbd>]</kbd> to go to the previous or next tab, or <kbd>Ctrl+Alt+1</kbd> to <kbd>Ctrl+Alt+9</kbd> to go to tab 1 to 9. The board is tab 1, and a [tab group](#tab-groups) counts as one tab.
+- Press <kbd>[</kbd> or <kbd>]</kbd> to go to the previous or next tab, or <kbd>Ctrl+Alt+1</kbd> to <kbd>Ctrl+Alt+9</kbd> to go to tab 1 to 9. The board is tab 1, and a [tab group](#tab-groups) counts as one tab. The number keys also work from the terminal. A number without a tab is left to the terminal.
 - Drag a tab onto another tab to move it. A line on that tab shows the side it lands on. The new order is stored with the panes, so every browser shows it.
 - To close a pane, click × on its tab, middle-click the tab, or press <kbd>Alt+W</kbd>.
 - Right-click a tab, or press <kbd>Shift+F10</kbd> or the <kbd>Menu</kbd> key for the tab that has focus, to copy its URL or path, open it in a new browser tab, rename it, reload it or close it. To rename, type the new title and press <kbd>Enter</kbd>, or press <kbd>Esc</kbd> to cancel. An empty title gives the pane its default title back. A file opens in the Preview dialog instead of a browser tab. The buttons at the right of the strip reload or open the pane on screen.
 - The menu of the Board tab has **Delete completed tasks** and **Delete all tasks**. Each asks you to confirm, and the delete cannot be undone.
+
+## Terminal tab
+
+The terminal has two styles:
+
+- **Quake style** is the default. The terminal covers the whole session view, and <kbd>Ctrl+`</kbd> shows and hides it. The tabs show when you hide it.
+- **Tab** adds Terminal to the session tabs, and the tabs stay on screen in the terminal.
+
+To change the style, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, type `>toggle terminal style` and press <kbd>Enter</kbd>. In Claude Code Hub you can also set **Terminal style** on the **Kanban** page of the settings. The choice applies to all sessions and browsers on the same config dir, and the server [keeps it on disk](/claude-code-kanban/reference/configuration/#terminal-style-config).
+
+With the Tab style:
+
+- **Terminal** starts as the first tab, so <kbd>Ctrl+Alt+1</kbd> goes to the terminal, <kbd>Ctrl+Alt+2</kbd> to the board and the next numbers to the panes. Drag the tab to change its place, and the numbers follow. The browser keeps the place for all sessions.
+- You can show the terminal beside the board or a pane, see [Split view](#split-view).
+- <kbd>Ctrl+`</kbd> goes to the terminal and back to the last tab. In a split with the terminal it moves the focus to the other side.
+- <kbd>[</kbd> and <kbd>]</kbd> stop at the terminal while it runs. In the terminal they type the character.
+- You cannot close the tab or put it in a group. It shows only when the [terminal is available](/claude-code-kanban/guides/embedded-terminal/), and it replaces the terminal button in the board header.
+- A dimmed tab means that the session has no running terminal. Click it, or press its number, to resume the session in the terminal.
+- <kbd>Shift</kbd>+click the tab to open the [Terminals manager](/claude-code-kanban/guides/embedded-terminal/#terminals-manager).
+- A pane that Claude adds without showing it appears as a new tab, with no message.
+
+The tabs take about two lines from the terminal. The terminal changes size when a split with it opens or closes, and once at the end when you drag the divider.
 
 ## File panes
 
@@ -55,8 +77,10 @@ Show two tabs side by side, for example the board next to a report Claude is wri
 - Press <kbd>|</kbd> or click the split button at the right of the tab strip. The tab on screen and the tab before it show side by side. Press <kbd>|</kbd> again to end the split.
 - Drag a tab onto a side to show it there.
 - Drag the divider to resize the sides, or to an edge to end the split. Double-click it to reset.
-- <kbd>&#123;</kbd> and <kbd>&#125;</kbd> move focus to the left or right side. <kbd>Alt+[</kbd> and <kbd>Alt+]</kbd> change the tab in the focused side.
+- <kbd>&#123;</kbd> and <kbd>&#125;</kbd> move focus to the left or right side.
 - <kbd>[</kbd> and <kbd>]</kbd> treat a split as one tab.
+- With <kbd>Alt</kbd>, these keys also work while you type in a shell pane or in the terminal in the Tab style.
+- With the terminal in the **Tab** [style](#terminal-tab), it can be a side of a split too. When the terminal ends, the other side stays.
 
 You can keep several splits. Click a tab outside a split to show it alone. The split comes back when you go to one of its tabs. Splits last until you close the browser tab, and the divider position is the same for all of them.
 

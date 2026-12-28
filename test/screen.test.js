@@ -100,6 +100,12 @@ describe('screen text', () => {
     assert.match(print({}), /This is your session\./);
   });
 
+  it('names the terminal as a side of a split', () => {
+    const s = sections(print({ terminal: 'split', shown: ['terminal', 'p3'] }));
+    assert.deepEqual(s['Visible now:'], ['split, left:  terminal', 'split, right: pane p3 "Plan"  C:\\work\\plan.md']);
+    assert.deepEqual(s['Not visible:'], ['board (tasks)', 'pane p4 "Notes"  C:\\work\\notes.md']);
+  });
+
   it('puts what covers the terminal first and what is behind it under Not visible', () => {
     const s = sections(print({ terminal: 'shown', shown: ['p3'], dialogs: [{ title: 'risks.md', path: 'C:\\work\\risks.md' }], dock: { open: { id: 'a8', title: 'Changes' }, others: [{ id: 'a4', title: 'Files' }] } }));
     assert.deepEqual(s['Visible now:'], ['on top: dialog "risks.md" of C:\\work\\risks.md (`doc preview --close` closes it)', 'under that: terminal', 'next to the terminal: Changes']);

@@ -276,8 +276,11 @@
         .catch(() => {});
     }
 
+    // On some macOS layouts Option with a claimed key types a character that code needs.
+    const typesKept = (e) => e.altKey && !e.ctrlKey && !e.metaKey && !!state.keepTyped?.includes(e.key);
+
     function forwardClaimed(e) {
-      if (!handsBack(state.claims, state.forward, comboOf, e)) return false;
+      if (typesKept(e) || !handsBack(state.claims, state.forward, comboOf, e)) return false;
       e.preventDefault();
       up('key', { key: e.key, code: e.code, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey });
       return true;
@@ -394,16 +397,20 @@
       }).observe(host);
       // Vimium eats Escape inside a text field and only blurs it, so the key never reaches Claude.
       // A blur no click caused, while this frame keeps focus, is that Escape. When the board takes
-      // focus back, this document loses it, so that blur is not one.
+      // focus back, this document loses it, so that blur is not one, also when the board gives the
+      // focus straight back.
+      let windowBlurs = 0;
+      win.addEventListener('blur', () => windowBlurs++);
       let pointerDown = false;
       doc.addEventListener('mousedown', () => (pointerDown = true), true);
       doc.addEventListener('mouseup', () => (pointerDown = false), true);
       term.textarea.addEventListener('blur', () => {
         if (pointerDown) return;
+        const blursBefore = windowBlurs;
         win.requestAnimationFrame(() => {
           if (!state.attached || !host.offsetWidth) return;
           if (!doc.hasFocus() || doc.activeElement !== doc.body) return;
-          send({ t: 'in', d: '\x1b' });
+          if (windowBlurs === blursBefore) send({ t: 'in', d: '\x1b' });
           term.focus();
         });
       });
@@ -510,6 +517,7 @@
         case 'claims':
           state.claims = new Set((m.keys || []).map(claimSig));
           state.forward = new Set(m.forward || []);
+          state.keepTyped = m.keepTyped;
           return;
         case 'paths':
           return onPathsReply(m);
