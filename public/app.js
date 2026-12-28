@@ -21394,7 +21394,8 @@ function showClampSize(size, w, h) {
 
 function layoutShow() {
   const card = showCardEl();
-  if (!card.classList.contains('open') || card.classList.contains('under-addon')) return;
+  const underAddon = document.getElementById('terminal-pane').classList.contains('addon-docked');
+  if (!card.classList.contains('open') || underAddon) return;
   const w = dockHostWidth();
   const h = document.getElementById('terminal-host').clientHeight;
   if (w <= 0 || !h) return;
@@ -21582,9 +21583,9 @@ function renderDockRail() {
   // Kept while the terminal is hidden, so the tabs do not shift between it and the other tabs.
   if (sid) sessionView.classList.toggle('rail-tabs', on);
   rail.hidden = !on;
-  card.classList.toggle('under-addon', !!active);
   const docked = !!active || card.classList.contains('docked');
   termPane.classList.toggle('show-docked', docked);
+  termPane.classList.toggle('addon-docked', !!active);
   if (on) document.getElementById('show-reopen').hidden = true;
   if (!active) dockShowDot = false;
   let html = '';
