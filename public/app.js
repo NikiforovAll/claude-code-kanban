@@ -2833,6 +2833,23 @@ function isZoomableModalOpen() {
   return document.querySelector('.modal-overlay.visible .modal-zoomable') !== null;
 }
 
+// Tab moves between the controls of these, where elsewhere it switches the focus zone.
+const TAB_SURFACES =
+  '#detail-panel, #filter-menu, .kanbot-popover, #ask-modal, #show-card, #dock-addon, #dock-rail, #terminal-prompt, #message-panel, #toast, .review-panel';
+
+// Only the two ends wrap. The browser does the steps between, because a script cannot move focus
+// to the first or last field inside a sandboxed frame.
+function loopTab(e, root) {
+  if (e.key !== 'Tab' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const stops = [...root.querySelectorAll('textarea, input, button')].filter((el) => el.checkVisibility());
+  const first = stops[0];
+  const last = stops.at(-1);
+  const [from, to] = e.shiftKey ? [first, last] : [last, first];
+  if (e.target !== from) return;
+  e.preventDefault();
+  to.focus();
+}
+
 function isAnyModalOpen() {
   return document.querySelector('.modal-overlay.visible') !== null;
 }
@@ -9678,7 +9695,7 @@ document.addEventListener('keydown', (e) => {
   }
 
   // Tab toggles focus zone
-  if (e.key === 'Tab' && detailPanel.contains(e.target)) return;
+  if (e.key === 'Tab' && e.target.closest?.(TAB_SURFACES)) return;
   // A focused pane document keeps the arrow, page and space keys for scrolling.
   const inPane = paneViews.contains(e.target);
   if (inPane && e.key !== 'Tab' && e.key !== 'Escape') {
@@ -10698,11 +10715,7 @@ function onReviewEditorKey(e, root, save, cancel) {
     e.preventDefault();
     const text = reviewEditorText(root.querySelector('textarea'));
     if (text) save(text);
-  } else if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    e.preventDefault();
-    const stops = [...root.querySelectorAll('textarea, button')];
-    stops.at((stops.indexOf(e.target) + (e.shiftKey ? -1 : 1)) % stops.length).focus();
-  }
+  } else loopTab(e, root);
 }
 
 function addReviewComment(picked, comment) {
@@ -13558,6 +13571,7 @@ function filterMenuKeydown(e) {
     if (closeFilterMenu()) document.getElementById('filter-menu-btn')?.focus();
     return;
   }
+  loopTab(e, document.getElementById('filter-menu'));
   if (e.target.id !== 'project-filter') return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
@@ -14093,7 +14107,7 @@ function buildThemeMenu(themes = COLOR_THEMES) {
     .map(
       ([id, label]) =>
         `<button type="button" class="theme-menu-item theme-swatch-${id}" data-theme-id="${id}"
-         onclick="event.stopPropagation(); setColorTheme('${id}'); toggleThemeMenu()">
+         onclick="event.stopPropagation(); setColorTheme('${id}'); closeThemeMenu()">
          <span class="theme-swatch theme-swatch-${id}"><i class="sw-bg"></i><i class="sw-accent"></i><i class="sw-ink"></i></span>${escapeHtml(label)}
        </button>`,
     )
@@ -14102,12 +14116,29 @@ function buildThemeMenu(themes = COLOR_THEMES) {
 
 // biome-ignore lint/correctness/noUnusedVariables: used in HTML
 function toggleThemeMenu(e) {
-  e?.stopPropagation();
+  e.stopPropagation();
+  if (closeThemeMenu()) return;
   const menu = document.getElementById('themeMenu');
-  const open = menu.classList.toggle('open');
-  if (open) {
-    document.addEventListener('click', () => menu.classList.remove('open'), { once: true });
-  }
+  menu.classList.add('open');
+  document.addEventListener('click', closeThemeMenu, { once: true });
+  document.addEventListener('keydown', themeMenuKeydown, true);
+  (menu.querySelector('.on') || menu.firstElementChild)?.focus();
+}
+
+function closeThemeMenu() {
+  const menu = document.getElementById('themeMenu');
+  if (!menu.classList.contains('open')) return false;
+  menu.classList.remove('open');
+  document.removeEventListener('keydown', themeMenuKeydown, true);
+  return true;
+}
+
+function themeMenuKeydown(e) {
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  menuKeydown(e, [...document.querySelectorAll('.theme-menu-item')], () => {
+    closeThemeMenu();
+    document.getElementById('themePickerBtn').focus();
+  });
 }
 
 function syncColorThemeSelect(id) {
@@ -20662,7 +20693,8 @@ function initAsk() {
   window.addEventListener(
     'keydown',
     (e) => {
-      if (e.key !== 'Escape' || modal.hidden || !modal.contains(e.target)) return;
+      if (modal.hidden || !modal.contains(e.target)) return;
+      if (e.key !== 'Escape') return loopTab(e, modal);
       e.preventDefault();
       e.stopImmediatePropagation();
       hideAsk();

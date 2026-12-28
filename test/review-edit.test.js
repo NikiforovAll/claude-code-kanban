@@ -21,7 +21,7 @@ function panel(items, editing = null) {
   const panelEl = { hidden: false, innerHTML: '', replaceChildren() { this.innerHTML = ''; }, querySelector(s) { return this.innerHTML.includes(s.slice(1)) ? s : null; } };
   const mics = [];
   const ctx = appFunctions(
-    ['renderReviewPanel', 'endReviewEdit', 'saveReviewEdit', 'reviewEditorText', 'onReviewEditorKey'],
+    ['renderReviewPanel', 'endReviewEdit', 'saveReviewEdit', 'reviewEditorText', 'onReviewEditorKey', 'loopTab'],
     {
       escapeHtml,
       cancelDictationIn: () => {},
@@ -93,19 +93,22 @@ describe('review comment edit', () => {
     assert.doesNotMatch(panelEl.innerHTML, /review-card-edit/);
   });
 
-  it('keeps Tab inside the editor, in both directions', () => {
+  it('wraps Tab at both ends of the editor and leaves the steps between to the browser', () => {
     const { ctx } = panel([]);
     let at;
-    const stops = ['text', 'mic', 'cancel', 'add'].map((name) => ({ name, focus() { at = this; } }));
+    const stops = ['hidden', 'text', 'mic', 'cancel', 'add'].map((name) => ({ name, checkVisibility: () => name !== 'hidden', focus() { at = this; } }));
     const root = { querySelectorAll: () => stops };
-    const walk = (shiftKey) => stops.map(() => {
+    const press = (target, shiftKey) => {
+      at = null;
       let stopped = 0;
-      ctx.onReviewEditorKey({ key: 'Tab', shiftKey, target: at, stopPropagation: () => stopped++, preventDefault: () => stopped++ }, root);
-      assert.equal(stopped, 2);
-      return at.name;
-    });
-    at = stops[0];
-    assert.deepEqual(walk(false), ['mic', 'cancel', 'add', 'text']);
-    assert.deepEqual(walk(true), ['add', 'cancel', 'mic', 'text']);
+      let prevented = false;
+      ctx.onReviewEditorKey({ key: 'Tab', shiftKey, target, stopPropagation: () => stopped++, preventDefault: () => { prevented = true; } }, root);
+      assert.equal(stopped, 1);
+      assert.equal(prevented, at !== null);
+      return at?.name ?? 'native';
+    };
+    const [, text, mic, , add] = stops;
+    assert.deepEqual([text, mic, add].map((s) => press(s, false)), ['native', 'native', 'text']);
+    assert.deepEqual([text, mic, add].map((s) => press(s, true)), ['add', 'native', 'native']);
   });
 });
