@@ -413,6 +413,8 @@ function markSessionRead(sessionId) {
   const unread = session?.unread;
   const report = reportedFinish(sessionId) && reportedStatus.get(sessionId);
   if (!unread && !report) return;
+  // An open session counts as read on any of its tabs, so the Terminal tab keeps the finish until it is shown.
+  if (sessionId !== currentSessionId || !wantsTerminal()) terminalFinish.set(sessionId, report?.state || 'done');
   if (unread) {
     session.unread = false;
     document.querySelector(`.session-item[data-session-id="${CSS.escape(sessionId)}"]`)?.classList.remove('unread');
@@ -421,6 +423,7 @@ function markSessionRead(sessionId) {
     report.seen = true;
     renderSessionViews();
   }
+  syncTerminalTab();
   api(apiPath`/api/sessions/${sessionId}/read`, { method: 'POST' }).catch((e) => console.error('[markSessionRead]', e));
 }
 
@@ -4636,6 +4639,7 @@ function zenPanelIsEditing() {
 }
 
 function renderSessions() {
+  syncTerminalTab();
   // Rebuilding the list under the pointer cancels an in-flight drop and would swallow a
   // half-typed group name, and the SSE path can fire at any moment — defer instead.
   schedulePublish();
@@ -16603,9 +16607,10 @@ function leaveTab(sid, id) {
     t !== id && (t === 'terminal' ? runningTerminals.has(sid) : t === 'board' || panes.some((p) => p.id === t));
   const seen = (tabHistory.get(sid) || []).filter(isOpen);
   tabHistory.set(sid, seen);
-  const i = panes.findIndex((p) => p.id === id);
-  const beside = i < 0 ? null : panes[i + 1] || panes[i - 1];
-  const under = seen.findLast((t) => t !== 'terminal') || beside?.id || 'board';
+  const tabs = paneTabIds(sid).filter((t) => t !== 'terminal');
+  const i = tabs.indexOf(id);
+  const beside = i < 0 ? 'board' : tabs[i + 1] || tabs[i - 1];
+  const under = seen.findLast((t) => t !== 'terminal') || beside;
   setActivePaneId(sid, under);
   if (wantsTerminalFor(sid)) return;
   if (seen.at(-1) !== 'terminal') setActiveTab(sid, under);
@@ -16654,12 +16659,33 @@ let paneSplitRatio = clampSplitRatio(Number.parseFloat(store.getItem(PANE_SPLIT_
 
 const isFixedTab = (id) => id === 'board' || id === 'terminal';
 
-// How many tabs come before Terminal, in every session. A session with fewer tabs has it last.
+// How many tabs come before Board and Terminal, in every session. A session with fewer tabs has them last.
+// Board's place does not count Terminal, so it is the same in Quake style.
+const BOARD_TAB_PLACE_KEY = 'board-tab-place';
 const TERMINAL_TAB_PLACE_KEY = 'terminal-tab-place';
-let terminalTabPlace = Math.max(0, Number.parseInt(store.getItem(TERMINAL_TAB_PLACE_KEY), 10) || 0);
+const readTabPlace = (key) => Math.max(0, Number.parseInt(store.getItem(key), 10) || 0);
+let boardTabPlace = readTabPlace(BOARD_TAB_PLACE_KEY);
+let terminalTabPlace = readTabPlace(TERMINAL_TAB_PLACE_KEY);
+
+const boardPlaceIn = (ids) => ids.filter((id) => id !== 'terminal').indexOf('board');
+
+// Saves only a place that the move changed: in a session with few tabs, a place on screen can be less than the saved one.
+function saveFixedTabPlaces(was, ids) {
+  const board = boardPlaceIn(ids);
+  if (board !== boardPlaceIn(was)) {
+    boardTabPlace = board;
+    store.setItem(BOARD_TAB_PLACE_KEY, String(boardTabPlace));
+  }
+  const terminal = ids.indexOf('terminal');
+  if (terminal !== was.indexOf('terminal')) {
+    terminalTabPlace = terminal;
+    store.setItem(TERMINAL_TAB_PLACE_KEY, String(terminalTabPlace));
+  }
+}
 
 function paneTabIds(sid) {
-  const ids = ['board', ...paneLayout(sid).panes.map((p) => p.id)];
+  const ids = paneLayout(sid).panes.map((p) => p.id);
+  ids.splice(boardTabPlace, 0, 'board');
   if (hasTerminalTab()) ids.splice(terminalTabPlace, 0, 'terminal');
   return ids;
 }
@@ -16952,6 +16978,7 @@ function syncPanes() {
   sessionView.classList.toggle('split-mode', !!split);
   const term = terminalCovers();
   sessionView.classList.toggle('terminal-mode', term);
+  if (wantsTerminal()) terminalFinish.delete(sid);
   const inTerminal = terminalSelected();
   const besideTerminal = !!terminalSide && inTerminal;
   if (!layout || (term && !hasTerminalTab())) closePanePop();
@@ -16984,7 +17011,7 @@ function syncPanes() {
   if (paneViews.contains(focused) && (term || !focused.closest('.pane-view.on'))) focused.blur();
   syncPaneReview();
   if (!layout) return;
-  for (const b of document.querySelectorAll('.pane-tool')) b.disabled = !pane || inTerminal;
+  for (const b of document.querySelectorAll('.pane-tool')) b.hidden = !pane || inTerminal;
   paneSplitBtn.disabled = !hasTerminalTab() && (!layout.panes.length || term);
   const splitShown = !!split && !term;
   paneSplitBtn.classList.toggle('on', splitShown);
@@ -17029,7 +17056,6 @@ function paneMenuLabel(pane, label) {
 
 const hasTerminalTab = () => sessionView.classList.contains('terminal-tab') && terminalAvailable();
 
-const PANE_SEP = '<span class="pane-sep"></span>';
 let paneStopCount = 0;
 
 function renderPaneTabs(sid, layout) {
@@ -17058,11 +17084,12 @@ function renderPaneTabs(sid, layout) {
     }
     if (id === 'terminal') {
       const running = runningTerminals.has(sid);
+      const mark = terminalMark(sid);
       return tab(
         'terminal',
         running ? 'pinned' : 'pinned idle',
-        `${PANE_ICONS.shell}<span class="pane-title">Terminal</span>`,
-        running ? 'Terminal · Shift+click for all terminals' : 'Resume in terminal',
+        `${mark ? `<span class="kind tab-mark ${escapeHtml(mark)}">${TERMINAL_MARKS[mark]}</span>` : PANE_ICONS.shell}<span class="pane-title">Terminal</span>`,
+        terminalTabTip(sid),
       );
     }
     const p = byId.get(id);
@@ -17087,11 +17114,14 @@ function renderPaneTabs(sid, layout) {
       (g.closed ? `<span class="pane-group-count">${n}</span>` : '');
     return `<div class="pane-group${g.closed ? ' closed' : ''}" style="${paneGroupStyle(g.color)}"><button class="pane-group-chip" data-group="${escapeHtml(g.id)}" title="${escapeHtml(tip)}">${label}</button>${g.closed ? '' : items.map(itemHtml).join('')}</div>`;
   };
-  // Only Terminal can come before the board, so the tabs up to the board stay in view and the rest scroll.
-  const boardAt = stops.findIndex((s) => s.items[0].ids.includes('board'));
-  const rest = stops.slice(boardAt + 1);
-  const pinned = stops.slice(0, boardAt + 1).map((s) => itemHtml(s.items[0]));
-  const pin = pinned.join(PANE_SEP) + (rest.length ? PANE_SEP : '');
+  // Board and Terminal stay in view while they start the strip; the rest scrolls.
+  const firstPane = stops.findIndex((s) => !s.items[0].ids.some(isFixedTab));
+  const pinCount = firstPane < 0 ? stops.length : firstPane;
+  const rest = stops.slice(pinCount);
+  const pin = stops
+    .slice(0, pinCount)
+    .map((s) => itemHtml(s.items[0]))
+    .join('');
   const html = rest.map(({ group, items }) => (group ? groupHtml(group, items) : itemHtml(items[0]))).join('');
   // syncPanes runs on every task refresh and search keystroke; skip the rebuild and the reflows.
   if (pin + html === paneTabsHtml) return;
@@ -17102,11 +17132,43 @@ function renderPaneTabs(sid, layout) {
   updateScrollFades(paneTabs);
 }
 
+// Sessions that finished while their terminal was off screen: id → 'done' or 'error'.
+const terminalFinish = new Map();
+const TERMINAL_MARKS = {
+  working: '<span class="tab-spin"></span>',
+  waiting: ICON_AGENT_WAITING,
+  done: ICON_CHECKMARK,
+  error:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 7v6"/><path d="M12 17h.01"/></svg>',
+};
+const TERMINAL_MARK_TIPS = {
+  working: 'Working',
+  waiting: 'Waiting for you',
+  done: 'Finished',
+  error: 'Stopped with an error',
+};
+
+function terminalMark(sid) {
+  if (!runningTerminals.has(sid)) return null;
+  const s = sessions.find((x) => x.id === sid);
+  const state = s ? sessionState(s) : 'idle';
+  return state === 'idle' ? terminalFinish.get(sid) || null : state;
+}
+
+function terminalTabTip(sid) {
+  if (!runningTerminals.has(sid)) return 'Resume in terminal';
+  const mark = terminalMark(sid);
+  if (!mark) return 'Terminal · Shift+click for all terminals';
+  const kind = mark === 'waiting' && REPORT_KIND_LABELS[reportedStatus.get(sid)?.kind];
+  return `Terminal · ${TERMINAL_MARK_TIPS[mark]}${kind ? `: ${kind}` : ''} · Shift+click for all terminals`;
+}
+
+// Runs on each session update; the tip differs for each mark, so an equal tip means nothing to draw.
 function syncTerminalTab() {
   const sid = paneSessionId();
   if (!sid || !hasTerminalTab()) return;
   const tab = paneStrip.querySelector('[data-pane="terminal"]');
-  if (tab?.classList.contains('idle') === !runningTerminals.has(sid)) return;
+  if (tab?.title === terminalTabTip(sid)) return;
   renderPaneTabs(sid, paneLayout(sid));
 }
 
@@ -18476,48 +18538,44 @@ paneStrip.addEventListener('dragstart', (e) => {
   paneSplitBox.classList.add('dropping');
 });
 
-// A split shows as one strip item, so a drop moves the dragged tab's whole item. The board comes before
-// every pane, and only Terminal can go to either side of it. A moved item joins the group it lands in, and a drop on a
-// group's chip adds it to that group. Elsewhere on the strip, a split tab's drop ends its split.
+// A split shows as one strip item, so a drop moves the dragged tab's whole item. A moved item joins the group it
+// lands in, and a drop on a group's chip adds it to that group. Board and Terminal join no group, so they go to
+// either side of it. Off the tabs, a split tab's drop ends its split.
 function paneDropAction(e) {
   const sid = paneSessionId();
   const tab = e.target.closest?.('.pane-tab');
   const chip = e.target.closest?.('[data-group]');
   if (!sid || !paneDragId) return null;
-  if (chip || tab) {
-    const items = paneStripItems(sid);
+  if (e.target.closest?.('.pane-group, .pane-pair, .pane-tab')) {
+    const stops = paneStripStops(sid);
+    const items = stops.flatMap((s) => s.items);
     const itemOf = (id) => items.find((it) => it.ids.includes(id));
     const from = itemOf(paneDragId);
-    if (chip)
-      return from && !from.ids.some(isFixedTab) ? { kind: 'group', sid, el: chip, group: chip.dataset.group } : null;
-    const to = itemOf(tab.dataset.pane);
-    if (from && to && from !== to) {
-      const el = to.pair ? tab.closest('.pane-pair') : tab;
-      const box = el.getBoundingClientRect();
-      const after = e.clientX > box.left + box.width / 2;
-      const order = movedItems(items, from, to, after);
-      if (order) return { kind: 'move', sid, el, order, from, to, after };
-    }
+    if (!from) return null;
+    const fixed = from.ids.some(isFixedTab);
+    if (chip && !fixed) return { kind: 'group', sid, el: chip, group: chip.dataset.group };
+    // A tab that joins no group moves past the whole group.
+    const groupEl = fixed && e.target.closest('.pane-group');
+    const to = groupEl
+      ? stops.find((s) => s.group?.id === groupEl.querySelector('[data-group]').dataset.group)?.items
+      : tab && [itemOf(tab.dataset.pane)];
+    if (!to?.[0] || to[0] === from) return null;
+    const el = groupEl || tab.closest('.pane-pair') || tab;
+    const box = el.getBoundingClientRect();
+    const after = e.clientX > box.left + box.width / 2;
+    const near = to.at(after ? -1 : 0);
+    const others = items.filter((it) => it !== from);
+    const order = insertNear(others, (it) => it === near, from, after);
+    const group = groupEl ? null : (to[0].group?.id ?? null);
+    return { kind: 'move', sid, el, items, order, from, group, after };
   }
   const pair = pairOf(sid, paneDragId);
   return pair ? { kind: 'unpair', sid, pair } : null;
 }
 
-// Returns null for a move that puts a pane before the board.
-function movedItems(items, from, to, after) {
-  const order = insertNear(
-    items.filter((it) => it !== from),
-    (it) => it === to,
-    from,
-    after,
-  );
-  const boardAt = order.findIndex((it) => it.ids.includes('board'));
-  return order.slice(0, boardAt).every((it) => it.ids.includes('terminal')) ? order : null;
-}
-
 function markPaneDrop(action) {
   paneStrip.classList.toggle('drop-hot', action?.kind === 'unpair');
-  for (const el of paneStrip.querySelectorAll('.pane-tab, .pane-pair, .pane-group-chip')) {
+  for (const el of paneStrip.querySelectorAll('.pane-tab, .pane-pair, .pane-group, .pane-group-chip')) {
     const on = el === action?.el;
     el.classList.toggle('drop-in', on && action.kind === 'group');
     el.classList.toggle('drop-before', on && action.kind === 'move' && !action.after);
@@ -18525,25 +18583,23 @@ function markPaneDrop(action) {
   }
 }
 
-async function movePaneItem({ sid, order: items }) {
-  const terminalAt = items.findIndex((it) => it.ids.includes('terminal'));
-  const place = items.slice(0, Math.max(0, terminalAt)).flatMap((it) => it.ids).length;
-  if (terminalAt >= 0 && place !== terminalTabPlace) {
-    terminalTabPlace = place;
-    store.setItem(TERMINAL_TAB_PLACE_KEY, String(terminalTabPlace));
-    syncPanes();
-  }
-  const order = items.flatMap((it) => it.ids).filter((id) => !isFixedTab(id));
-  if (
-    order.join() ===
+async function movePaneItem({ sid, items, order }) {
+  const was = items.flatMap((it) => it.ids);
+  const ids = order.flatMap((it) => it.ids);
+  const paneIds = ids.filter((id) => !isFixedTab(id));
+  const panesMoved =
+    paneIds.join() !==
     paneLayout(sid)
       .panes.map((p) => p.id)
-      .join()
-  )
+      .join();
+  const res = panesMoved && (await paneRequest('PATCH', apiPath`/api/panes/${sid}`, { order: paneIds }));
+  if (res?.error) {
+    showToast(res.error, 'error');
     return;
-  const res = await paneRequest('PATCH', apiPath`/api/panes/${sid}`, { order });
-  if (res.error) showToast(res.error, 'error');
-  else applyPaneLayout(sid, res.layout);
+  }
+  saveFixedTabPlaces(was, ids);
+  if (res) applyPaneLayout(sid, res.layout);
+  syncPanes();
 }
 
 function focusAfterDrag() {
@@ -18573,7 +18629,7 @@ paneStrip.addEventListener('drop', (e) => {
   endPaneDrag();
   if (action.kind === 'group') groupPaneTab(id, action.group);
   else if (action.kind === 'move') {
-    if (action.from.group?.id !== action.to.group?.id) groupPaneTab(id, action.to.group?.id ?? null);
+    if ((action.from.group?.id ?? null) !== action.group) groupPaneTab(id, action.group);
     movePaneItem(action);
   } else unpairPanes(sid, pair, keep);
   focusAfterDrag();
@@ -20901,6 +20957,7 @@ function pruneTerminalMap(map, key, live) {
 // A session resumed after its terminal ended runs under the same PTY id in a new terminal, with a
 // new terminal id, so the next view change looks it up again.
 function forgetEndedTerminals() {
+  for (const id of terminalFinish.keys()) if (!runningTerminals.has(id)) terminalFinish.delete(id);
   for (const pty of terminalIds.keys()) if (!runningTerminals.has(pty)) terminalIds.delete(pty);
   if (!runningTerminals.has(showState.lookup)) showState.lookup = null;
 }

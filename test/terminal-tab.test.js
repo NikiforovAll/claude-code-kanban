@@ -8,7 +8,7 @@ const { scratchConfigDir, startServer } = require('./helpers/server');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
 const fn = (name) => new RegExp(`^(?:async )?function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(src)[0];
-const line = (name) => new RegExp(`^const ${name} = .*;$`, 'm').exec(src)[0];
+const line = (name) => new RegExp(`^const ${name} = [\\s\\S]*?;$`, 'm').exec(src)[0];
 
 describe('terminal style config', () => {
   it('is Quake only with an explicit false', () => {
@@ -37,16 +37,16 @@ describe('terminal style config', () => {
   });
 });
 
-const CONSTS = ['splitSideOf', 'otherSide', 'pairOf', 'withoutTabs', 'isFixedTab', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems', 'unsplitTab'];
-const FNS = ['paneTabIds', 'getPanePairs', 'getPaneGroups', 'groupOfTabs', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'dropTerminalPair', 'dropTerminalPairs', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'notePairFocus', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'pairBeside', 'placeTab', 'noteTabShown', 'leaveTab', 'handlePaneShowEvent', 'revealPane', 'updatePaneGroup', 'togglePaneGroup', 'insertNear', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'movedItems', 'wantsTerminal', 'wantsTerminalFor'];
+const CONSTS = ['splitSideOf', 'otherSide', 'pairOf', 'withoutTabs', 'isFixedTab', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems', 'unsplitTab', 'boardPlaceIn'];
+const FNS = ['paneTabIds', 'getPanePairs', 'getPaneGroups', 'groupOfTabs', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'dropTerminalPair', 'dropTerminalPairs', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'notePairFocus', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'pairBeside', 'placeTab', 'noteTabShown', 'leaveTab', 'handlePaneShowEvent', 'revealPane', 'updatePaneGroup', 'togglePaneGroup', 'insertNear', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'paneDropAction', 'saveFixedTabPlaces', 'wantsTerminal', 'wantsTerminalFor'];
 
-function board({ tab = true, panes = ['p1', 'p2'], place = 0, running = true, available = true, mode = false, active, pairs = [], groups = [], forwards = false } = {}) {
+function board({ tab = true, panes = ['p1', 'p2'], place = 0, boardPlace = 0, running = true, available = true, mode = false, active, pairs = [], groups = [], forwards = false } = {}) {
   const modes = new Set(mode ? ['s'] : []);
   const log = [];
   const ctx = {
     tabHistory: new Map(), log, modes, tab, viewMode: 'session', currentSessionId: 's', panes,
     panePairs: { s: pairs }, paneGroups: { s: groups }, paneActive: active ? { s: active } : {}, PANE_GROUP_COLORS: ['blue'],
-    terminalTabPlace: place, termState: {}, paneStopCount: 9,
+    terminalTabPlace: place, boardTabPlace: boardPlace, store: { setItem() {} }, termState: {}, paneStopCount: 9,
     runningTerminals: new Set(running ? ['s'] : []),
     hub: { forwards: () => forwards },
     hasTerminalTab: () => ctx.tab && available,
@@ -69,7 +69,7 @@ function board({ tab = true, panes = ['p1', 'p2'], place = 0, running = true, av
     focusActivePane: () => log.push('focus pane'),
     focusTerminalPane: () => log.push('focus terminal'),
     terminalPaneFocused: () => modes.has('s'), zoomDelta: () => undefined, matchKey: () => false, inPageField: () => false, isAnyModalOpen: () => false,
-    PANE_ACTIVE_KEY: '', PANE_PAIRS_KEY: '',
+    PANE_ACTIVE_KEY: '', PANE_PAIRS_KEY: '', BOARD_TAB_PLACE_KEY: '', TERMINAL_TAB_PLACE_KEY: '',
   };
   vm.createContext(ctx);
   vm.runInContext([...CONSTS.map(line), ...FNS.map(fn), `Object.assign(this, { ${CONSTS.join(', ')} });`].join('\n'), ctx);
@@ -84,7 +84,7 @@ function board({ tab = true, panes = ['p1', 'p2'], place = 0, running = true, av
 const digit = (n) => ({ ctrlKey: true, altKey: true, key: String(n), code: `Digit${n}`, target: null });
 const TB = { l: 'terminal', r: 'board', f: 'l' };
 
-describe('the place of the Terminal tab', () => {
+describe('the place of the Board and Terminal tabs', () => {
   it('is first, then where the user put it, and last when there are fewer tabs', () => {
     assert.deepEqual(board().items(), ['terminal', 'board', 'p1', 'p2']);
     assert.deepEqual(board({ place: 2 }).items(), ['board', 'p1', 'terminal', 'p2']);
@@ -93,14 +93,54 @@ describe('the place of the Terminal tab', () => {
     assert.deepEqual(board({ available: false }).items(), ['board', 'p1', 'p2']);
   });
 
-  it('moves to either side of the board, and no pane goes before the board', () => {
-    const b = board();
-    const items = b.paneStripItems('s');
-    const [terminal, home, p1] = items;
-    const ids = (order) => order && Array.from(order, (it) => it.ids[0]);
-    assert.deepEqual(ids(b.movedItems(items, terminal, home, true)), ['board', 'terminal', 'p1', 'p2']);
-    assert.deepEqual(ids(b.movedItems(items, home, terminal, false)), ['board', 'terminal', 'p1', 'p2']);
-    assert.equal(b.movedItems(items, p1, home, false), null);
+  // Drops `from` on the left or right half of the tab `to`, and reads the strip again.
+  function move(b, from, to, after, group) {
+    const box = { getBoundingClientRect: () => ({ left: 0, width: 100 }) };
+    const over = {
+      '.pane-tab': { ...box, dataset: { pane: to }, closest: () => null },
+      '.pane-group': group && { ...box, querySelector: () => ({ dataset: { group } }) },
+    };
+    const closest = (sel) => (sel.includes(',') ? {} : over[sel] || null);
+    b.paneDragId = from;
+    const { items, order } = b.paneDropAction({ target: { closest }, clientX: after ? 90 : 10 });
+    const ids = (list) => Array.from(list).flatMap((it) => [...it.ids]);
+    b.saveFixedTabPlaces(ids(items), ids(order));
+    b.panes = ids(order).filter((id) => id !== 'board' && id !== 'terminal');
+    return b.items();
+  }
+
+  it('is anywhere in the row, for each tab', () => {
+    assert.deepEqual(move(board(), 'terminal', 'board', true), ['board', 'terminal', 'p1', 'p2']);
+    assert.deepEqual(move(board(), 'board', 'terminal', false), ['board', 'terminal', 'p1', 'p2']);
+    assert.deepEqual(move(board(), 'p1', 'board', false), ['terminal', 'p1', 'board', 'p2']);
+    assert.deepEqual(move(board(), 'p2', 'terminal', false), ['p2', 'terminal', 'board', 'p1']);
+    assert.deepEqual(move(board(), 'board', 'p2', true), ['terminal', 'p1', 'p2', 'board']);
+    assert.deepEqual(move(board({ tab: false }), 'board', 'p1', true), ['p1', 'board', 'p2']);
+  });
+
+  it('moves a split with the board as one item', () => {
+    const pairs = [{ l: 'p1', r: 'board', f: 'l' }];
+    assert.deepEqual(move(board({ pairs }), 'board', 'p2', true), ['terminal', 'p2', 'p1|board']);
+  });
+
+  it('is beside a group, never in it', () => {
+    const groups = [{ id: 'g', color: 'blue', ids: ['p1', 'p2'] }];
+    const b = () => board({ panes: ['p1', 'p2', 'p3'], groups });
+    assert.deepEqual(move(b(), 'board', 'p1', true, 'g'), ['terminal', 'p1', 'p2', 'board', 'p3']);
+    assert.deepEqual(move(b(), 'terminal', 'p2', false, 'g'), ['board', 'terminal', 'p1', 'p2', 'p3']);
+  });
+
+  it('is kept when a session with few tabs moves other tabs', () => {
+    const b = board({ place: 7, boardPlace: 5 });
+    assert.deepEqual(move(b, 'p1', 'p2', true), ['p2', 'p1', 'board', 'terminal']);
+    assert.deepEqual([b.boardTabPlace, b.terminalTabPlace], [5, 7]);
+  });
+
+  it('gives the number keys the order in the row', () => {
+    const b = board({ boardPlace: 1 });
+    assert.deepEqual(b.items(), ['terminal', 'p1', 'board', 'p2']);
+    b.selectPaneByNumber(3);
+    assert.equal(b.now().tab, 'board');
   });
 });
 
@@ -152,6 +192,9 @@ describe('closing the selected tab', () => {
     const b = board({ active: 'p1' });
     b.leaveTab('s', 'p1');
     assert.equal(b.now().tab, 'p2');
+    const c = board({ active: 'p1', boardPlace: 1 });
+    c.leaveTab('s', 'p1');
+    assert.equal(c.now().tab, 'board');
   });
 });
 
@@ -321,20 +364,19 @@ describe('the strip', () => {
     const b = board(opts);
     Object.assign(b, {
       panePin: {}, paneTabs: { querySelector: () => null }, paneDragId: null, stripRename: null, paneTabsHtml: '',
-      pushTerminalClaims() {}, paneTitle: (p) => p.id, escapeHtml: String, PANE_ICONS: { shell: '', board: '' }, currentTasks: [], updateScrollFades() {},
+      pushTerminalClaims() {}, paneTitle: (p) => p.id, escapeHtml: String, PANE_ICONS: { shell: '', board: '' }, TERMINAL_MARKS: {}, terminalMark: () => null, terminalTabTip: () => (b.runningTerminals.has('s') ? 'Terminal' : 'Resume in terminal'), currentTasks: [], updateScrollFades() {},
     });
-    vm.runInContext([line('PANE_SEP'), fn('renderPaneTabs')].join('\n'), b);
+    vm.runInContext(fn('renderPaneTabs'), b);
     b.renderPaneTabs('s', b.paneLayout());
     const html = b.panePin.innerHTML;
     return { html, tabs: [...html.matchAll(/class="(pane-tab[^"]*)"[^>]*data-pane="([^"]*)"/g)].map((m) => [m[2], m[1].replace(/\s+/g, ' ').trim()]) };
   }
 
   it('marks only the terminal while it covers the view', () => {
-    const { tabs, html } = strip({ panes: [], mode: true });
+    const { tabs } = strip({ panes: [], mode: true });
     assert.deepEqual(tabs.map((t) => t[0]), ['terminal', 'board']);
     assert.match(tabs[0][1], /\bon\b/);
     assert.doesNotMatch(tabs[1][1], /\b(on|shown)\b/);
-    assert.equal(html.split('class="pane-sep"').length - 1, 1);
   });
 
   it('dims the tab when no terminal runs', () => {
@@ -344,6 +386,50 @@ describe('the strip', () => {
   });
 
   it('has no Terminal tab in Quake style', () => {
-    assert.doesNotMatch(strip({ panes: [], tab: false }).html, /data-pane="terminal"|pane-sep/);
+    assert.doesNotMatch(strip({ panes: [], tab: false }).html, /data-pane="terminal"/);
+  });
+});
+
+describe('the mark on the Terminal tab', () => {
+  function page(session = {}, report, shown = false) {
+    const ctx = {
+      sessions: [{ id: 's', ...session }], trustWaiting: new Set(), runningTerminals: new Set(['s']),
+      reportedStatus: new Map(report ? [['s', report]] : []), currentSessionId: 's', wantsTerminal: () => shown, syncTerminalTab() {},
+      document: { querySelector: () => null }, CSS: { escape: String }, apiPath: String.raw, api: async () => {}, renderSessionViews() {},
+    };
+    vm.createContext(ctx);
+    vm.runInContext(
+      [...['REPORT_KIND_LABELS', 'isFinishState', 'terminalFinish', 'TERMINAL_MARK_TIPS'].map(line),
+        ...['isWaitingSession', 'isActiveSession', 'sessionState', 'reportedFinish', 'markSessionRead', 'terminalMark', 'terminalTabTip'].map(fn),
+        'Object.assign(this, { terminalFinish });'].join('\n'), ctx);
+    return ctx;
+  }
+
+  it('follows the session, and is empty when idle or with no terminal', () => {
+    assert.equal(page({ hasRecentLog: true }).terminalMark('s'), 'working');
+    assert.equal(page({ hasRecentLog: true, hasWaitingForUser: true }).terminalMark('s'), 'waiting');
+    assert.equal(page().terminalMark('s'), null);
+    const none = page({ hasRecentLog: true });
+    none.runningTerminals.clear();
+    assert.deepEqual([none.terminalMark('s'), none.terminalTabTip('s')], [null, 'Resume in terminal']);
+  });
+
+  it('names what the session waits for', () => {
+    assert.match(page({}, { state: 'blocked', kind: 'permission' }).terminalTabTip('s'), /Waiting for you: Permission/);
+    assert.match(page({ hasWaitingForUser: true }).terminalTabTip('s'), /Waiting for you ·/);
+  });
+
+  it('keeps a finish that came while the terminal was off screen, below new work', () => {
+    const b = page({ unread: true });
+    b.markSessionRead('s');
+    assert.equal(b.terminalMark('s'), 'done');
+    b.sessions[0].hasRecentLog = true;
+    assert.equal(b.terminalMark('s'), 'working');
+    const failed = page({}, { state: 'error' });
+    failed.markSessionRead('s');
+    assert.equal(failed.terminalMark('s'), 'error');
+    const seen = page({ unread: true }, null, true);
+    seen.markSessionRead('s');
+    assert.equal(seen.terminalMark('s'), null);
   });
 });

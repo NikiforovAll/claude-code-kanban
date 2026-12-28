@@ -5223,8 +5223,18 @@ body.show-resizing iframe {
 .pane-pin {
   display: flex;
   flex: 0 1 auto;
+  gap: 2px;
   min-width: 0;
   margin-bottom: -1px;
+}
+
+.pane-pin:empty {
+  display: none;
+}
+
+/* Marks where the tabs that stay in view end, only while the rest is scrolled. */
+.pane-pin:has(+ .pane-tabs.fade-l):not(:has(> :is(.on, .pane-pair):last-child)) {
+  box-shadow: 1px 0 0 var(--border);
 }
 
 .session-view.has-panes .pane-strip {
@@ -5337,7 +5347,13 @@ body.show-resizing iframe {
   box-shadow: inset -2px 0 0 var(--accent);
 }
 
+/* Outside the group, whose last tab would cover an inset line. */
+.pane-group.drop-after {
+  box-shadow: 2px 0 0 var(--accent);
+}
+
 .pane-pair {
+  position: relative;
   display: flex;
   flex: 0 1 auto;
   align-items: stretch;
@@ -5345,6 +5361,19 @@ body.show-resizing iframe {
   border-bottom: 0;
   border-radius: 7px 7px 0 0;
   background: none;
+}
+
+/* Over the tabs, whose background would cover an inset line. */
+.pane-pair:is(.drop-before, .drop-after)::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  background: var(--accent);
+}
+
+.pane-pair.drop-after::after {
+  inset: 0 0 0 auto;
 }
 
 .pane-pin .pane-pair {
@@ -5397,7 +5426,7 @@ body.show-resizing iframe {
   margin: 0 6px;
 }
 
-.pane-group:first-child {
+.pane-pin:empty + .pane-tabs > .pane-group:first-child {
   margin-left: 0;
 }
 
@@ -5502,6 +5531,54 @@ body.show-resizing iframe {
   font-weight: 400;
 }
 
+.tab-mark {
+  display: grid;
+  place-items: center;
+}
+
+.tab-mark svg {
+  width: 100%;
+  height: 100%;
+}
+
+.tab-mark.waiting {
+  color: var(--warning);
+}
+
+.tab-mark.done {
+  color: var(--success);
+}
+
+.tab-mark.done svg {
+  stroke-width: 3;
+}
+
+.tab-mark.error {
+  color: var(--danger);
+}
+
+.tab-spin {
+  box-sizing: border-box;
+  width: 11px;
+  height: 11px;
+  border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: tab-spin 1.2s linear infinite;
+}
+
+@keyframes tab-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-spin {
+    animation: none;
+  }
+}
+
 .pane-tab .kind {
   flex: none;
   width: 13px;
@@ -5575,24 +5652,6 @@ body.show-resizing iframe {
   color: var(--text-primary);
 }
 
-.pane-sep {
-  flex: none;
-  width: 1px;
-  margin: 5px 6px 7px;
-  background: var(--border);
-}
-
-.pane-sep:has(+ :is(.pane-tab.on, .pane-pair)),
-:is(.pane-tab.on, .pane-pair) + .pane-sep,
-.pane-pin:has(+ .pane-tabs:not(.fade-l) > :is(.pane-tab.on, .pane-pair):first-child) > .pane-sep:last-child {
-  background: none;
-}
-
-.pane-pair + :is(.pane-tab, .pane-pair),
-.pane-tab.on + .pane-pair {
-  margin-left: 6px;
-}
-
 .pane-add,
 .pane-tool,
 .pane-split-btn {
@@ -5625,11 +5684,10 @@ body.show-resizing iframe {
   margin: 0 0 3px auto;
 }
 
-.session-view.terminal-mode .pane-tool {
+.pane-tool[hidden] {
   display: none;
 }
 
-.pane-tool:disabled,
 .pane-split-btn:disabled {
   opacity: 0.55;
   cursor: default;

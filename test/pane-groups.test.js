@@ -8,7 +8,7 @@ const src = readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
 const fn = (name) => new RegExp(`^function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(src)[0];
 const one = (name) => new RegExp(`^const ${name} = .*;$`, 'm').exec(src)[0];
 
-const ctx = { panePairs: {}, paneGroups: {}, panes: [], hasTerminalTab: () => false };
+const ctx = { panePairs: {}, paneGroups: {}, panes: [], boardTabPlace: 0, hasTerminalTab: () => false };
 ctx.paneLayout = () => ({ panes: ctx.panes.map((id) => ({ id })) });
 vm.runInNewContext(
   [
