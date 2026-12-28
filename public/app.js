@@ -4399,7 +4399,12 @@ async function revealSession(id) {
   }
   expandSidebar();
   await openSession(id);
-  // After the open: a nested child draws in its parent's place, known once the list has rendered with it.
+  showSessionCard(id);
+}
+
+// After the open: a nested child draws in its parent's place, known once the list has rendered with it.
+function showSessionCard(id) {
+  if (currentSessionId !== id) return;
   const session = sessions.find((s) => s.id === id);
   if (session && uncollapseFor(session)) {
     persistCollapsedGroups();
@@ -11597,10 +11602,10 @@ function openFolder(dir, direct) {
   ]);
 }
 
-function handleSessionOpenEvent(data) {
+async function handleSessionOpenEvent(data) {
   const { id } = data;
   if (!id) return;
-  const target = sessions.find((s) => s.id === id);
+  const target = await ensureSessionLoaded(id);
   if (!target) {
     showToast(`Session not found: ${id.slice(0, 8)}`);
     return;
@@ -11617,7 +11622,8 @@ function handleSessionOpenEvent(data) {
   }
   setSessionDismissed(id, false);
   cliOpenedId = id;
-  fetchTasks(id);
+  await fetchTasks(id);
+  showSessionCard(id);
 }
 
 // `claude-code-kanban new` started the PTY; this tab shows it as if its New session dialog had.
@@ -12338,7 +12344,7 @@ function setupEventSource() {
     eventSource.onopen = () => {
       if (wasConnected) {
         console.warn('[SSE] Reconnected after drop — forcing full refresh');
-        dockAddonUp.clear();
+        refetchDockAddons();
         fetchSessions().catch(() => {});
         if (currentSessionId) fetchTasks(currentSessionId);
         refetchPaneLayout();
@@ -12511,10 +12517,7 @@ function setupEventSource() {
         answerPageQuery(data.id, screenSnapshot());
       }
 
-      if (data.type === 'addon:changed') {
-        dockAddonUp.clear();
-        if (dockSid) fetchDockAddons(dockSid);
-      }
+      if (data.type === 'addon:changed') refetchDockAddons();
 
       if (data.type === 'addon:restarted') {
         const ids = Array.isArray(data.ids) ? data.ids : [data.id];
@@ -20958,6 +20961,7 @@ let dockSid = null;
 let pendingDockAddon = null;
 // The add-ons from /api/addons for `sid`, refetched on `addon:changed`.
 let dockAddonList = null;
+let dockAddonRetry = null;
 let dockRailHtml = '';
 let dockRailClaimed = false;
 let dockShowDot = false;
@@ -21604,7 +21608,11 @@ function dockItems(sid = dockSid) {
 // `addon:changed` refetch brings the other boards along.
 async function setDockOrder(order) {
   const sid = dockSid;
-  if (!sid || dockAddonList?.sid !== sid) return;
+  if (dockAddonList?.sid !== sid) {
+    renderDockRail();
+    showToast('Order not saved: the add-ons are still loading');
+    return;
+  }
   dockAddonList = { ...dockAddonList, order };
   renderDockRail();
   const r = await paneRequest('PUT', apiPath`/api/addons/order`, { session: sid, order });
@@ -21614,11 +21622,25 @@ async function setDockOrder(order) {
   }
 }
 
-async function fetchDockAddons(sid) {
+// Until the list loads the rail lacks the session's add-ons and order, so a failed first load is tried again.
+async function fetchDockAddons(sid, retryMs = 2000) {
+  clearTimeout(dockAddonRetry);
   const list = await getJson(`${apiPath`/api/addons`}?session=${encodeURIComponent(sid)}`);
-  if (!list || sid !== dockSid) return;
-  dockAddonList = { sid, ...list };
-  renderDockRail();
+  if (sid !== dockSid) return;
+  if (list) {
+    dockAddonList = { sid, ...list };
+    renderDockRail();
+  } else if (dockAddonList?.sid !== sid) {
+    clearTimeout(dockAddonRetry);
+    dockAddonRetry = setTimeout(() => {
+      if (sid === dockSid) fetchDockAddons(sid, Math.min(retryMs * 2, 30000));
+    }, retryMs);
+  }
+}
+
+function refetchDockAddons() {
+  dockAddonUp.clear();
+  if (dockSid) fetchDockAddons(dockSid);
 }
 
 function dockActivePane(items = dockItems()) {
