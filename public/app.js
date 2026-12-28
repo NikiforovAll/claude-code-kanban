@@ -10568,6 +10568,28 @@ function keepsArrow(e) {
 
 const REVIEW_BRIDGE_TAG = `<script data-cck>(${reviewBridge})(${reviewTextBefore}, ${reviewHeadingBefore}, ${reviewRangeAt}, ${ClaudeHub.comboOf}, ${JSON.stringify(TEXT_FIELD_SELECTOR)}, ${keepsArrow});</script>`;
 
+// The Vimium extension takes j, k, d, u and g before the page does, and scrolls the element of the
+// last trusted DOMActivate, which is a tab or a button after a click there. A click event from a
+// script makes Chrome send a trusted one, so this points Vimium at the document the keys belong to.
+let aimingVimium = false;
+function aimVimium() {
+  const doc = isAnyModalOpen()
+    ? document.getElementById(topModalId()).querySelector('.modal-zoomable')
+    : document.activeElement?.closest('.pane-doc-body');
+  if (!doc) return;
+  aimingVimium = true;
+  doc.dispatchEvent(new MouseEvent('click'));
+  aimingVimium = false;
+}
+window.addEventListener('click', (e) => aimingVimium && e.stopImmediatePropagation(), true);
+// After the event, because a click sends its own DOMActivate last.
+window.addEventListener('DOMActivate', (e) => {
+  if (!aimingVimium && !e.target.closest?.('.modal-zoomable')) setTimeout(aimVimium);
+});
+document.addEventListener('focusin', (e) => e.target.matches('.pane-doc-body') && setTimeout(aimVimium));
+const modalAim = new MutationObserver(aimVimium);
+for (const m of document.querySelectorAll('.modal-overlay')) modalAim.observe(m, { attributeFilter: ['class'] });
+
 // How far a scroll key moves a document, null for any other key. Previewed pages get it as source
 // text too, so it must not close over anything outside its own body.
 function scrollStep(combo) {
