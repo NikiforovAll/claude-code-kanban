@@ -3417,16 +3417,12 @@ function autoSizeModal(modal, body) {
 }
 
 function renderToolResultHtml(m) {
-  const { toolResult, toolResultTruncated: isTruncated, toolResultFull: fullResult, toolUseId } = m;
+  const { toolResult, toolResultTruncated: isTruncated, toolUseId } = m;
   if (!toolResult) return '';
   const escaped = toolOutputHtml(toolResult);
   let truncLabel = '',
     fullBlock = '';
-  if (isTruncated && fullResult) {
-    const toggle = makeExpandToggle(escaped, toolOutputHtml(fullResult));
-    truncLabel = toggle.btn;
-    fullBlock = toggle.full;
-  } else if (isTruncated && toolUseId) {
+  if (isTruncated && toolUseId) {
     const id = `expand-${++_expandIdCounter}`;
     const { sessionId = '', agentId = '' } = m.toolResultSource || {};
     truncLabel = `<button data-expand-id="${id}" data-tool-use-id="${escapeHtml(toolUseId)}" data-session-id="${escapeHtml(sessionId)}" data-agent-id="${escapeHtml(agentId)}" onclick="_toggleToolResultExpand(this)" class="expand-toggle-btn" style="font-size:0.8rem">Show more</button>`;
@@ -3489,7 +3485,7 @@ const OUTPUT_CUT_TOAST = 'Could not load the full output, so the text is cut off
 
 // `cut` is true when the full output did not load and `output` is the short one.
 async function loadToolOutput(m) {
-  if (!m.toolResultTruncated || m.toolResultFull) return { output: m.toolResultFull || m.toolResult, cut: false };
+  if (!m.toolResultTruncated) return { output: m.toolResult, cut: false };
   try {
     return { output: await fetchFullToolResult(m.toolUseId, m.toolResultSource), cut: false };
   } catch {
