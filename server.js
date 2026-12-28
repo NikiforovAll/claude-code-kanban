@@ -3101,13 +3101,22 @@ async function sendSessionMessages(req, res) {
 
 app.get('/api/sessions/:sessionId/messages', asyncRoute(sendSessionMessages));
 
-app.get('/api/sessions/:sessionId/tool-result/:toolUseId', asyncRoute(async (req, res) => {
-  const meta = sessionMetaFor(req.params.sessionId);
-  const jsonlPath = meta?.jsonlPath;
+async function sendFullToolResult(req, res, jsonlPath) {
   if (!jsonlPath) return res.status(404).json({ error: 'session not found' });
   const content = await readFullToolResult(jsonlPath, req.params.toolUseId);
   if (content == null) return res.status(404).json({ error: 'tool result not found' });
   res.json({ toolUseId: req.params.toolUseId, content });
+}
+
+app.get('/api/sessions/:sessionId/tool-result/:toolUseId', asyncRoute(async (req, res) => {
+  const meta = sessionMetaFor(req.params.sessionId);
+  await sendFullToolResult(req, res, meta?.jsonlPath);
+}));
+
+app.get('/api/sessions/:sessionId/agents/:agentId/tool-result/:toolUseId', asyncRoute(async (req, res) => {
+  const sessionId = resolveSessionId(req.params.sessionId);
+  const meta = loadSessionMetadata()[sessionId];
+  await sendFullToolResult(req, res, meta?.jsonlPath && resolveSubagentJsonl(meta, sessionId, sanitizeAgentId(req.params.agentId)));
 }));
 
 const toolStatsCache = new Map();

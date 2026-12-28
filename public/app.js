@@ -1133,9 +1133,7 @@ async function viewAgentLog(agentId) {
     if (!agentLogMode || agentLogMode.agentId !== resolvedId) return;
     try {
       const data = JSON.parse(e.data);
-      setCurrentMessages(data.messages);
-      if (messagePanelOpen) renderMessages(data.messages);
-      maybeFollowLatest();
+      showAgentMessages(data.messages);
     } catch (_) {}
   });
   agentLogSSE.onerror = () => {};
@@ -1158,6 +1156,13 @@ function exitAgentLogMode() {
   if (currentSessionId) fetchMessages(currentSessionId);
 }
 
+function showAgentMessages(messages) {
+  setToolResultSource(messages, agentLogMode);
+  setCurrentMessages(messages);
+  if (messagePanelOpen) renderMessages(messages);
+  maybeFollowLatest();
+}
+
 async function fetchAgentMessages() {
   if (!agentLogMode) return;
   const { sessionId, agentId } = agentLogMode;
@@ -1166,9 +1171,7 @@ async function fetchAgentMessages() {
       query: { limit: 100 },
     });
     if (!data || !agentLogMode || agentLogMode.agentId !== agentId) return;
-    setCurrentMessages(data.messages);
-    if (messagePanelOpen) renderMessages(data.messages);
-    maybeFollowLatest();
+    showAgentMessages(data.messages);
   } catch (e) {
     console.error('[fetchAgentMessages]', e);
   }
@@ -1186,7 +1189,15 @@ const MSG_PAGE_LIMIT = 15;
 
 async function fetchSessionMessagesPage(sessionId, { before, limit = MSG_PAGE_LIMIT } = {}) {
   const res = await api(apiPath`/api/sessions/${sessionId}/messages`, { query: { limit, before: before || null } });
-  return res.ok ? res.json() : null;
+  if (!res.ok) return null;
+  const page = await res.json();
+  setToolResultSource(page.messages, { sessionId });
+  return page;
+}
+
+// The full text of a cut result is in the transcript the message came from, which can be a subagent's.
+function setToolResultSource(messages, { sessionId, agentId }) {
+  for (const m of messages) if (m.toolResultTruncated) m.toolResultSource = { sessionId, agentId };
 }
 
 const LOG_LOADING_DELAY_MS = 150;
@@ -2134,7 +2145,7 @@ function togglePin(msgIndex) {
       toolUseId: m.toolUseId || null,
       toolResult: m.toolResult || null,
       toolResultTruncated: m.toolResultTruncated || false,
-      toolResultFull: null,
+      toolResultSource: m.toolResultSource || null,
       answerPayload: m.answerPayload || null,
       params: paramsForPin,
       detail: m.detail || null,
@@ -2384,9 +2395,7 @@ function _renderPinToDetail(pin) {
     const pinParamsHtml = pinFindings
       ? renderFindingsReport(pin.params, pin.toolResult)
       : renderToolParamsHtml(pin.params);
-    const pinResultHtml = pinFindings
-      ? ''
-      : renderToolResultHtml(pin.toolResult, pin.toolResultTruncated, pin.toolResultFull, pin.toolUseId);
+    const pinResultHtml = pinFindings ? '' : renderToolResultHtml(pin);
     const pinDetailEscaped = escapeHtml(stripAnsi(fullText));
     const pinDetailRendered = pin.tool === 'Bash' ? highlightBash(pinDetailEscaped) : pinDetailEscaped;
     // Tool-result images are intentionally omitted here: their URL is built from
@@ -2518,9 +2527,7 @@ function msgDetailContent(m) {
     const hideResult = m.tool === 'SendMessage' || TASK_TOOLS.has(m.tool) || isFindings;
     const taskResultHtml = TASK_TOOLS.has(m.tool) ? renderTaskResult(m.toolResult) : '';
     const findingsHtml = isFindings ? renderFindingsReport(m.params, m.toolResult) : '';
-    const toolResultHtml = hideResult
-      ? ''
-      : renderToolResultHtml(m.toolResult, m.toolResultTruncated, m.toolResultFull, m.toolUseId);
+    const toolResultHtml = hideResult ? '' : renderToolResultHtml(m);
     const hasAgentTabs = m.tool === 'Agent' && m.agentId && (m.agentLastMessage || m.agentPrompt);
     let mainHtml;
     if (sendProto) {
@@ -3409,7 +3416,8 @@ function autoSizeModal(modal, body) {
   if (desired > current) modal.style.maxWidth = `calc(${desired}px + var(--review-extra, 0px))`;
 }
 
-function renderToolResultHtml(toolResult, isTruncated, fullResult, toolUseId) {
+function renderToolResultHtml(m) {
+  const { toolResult, toolResultTruncated: isTruncated, toolResultFull: fullResult, toolUseId } = m;
   if (!toolResult) return '';
   const escaped = toolOutputHtml(toolResult);
   let truncLabel = '',
@@ -3420,7 +3428,8 @@ function renderToolResultHtml(toolResult, isTruncated, fullResult, toolUseId) {
     fullBlock = toggle.full;
   } else if (isTruncated && toolUseId) {
     const id = `expand-${++_expandIdCounter}`;
-    truncLabel = `<button data-expand-id="${id}" data-tool-use-id="${escapeHtml(toolUseId)}" onclick="_toggleToolResultExpand(this)" class="expand-toggle-btn" style="font-size:0.8rem">Show more</button>`;
+    const { sessionId = '', agentId = '' } = m.toolResultSource || {};
+    truncLabel = `<button data-expand-id="${id}" data-tool-use-id="${escapeHtml(toolUseId)}" data-session-id="${escapeHtml(sessionId)}" data-agent-id="${escapeHtml(agentId)}" onclick="_toggleToolResultExpand(this)" class="expand-toggle-btn" style="font-size:0.8rem">Show more</button>`;
     fullBlock = `<pre id="${id}" class="msg-detail-pre" style="overflow:auto;display:none"></pre>`;
   } else if (isTruncated) {
     truncLabel = '<span style="color:var(--text-muted);font-size:0.8rem;margin-left:6px">(truncated)</span>';
@@ -3444,18 +3453,26 @@ function renderToolResultImagesHtml(count, toolUseId) {
   return attachImageSection('Image output', imgs);
 }
 
+async function fetchFullToolResult(toolUseId, source) {
+  const sessionId = source?.sessionId || currentSessionId;
+  const r = await api(
+    source?.agentId
+      ? apiPath`/api/sessions/${sessionId}/agents/${source.agentId}/tool-result/${toolUseId}`
+      : apiPath`/api/sessions/${sessionId}/tool-result/${toolUseId}`,
+  );
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return (await r.json()).content;
+}
+
 async function _toggleToolResultExpand(btn) {
   const f = document.getElementById(btn.dataset.expandId);
   if (!f) return;
   if (!btn.dataset.loaded) {
-    if (!currentSessionId || !btn.dataset.toolUseId) return;
+    if (!btn.dataset.toolUseId) return;
     btn.disabled = true;
     btn.textContent = 'Loading…';
     try {
-      const r = await api(apiPath`/api/sessions/${currentSessionId}/tool-result/${btn.dataset.toolUseId}`);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const { content } = await r.json();
-      f.innerHTML = toolOutputHtml(content);
+      f.innerHTML = toolOutputHtml(await fetchFullToolResult(btn.dataset.toolUseId, btn.dataset));
       btn.dataset.loaded = '1';
     } catch (_e) {
       btn.textContent = 'Show more';
@@ -3468,14 +3485,23 @@ async function _toggleToolResultExpand(btn) {
   _applyExpandToggle(btn, f);
 }
 
-function buildToolContent(m) {
-  let content = m.fullDetail || m.detail || '';
-  if (m.toolResult) content += `\n\n--- Output ---\n\n${sanitizeOutput(m.toolResultFull || m.toolResult)}`;
-  return content;
+const OUTPUT_CUT_TOAST = 'Could not load the full output, so the text is cut off';
+
+// `cut` is true when the full output did not load and `output` is the short one.
+async function loadToolOutput(m) {
+  if (!m.toolResultTruncated || m.toolResultFull) return { output: m.toolResultFull || m.toolResult, cut: false };
+  try {
+    return { output: await fetchFullToolResult(m.toolUseId, m.toolResultSource), cut: false };
+  } catch {
+    return { output: m.toolResult, cut: true };
+  }
 }
 
-function getMessageDisplayContent(m) {
-  return m.type === 'tool_use' ? buildToolContent(m) : m.compactSummary || stripAnsi(m.fullText || m.text);
+async function getMessageDisplayContent(m) {
+  if (m.type !== 'tool_use') return { content: m.compactSummary || stripAnsi(m.fullText || m.text), cut: false };
+  const { output, cut } = await loadToolOutput(m);
+  const detail = m.fullDetail || m.detail || '';
+  return { content: output ? `${detail}\n\n--- Output ---\n\n${sanitizeOutput(output)}` : detail, cut };
 }
 
 function getDetailMsg() {
@@ -3488,7 +3514,9 @@ function getDetailMsg() {
 async function copyMsgToClipboard(btn) {
   const m = getDetailMsg();
   if (!m) return;
-  copyWithFeedback(getMessageDisplayContent(m), btn);
+  const { content, cut } = await getMessageDisplayContent(m);
+  if (cut) showToast(OUTPUT_CUT_TOAST, 'error');
+  copyWithFeedback(content, btn);
 }
 
 async function postAndToast(url, body, label) {
@@ -3515,7 +3543,9 @@ async function openMsgInEditor() {
     return;
   }
   const title = m.type === 'tool_use' ? m.tool : m.compactSummary ? 'compact-summary' : m.type;
-  postAndToast('/api/open-in-editor', { content: getMessageDisplayContent(m), title }, 'in editor');
+  const { content, cut } = await getMessageDisplayContent(m);
+  await postAndToast('/api/open-in-editor', { content, title }, 'in editor');
+  if (cut) showToast(OUTPUT_CUT_TOAST, 'error');
 }
 
 function formatDuration(ms) {

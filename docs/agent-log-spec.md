@@ -115,6 +115,8 @@ Team sessions are detected by scanning `TEAMS_DIR` (`~/.claude/teams/`) after bu
 
 `GET /api/sessions/:sessionId/agents/:agentId/messages` — returns the subagent's own session log by reading `subagents/agent-{agentId}.jsonl`.
 
+`GET /api/sessions/:sessionId/agents/:agentId/tool-result/:toolUseId` — returns the full text of one tool result from the same file. The messages carry only the first part of a long result.
+
 ### File watcher
 
 Watches `<config-dir>/.cck/agent-activity/` (depth 2). On `add`/`change`/`unlink` of a `.jsonl` file, `_waiting.json` or `_stop.json`:
