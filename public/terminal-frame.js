@@ -392,7 +392,7 @@
       // back from 0×0, which is also how a hidden hub iframe or pane shows again.
       let frame = 0;
       let visible = false;
-      new win.ResizeObserver(() => {
+      const queueFit = () => {
         if (frame) return;
         frame = win.requestAnimationFrame(() => {
           frame = 0;
@@ -401,7 +401,11 @@
           if (nowVisible && !visible) repaint();
           visible = nowVisible;
         });
-      }).observe(host);
+      };
+      new win.ResizeObserver(queueFit).observe(host);
+      // The observer compares with the size it saw last, so it stays silent when a 'refresh' fits a size
+      // that is gone again by the next frame.
+      win.addEventListener('resize', queueFit);
       // Vimium eats Escape inside a text field and only blurs it, so the key never reaches Claude.
       // A blur no click caused, while this frame keeps focus, is that Escape. When the board takes
       // focus back, this document loses it, so that blur is not one, also when the board gives the

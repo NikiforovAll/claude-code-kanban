@@ -155,6 +155,7 @@ describe('createTerminalFrame', () => {
       }
       onData() {}
       onResize() {}
+      refresh() {}
       focus() {
         this.focused = true;
       }
@@ -228,6 +229,28 @@ describe('createTerminalFrame', () => {
         ['cck-term:term', BOARD],
       ],
     );
+  });
+
+  it('fits again on a window resize the ResizeObserver does not report', () => {
+    let fits = 0;
+    const w = stubWindow({
+      FitAddon: {
+        FitAddon: class {
+          fit() {
+            fits++;
+          }
+        },
+      },
+    });
+    w.send(init);
+    Object.assign(w.host, { offsetWidth: 566, offsetHeight: 400 });
+    w.frames.length = 0;
+    fits = 0;
+    w.listeners.resize();
+    w.listeners.resize();
+    assert.equal(w.frames.length, 1);
+    w.frames[0]();
+    assert.equal(fits, 1);
   });
 
   it('hands OSC 8 and plain-text links to the board, with no confirm', () => {

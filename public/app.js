@@ -20821,6 +20821,7 @@ const showState = {
   expanded: false,
   collapsed: false,
   docked: false,
+  loading: false,
   marked: new Set(),
   rendered: null,
   frame: null,
@@ -20997,6 +20998,7 @@ function syncShowCard() {
   const view = (tid && showViews[tid]) || { collapsed: true };
   Object.assign(showState, { terminalId: tid, sessionId: null, idx: 0 });
   for (const f of SHOW_VIEW_FLAGS) showState[f] = !!view[f];
+  showState.loading = !!tid;
   resetShowPosts();
   renderShow();
   if (tid) loadShowPosts(tid, { shownId: view.post }).then((ok) => ok && renderShow());
@@ -21007,6 +21009,7 @@ async function loadShowPosts(tid, { shownId = showState.posts[showState.idx]?.id
   const seq = ++showState.listSeq;
   const data = await getJson(apiPath`/api/terminals/${tid}/show`, null, { cache: 'no-store' });
   if (seq !== showState.listSeq || tid !== showState.terminalId) return false;
+  showState.loading = false;
   showState.sessionId = data?.sessionId ?? null;
   showState.posts = Array.isArray(data?.posts) ? data.posts : [];
   const at = showState.posts.findIndex((p) => p.id === shownId);
@@ -21100,8 +21103,7 @@ function renderShow({ flash = false } = {}) {
   chip.hidden = !n || open;
   chip.querySelector('.show-reopen-n').textContent = `show · ${n}`;
   card.classList.toggle('open', open);
-  const docked = open && showState.docked && !showState.collapsed;
-  card.classList.toggle('docked', docked);
+  card.classList.toggle('docked', open && showState.docked && !showState.collapsed);
   if (flash && dockActivePane()) dockShowDot = true;
   renderDockRail();
   if (!open) {
@@ -21583,7 +21585,10 @@ function renderDockRail() {
   // Kept while the terminal is hidden, so the tabs do not shift between it and the other tabs.
   if (sid) sessionView.classList.toggle('rail-tabs', on);
   rail.hidden = !on;
-  const docked = !!active || card.classList.contains('docked');
+  // A docked card keeps its space while its posts load, so the terminal does not resize twice.
+  const { loading, closed, collapsed } = showState;
+  const comingBack = loading && showState.docked && !closed && !collapsed;
+  const docked = !!active || comingBack || card.classList.contains('docked');
   termPane.classList.toggle('show-docked', docked);
   termPane.classList.toggle('addon-docked', !!active);
   if (on) document.getElementById('show-reopen').hidden = true;
