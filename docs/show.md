@@ -8,7 +8,7 @@ The show overlay is a card at the top right of the embedded terminal. The Claude
 |---|---|---|
 | Mod | `plugin/.../hooks/show.ts` | Registers the `show` tool and posts to the board |
 | Skill | `plugin/.../skills/show/SKILL.md` | HTML contract, theme variables, mermaid tips; `references/` holds the chart, mockup and diagram guides, which the agent reads only for that kind of card |
-| Store and routes | `lib/show.js` | Posts on disk, the claim file watch, `/api/terminals/:terminalId/show` |
+| Store and routes | `lib/show.js` | Posts on disk, the claim file watch, `/api/terminals/:terminalId/show`, `/api/terminals/:terminalId/dock` |
 | Card | `public/app.js` and `public/style.css`, region `SHOW` | Renders the posts of the terminal on screen |
 
 ## Flow
@@ -24,7 +24,24 @@ board     GET the list and the post, render the card
 
 - The mod reads the token on every post, because a restarted board writes a new one.
 - Outside cck's terminal an interactive session gets `show` too, as a board pane (below).
-- POST and the two DELETE routes need the terminal token and a live terminal with that id. The GET routes need neither, because the board reads them.
+- The POST routes and the two DELETE routes need the terminal token and a live terminal with that id. The GET routes need neither, because the board reads them.
+
+## Card and add-on commands
+
+The tool sets the content, the CLI sets the view: `card list|show|hide|rm` and `addon show|hide` (`cli.js`; the help is the reference). `card list` and `card rm` use the routes above. The others send one message:
+
+```
+cli       POST /api/terminals/<terminal id>/dock {item: card|addon, action: show|hide, id?, place?: dock|float}
+cck       dock:view to every open page, through createPageQuery (lib/screen.js)
+board     handleDockView sets the state of that terminal, then answers {onScreen, shown, post, docked}
+cli       "Showing …" when a page on screen shows that terminal, else "Saved: …"
+```
+
+- **Terminal:** `CCK_TERMINAL_ID`, else with `--session` the live terminal whose PTY id or show session is that session.
+- **It sets, never toggles.** `handleDockView` writes the flags, not `showCommand` or `dockRailCommand`, so a repeat changes nothing. For a terminal off screen it changes only the saved view (`showViews`, `dockAddons`), which `syncShowCard` reads later.
+- **A list still loading** (`listSeq` past `listDone`) is asked for again with the wanted card, so an older answer cannot put another card on screen or open a closed one.
+- **Focus:** no command takes it. When what had it goes, the terminal gets it; when another card takes the place of the focused one, the card keeps it.
+- **An add-on over a docked card:** `addon hide` closes the dock, as the rail does. `card show` brings the card back.
 
 ## Outside the terminal
 
@@ -109,6 +126,7 @@ Any HTML preview (the card, a pane, the preview modal) can send the user's answe
 - Once per session per board run, when it has no index yet: a read of up to two old `index.json` files.
 - Board: one list GET and one post GET per event for the terminal on screen.
 - Per action: nothing until a click; then one file write and one doorbell line.
+- Per `card` or `addon` command: two to four GETs, then one POST, one SSE event, one answer per open page and one render. The terminal list names each terminal's show session only on request (`GET /api/terminals?show=1`). The page reads the list again only when it lacks the card or a load is on its way. `--dock` and `--float` refit the terminal once.
 - Dock: nothing until used. A dock, undock or drag release refits the terminal once, which resizes the PTY, and Claude Code redraws. The card's existing host observer sets the width, and writes it only when it changed.
 - Add-ons: one small file read at start and on each change, and one SSE event per write. The board does one add-on GET per dock session change and per `addon:changed`, and a filter of the pane layout it already holds (one pane GET when the terminal's session is not the one on screen). Each render fills the URLs with string work. With items: a rail render that writes the DOM only when it changed, one refit when the rail appears or goes, and one iframe per item opened, removed after 60 s hidden. Theme tokens: one `postMessage` per frame load.
 - Per post outside the terminal: one `server.json` read and one pane POST; the board's existing pane file watch does the refresh.

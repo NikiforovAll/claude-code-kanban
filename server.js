@@ -87,7 +87,7 @@ const { readGitBranch, sessionGitBranch } = require('./lib/git-branch');
 const { createLinkedDocStore, linkUrl } = require('./lib/linked-docs');
 const { oneLine } = require('./lib/one-line');
 const { createPaneStore, isOwnOrigin } = require('./lib/panes');
-const { createPageQuery, pickScreen, pickClosed } = require('./lib/screen');
+const { createPageQuery, pickScreen, pickClosed, pickDockView } = require('./lib/screen');
 const { setTask } = require('./lib/md-tasks');
 const { createAddonStore, sampleUrl } = require('./lib/addons');
 const { writeJsonAtomic } = require('./lib/write-json-atomic');
@@ -3533,9 +3533,11 @@ app.post('/api/terminal/attachments/:session', (req, res, next) => {
 });
 
 // The hub's eviction check reads this to keep a pool with live PTYs alive.
-app.get('/api/terminals', terminalRoute(async (_req, res) => {
+app.get('/api/terminals', terminalRoute(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const sessions = await terminal.sessions();
+  let sessions = await terminal.sessions();
+  // The session whose cards a terminal shows; asked for, because it can read the disk.
+  if (req.query.show) sessions = sessions.map((t) => ({ ...t, showSession: show.sessionOf(t.terminalId) }));
   res.json({
     sessions: sessions.map((t) => {
       if (t.id === kanbot.ptyId) return { ...t, kanbot: true };
@@ -3588,6 +3590,12 @@ mountShowRoutes(app, {
   readPreviewFile,
   broadcast,
   onRemoved: (sessionId, paths) => panes.removeShow(sessionId, paths),
+  hasDockItem: (terminalId, id) => {
+    const sessionId = show.sessionOf(terminalId) || terminal.sessionOfTerminal(terminalId);
+    const list = addons.list(sessionId);
+    return [...list.global, ...list.session, ...panes.get(sessionId).panes.filter((p) => p.dock)].some((x) => x.id === id);
+  },
+  askPages: (event) => pageQuery.query(event, pickDockView),
 });
 const ask = createAskStore();
 mountAskRoutes(app, {
@@ -4718,15 +4726,18 @@ app.post('/api/panes/:sessionId/group', (req, res) => {
 
 app.post('/api/panes/:sessionId/:paneId/show', (req, res) => {
   const { sessionId, paneId } = req.params;
-  const pane = panes.get(sessionId).panes.find((p) => p.id === paneId);
-  if (!pane && paneId !== 'board') return res.status(404).json({ error: `No pane ${paneId} in session ${sessionId}`, code: 'no_pane' });
+  const { panes: own } = panes.get(sessionId);
+  const isTab = (id) => id === 'board' || id === 'terminal' || own.some((p) => p.id === id);
+  if (!isTab(paneId)) return res.status(404).json({ error: `No pane ${paneId} in session ${sessionId}`, code: 'no_pane' });
+  if (paneId === 'terminal' && !terminal.isRunning(sessionId)) {
+    return res.status(404).json({ error: `Session ${sessionId} has no running terminal on this board`, code: 'no_terminal' });
+  }
   const { beside, alone } = req.body || {};
-  const isTab = (id) => id === 'board' || id === 'terminal' || panes.get(sessionId).panes.some((p) => p.id === id);
   if (beside !== undefined && (!isTab(beside) || beside === paneId)) {
     return res.status(400).json({ error: 'beside must be another pane of the session, board or terminal', code: 'bad_beside' });
   }
-  broadcast({ type: 'pane:show', sessionId, paneId, title: pane?.title, beside, alone: alone === true });
-  const noSplit = beside === 'terminal' && !terminalTabEnabled(openCckConfig().load());
+  broadcast({ type: 'pane:show', sessionId, paneId, title: own.find((p) => p.id === paneId)?.title, beside, alone: alone === true });
+  const noSplit = !!beside && [beside, paneId].includes('terminal') && !terminalTabEnabled(openCckConfig().load());
   res.json({ success: true, tabs: clients.size, noSplit });
 });
 

@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createPageQuery, pickScreen, formatScreen, pickClosed, formatClosed } = require('../lib/screen');
+const { createPageQuery, pickScreen, formatScreen, pickClosed, formatClosed, pickDockView } = require('../lib/screen');
 
 const ME = '9e036ae8-f9e4-4386-a3c4-864470974843';
 const OTHER = '4343eea0-0000-4000-8000-000000000001';
@@ -12,14 +12,15 @@ const screenOf = (over) => ({
   terminal: 'hidden',
   shown: ['board'],
   panes: [plan, notes],
-  dock: { open: null, others: [] },
+  tabs: ['terminal', 'board', 'p3', 'p4'].map((id) => ({ group: null, ids: [id] })),
+  card: null,
+  dock: [],
   dialogs: [],
   panels: [],
   sidebar: [],
   ...over,
 });
 const print = (over, caller = ME, status = 'ok') => formatScreen({ status, screen: screenOf(over) }, caller);
-const sections = (out) => Object.fromEntries(out.split('\n\n').slice(1).map((s) => [s.split('\n')[0], s.split('\n').slice(1).map((l) => l.trim())]));
 
 function pages(answers, { pick = pickScreen, all, ...opts } = {}) {
   const q = createPageQuery({
@@ -94,38 +95,88 @@ describe('preview close', () => {
   });
 });
 
+describe('dock view', () => {
+  const ask = (answers) => pages(answers, { pick: pickDockView });
+
+  it('is shown only when the page on screen shows that terminal', async () => {
+    const seen = { onScreen: true, shown: true, post: 'a', docked: true };
+    assert.deepEqual(await ask([[0, { ...seen, onScreen: false }], [0, seen]]), { status: 'shown', post: 'a', docked: true });
+    assert.equal((await ask([[0, { ...seen, shown: false }]])).status, 'saved');
+    assert.equal((await ask([[0, { ...seen, onScreen: false }]])).status, 'saved');
+    assert.equal((await ask([])).status, 'no_page');
+    assert.equal((await ask([[0, null]])).status, 'no_answer');
+  });
+});
+
 describe('screen text', () => {
-  it('tells the agent to pass --session when another session is open', () => {
-    assert.match(print({ session: { id: OTHER, name: 'api' } }), /not your session: add --session 4343eea0/);
-    assert.match(print({}), /This is your session\./);
+  const P3 = 'p3 "Plan"  C:\\work\\plan.md';
+  const P4 = 'p4 "Notes"  C:\\work\\notes.md';
+
+  it('prints one line per tab, the card and the dock, and no usage hints', () => {
+    const out = print({
+      terminal: 'shown',
+      card: { title: 'Dock states', key: 'dock-states', position: 1, count: 2, place: 'docked' },
+      dock: [{ id: 'a8', title: 'Changes', open: false }, { id: 'a4', title: 'Files', open: true }],
+      sidebar: [{ id: ME, name: 'mine' }, { id: OTHER, name: 'api' }],
+    });
+    assert.equal(out, `The user is looking at session 9e036ae8 "mine". This is your session.
+
+Tabs:
+  1. terminal  (visible)
+  2. board
+  3. ${P3}
+  4. ${P4}
+Show card: "Dock states" (dock-states, 1 of 2, docked)
+Dock pages: Changes, Files (visible)
+
+Sessions in the sidebar, top to bottom:
+  1. 9e036ae8  mine  (open)
+  2. 4343eea0  api`);
   });
 
-  it('names the terminal as a side of a split', () => {
-    const s = sections(print({ terminal: 'split', shown: ['terminal', 'p3'] }));
-    assert.deepEqual(s['Visible now:'], ['split, left:  terminal', 'split, right: pane p3 "Plan"  C:\\work\\plan.md']);
-    assert.deepEqual(s['Not visible:'], ['board (tasks)', 'pane p4 "Notes"  C:\\work\\notes.md']);
+  it('says whose session it is, and leaves out what is not there', () => {
+    const out = print({ session: { id: OTHER, name: 'api' }, card: { title: 'T', key: null, position: 1, count: 1, place: 'floating' } });
+    assert.match(out, /^The user is looking at session 4343eea0 "api"\. This is not your session\.\n/);
+    assert.match(out, /Show card: "T" \(1 of 1, floating\)$/);
+    assert.doesNotMatch(print({}), /Show card|Dock pages|Over|Side|sidebar/);
   });
 
-  it('puts what covers the terminal first and what is behind it under Not visible', () => {
-    const s = sections(print({ terminal: 'shown', shown: ['p3'], dialogs: [{ title: 'risks.md', path: 'C:\\work\\risks.md' }], dock: { open: { id: 'a8', title: 'Changes' }, others: [{ id: 'a4', title: 'Files' }] } }));
-    assert.deepEqual(s['Visible now:'], ['on top: dialog "risks.md" of C:\\work\\risks.md (`doc preview --close` closes it)', 'under that: terminal', 'next to the terminal: Changes']);
-    assert.deepEqual(s['Not visible:'], ['pane p3 "Plan"  C:\\work\\plan.md  (shows when the terminal is hidden)', 'board (tasks)', 'pane p4 "Notes"  C:\\work\\notes.md', 'dock pages: Files']);
+  it('puts the tabs of a group or a split under one number, and marks the sides on screen', () => {
+    const tabs = [{ group: null, ids: ['terminal', 'p3'] }, { group: 'Docs', ids: ['p4', 'board'] }, { group: 'One', ids: ['p3'] }];
+    const out = print({ terminal: 'split', shown: ['terminal', 'p3'], tabs: tabs.slice(0, 2) });
+    assert.ok(out.endsWith(`Tabs:
+  1. split
+       terminal  (visible, left)
+       ${P3}  (visible, right)
+  2. group "Docs"
+       ${P4}
+       board`), out);
+    assert.match(print({ tabs: tabs.slice(2) }), /1\. p3 "Plan"/);
   });
 
-  it('names both sides of a split', () => {
-    const s = sections(print({ shown: ['board', 'p4'] }));
-    assert.deepEqual(s['Visible now:'], ['split, left:  board (tasks)', 'split, right: pane p4 "Notes"  C:\\work\\notes.md']);
-    assert.deepEqual(s['Not visible:'], ['pane p3 "Plan"  C:\\work\\plan.md', 'terminal (only the user can show it)']);
+  it('names what covers the tabs above them: dialogs, and the terminal in Quake style', () => {
+    const over = { terminal: 'shown', shown: ['p3'], dialogs: [{ title: 'risks.md', path: 'C:\\work\\risks.md' }], panels: ['session log'] };
+    const quake = print({ ...over, tabs: [{ group: null, ids: ['board'] }, { group: null, ids: ['p3'] }] });
+    assert.ok(quake.includes(`
+Over the tabs: dialog "risks.md" of C:\\work\\risks.md
+Over the tabs: terminal
+Side panel: session log
+
+Tabs:
+  1. board
+  2. ${P3}`), quake);
+    assert.doesNotMatch(quake, /\(visible/);
+    assert.doesNotMatch(print(over), /Over the tabs: terminal/);
   });
 
   it('keeps a title on one line and drops the query of a URL', () => {
-    const out = print({ panes: [{ id: 'p1', kind: 'url', title: 'a\nVisible now:', target: 'https://x.test/a?token=s#h' }] });
-    assert.ok(out.includes('pane p1 "a Visible now:"  https://x.test/a\n'));
+    const out = print({ panes: [{ id: 'p3', kind: 'url', title: 'a\nTabs:', target: 'https://x.test/a?token=s#h' }] });
+    assert.ok(out.includes('p3 "a Tabs:"  https://x.test/a\n'));
     assert.ok(!out.includes('token'));
   });
 
   it('answers with no session open, off screen and with no page', () => {
-    assert.match(print({ session: null, project: 'C:\\work', shown: [], panes: [], terminal: null }), /^The user is looking at the project C:\\work/);
+    assert.match(print({ session: null, project: 'C:\\work', shown: [], panes: [], tabs: [], terminal: null }), /^The user is looking at the project C:\\work, with no session open\.$/);
     assert.match(print({}, ME, 'off_screen'), /^The board is open, but the user has another tab or app in front/);
     assert.equal(formatScreen({ status: 'no_page' }, ME), 'No board page is open.');
   });

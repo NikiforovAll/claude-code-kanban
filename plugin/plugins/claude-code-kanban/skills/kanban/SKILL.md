@@ -1,7 +1,7 @@
 ---
 name: kanban
 description: Kanban board CLI — open files or pages for the user, link a doc or PR, add a pane, open or pin a session, find a session's transcript, list tasks.
-argument-hint: '[screen|doc|pane|session|task|project|dispatch|terminal] <subcommand> [target]'
+argument-hint: '[screen|doc|pane|card|session|task|project|dispatch|terminal] <subcommand> [target]'
 ---
 
 # Kanban Skill
@@ -16,13 +16,14 @@ This session id is `${CLAUDE_SESSION_ID}`. `--session` defaults to it through `$
 |---|---|
 | `doc` | `link`, `unlink` a file or URL to the session · `list` its links · `preview` a file in a modal, or close it with --close |
 | `screen` | none: prints what the user sees on the board now |
-| `pane` | `add` URLs or local files as tabs · `show` one · `rename` · `rm` · `list` |
+| `pane` | `add` URLs or local files as tabs · `show` one, or the terminal · `rename` · `rm` · `list` |
+| `card` | show cards beside the terminal, not task cards: `show` one, docked or floating · `hide` · `rm` · `list` |
 | `session` | `map` the sidebar's tree, start here · `list` · `search <text>` · `open <id>` focuses it · `view <id>` stats and transcript path · `plan <id>` · `agents <id>` · `cost <id> [--agent <agent id>]` opens its costs · `pin <id>` · `group <id> <group>`, `ungroup <id>` in the sidebar |
 | `group` | `list` the sidebar groups, by name and id · `create <name>` · `rename <group> <name>` · `rm <group>` · `prune` the empty ones |
 | `task` | `list` for a session, a project or the whole board |
 | `project` | `list` |
 | `dispatch` | `start`, `resume`, `list`, `end` — run `/claude-code-kanban:dispatch` instead |
-| `addon` | `add`, `list`, `set`, `rm` a page on the dock rail — run `/claude-code-kanban:addon` instead |
+| `addon` | `show` or `hide` one in the terminal's dock · to `add`, `list`, `set` or `rm` one, run `/claude-code-kanban:addon` instead |
 | `terminal` | `list` every terminal in cck, read-only |
 
 ## Run a command
@@ -42,7 +43,7 @@ When the user asks to open or see files, run one `pane add --show` with all of t
 
 To show the user a page, a prototype or a collage of screenshots, write it as HTML and add that file as a pane. The board inlines its local stylesheets, scripts and images, so the file alone is enough.
 
-When the user points at something on the board ("close this", "that one"), run `screen` first. It names the session, panes and cards they see.
+When the user points at something on the board ("close this", "that one", "tab 3"), run `screen` first. It names the session, panes and cards they see, and each tab's number.
 
 ## Scratchpads
 

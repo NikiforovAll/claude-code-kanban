@@ -625,6 +625,125 @@ describe('CLI argument parsing', { concurrency: true }, () => {
     }
   });
 
+  describe('card and addon commands', () => {
+    const T1 = 'dddddddd-0000-0000-0000-000000000001';
+    const S1 = 'abcdef12-full';
+    const POSTS = [
+      { id: 'x1', title: 'Plan', key: 'plan', kind: 'markdown', file: null, claim: '/s/x1.md' },
+      { id: 'x2', title: 'Chart', key: null, kind: 'html', file: '/w/chart.html', claim: null },
+    ];
+
+    async function board(over = {}) {
+      const o = { terminals: [{ id: S1, terminalId: T1, mode: 'auto', name: 'mine' }], posts: POSTS, view: { status: 'shown', docked: true }, addons: { global: [{ id: 'a1', title: 'Changes', url: 'http://localhost:1/' }], session: [{ id: 'a2', title: 'Changed files', url: 'http://localhost:2/' }] }, ...over };
+      const sent = [];
+      const srv = http.createServer((req, res) => {
+        let raw = '';
+        req.on('data', (c) => { raw += c; });
+        req.on('end', () => {
+          res.setHeader('Content-Type', 'application/json');
+          const json = (v) => res.end(JSON.stringify(v));
+          if (req.method !== 'GET') sent.push([req.method, req.url, raw && JSON.parse(raw), req.headers['x-terminal-token']]);
+          if (req.method === 'DELETE') { res.statusCode = 204; return res.end(); }
+          if (req.method === 'POST') return json(o.view);
+          if (req.url.startsWith('/api/session/resolve')) return json({ id: S1 });
+          if (req.url === '/api/terminals?show=1') return json({ sessions: o.terminals });
+          if (req.url.endsWith('/show')) return json({ sessionId: S1, posts: o.posts });
+          if (req.url.startsWith('/api/addons')) return json(o.addons);
+          return json({ panes: [] });
+        });
+      });
+      await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+      const { port } = srv.address();
+      const dir = tempConfigDir({ port, pid: process.pid }, 'tok');
+      const run = (args, env = {}) => runCli(args, { CLAUDE_CONFIG_DIR: dir, PORT: String(port), CCK_TERMINAL_ID: T1, ...env });
+      return { run, sent, close: () => srv.close() };
+    }
+
+    it('acts on its own terminal by default, with the terminal token', async () => {
+      const b = await board();
+      try {
+        assert.match((await b.run(['card', 'list'])).stdout, /^# +TITLE +KEY +FILE\n1 +Plan +plan +\/s\/x1\.md\n2 +Chart +- +\/w\/chart\.html\n$/);
+        assert.equal((await b.run(['card', 'show', 'plan', '--dock'])).stdout, 'Showing card 1 of 2 "Plan" (plan), docked\n');
+        await b.run(['card', 'show', '2', '--float']);
+        await b.run(['card', 'show']);
+        assert.equal((await b.run(['card', 'hide'])).stdout, 'Card view closed. 2 cards stay.\n');
+        assert.equal((await b.run(['addon', 'show', 'a1'])).stdout, 'Showing add-on a1 "Changes"\n');
+        assert.equal((await b.run(['addon', 'show', 'FILES'])).code, 0);
+        assert.equal((await b.run(['addon', 'hide'])).code, 0);
+        const card = (rest) => ({ item: 'card', ...rest });
+        assert.deepEqual(b.sent.map((s) => s[2]), [
+          card({ action: 'show', id: 'x1', place: 'dock' }), card({ action: 'show', id: 'x2', place: 'float' }), card({ action: 'show' }), card({ action: 'hide' }),
+          { item: 'addon', action: 'show', id: 'a1' }, { item: 'addon', action: 'show', id: 'a2' }, { item: 'addon', action: 'hide' },
+        ]);
+        assert.ok(b.sent.every(([m, url, , token]) => m === 'POST' && url === `/api/terminals/${T1}/dock` && token === 'tok'));
+      } finally {
+        b.close();
+      }
+    });
+
+    it('rm finds every card first, and names what a wrong one has', async () => {
+      const b = await board();
+      try {
+        const bad = await b.run(['card', 'rm', '1', '9']);
+        assert.equal(bad.code, 1);
+        assert.match(bad.stderr, /No show card "9".*It has: 1 plan, 2 "Chart"/);
+        assert.deepEqual(b.sent, []);
+        assert.equal((await b.run(['card', 'rm', '1', 'plan', '2'])).code, 0);
+        assert.deepEqual(b.sent.map((s) => s[1].split('/').at(-1)), ['x1', 'x2']);
+        assert.equal((await b.run(['card', 'rm', '--all'])).stdout, 'Removed 2 cards\n');
+        assert.equal(b.sent.at(-1)[1], `/api/terminals/${T1}/show`);
+        const refused = await Promise.all([['rm'], ['rm', '1', '--all'], ['show', '1', '2'], ['show', '--dock', '--float'], ['hide', '1'], ['show', '--session']].map((a) => b.run(['card', ...a])));
+        assert.deepEqual(refused.map((r) => r.code), [1, 1, 1, 1, 1, 1]);
+        assert.equal(b.sent.length, 3);
+      } finally {
+        b.close();
+      }
+    });
+
+    it('says when the user does not see it, and when no page took it', async () => {
+      const saved = await board({ view: { status: 'saved', docked: true } });
+      const none = await board({ view: { status: 'no_page' } });
+      try {
+        const [show, page, hide] = await Promise.all([saved.run(['card', 'show', '1']), none.run(['card', 'show']), none.run(['card', 'hide'])]);
+        assert.match(show.stdout, /^Saved: card 1 of 2 "Plan" \(plan\) opens, docked, when the user goes to the terminal of session abcdef12\..*screen/);
+        for (const r of [page, hide]) assert.deepEqual([r.code, r.stdout, r.stderr], [1, '', 'note: no board page is open, so nothing changed\n']);
+      } finally {
+        saved.close();
+        none.close();
+      }
+    });
+
+    it('--session needs exactly one running terminal of the session', async () => {
+      const none = await board({ terminals: [{ id: S1, terminalId: 'z', mode: 'shell' }] });
+      const two = await board({ terminals: [{ id: S1, terminalId: T1, name: 'one' }, { id: 'other', terminalId: 'z', name: 'two', showSession: S1 }] });
+      const one = await board();
+      try {
+        const own = { CCK_TERMINAL_ID: '' };
+        const run = (b) => b.run(['card', 'show', '--session', 'abc'], own);
+        const [a, c, d, outside] = [await run(none), await run(two), await run(one), await one.run(['card', 'list'], own)];
+        assert.deepEqual([a.code, c.code, d.code, outside.code], [1, 1, 0, 1]);
+        assert.match(a.stderr, /no running terminal on this board.*`pane add`/);
+        assert.match(c.stderr, /in 2 terminals.*\n {2}abcdef12-full {2}one\n {2}other {2}two/);
+        assert.match(outside.stderr, /--session <id>.*`pane add`/);
+      } finally {
+        for (const b of [none, two, one]) b.close();
+      }
+    });
+
+    it('addon show lists several matches, and what the session has when none match', async () => {
+      const b = await board();
+      try {
+        const [several, none] = await Promise.all([b.run(['addon', 'show', 'chang']), b.run(['addon', 'show', 'nope'])]);
+        assert.deepEqual([several.code, none.code], [1, 1]);
+        assert.match(several.stderr, /matches 2 add-ons; use an id:\n {2}a1 {2}Changes .*\n {2}a2 {2}Changed files /);
+        assert.match(none.stderr, /No add-on matches "nope" in session abcdef12\. It has: a1 Changes, a2 Changed files/);
+        assert.deepEqual(b.sent, []);
+      } finally {
+        b.close();
+      }
+    });
+  });
+
   it('addon add --run on a session sends run and cwd with the terminal token, and --manifest --session makes a session entry', async () => {
     const seen = [];
     const srv = http.createServer((req, res) => {

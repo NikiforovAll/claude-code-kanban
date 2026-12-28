@@ -26,6 +26,8 @@ The header shows the title of the card on screen, the topic that Claude gave it,
 
 Under the header, one tick stands for each post. Click a tick to go to that post. A dot on a tick means that Claude changed the post since you last saw it.
 
+You can also ask Claude to open, dock, close or remove a card, such as "put it on the side" or "close the card". It runs the [`card`](/claude-code-kanban/reference/cli/#card) commands.
+
 Drag the card's edge to resize it. The text grows with the card's width.
 
 <Shot themed="14-show-callstack" alt="An expanded show card that fills the terminal with a call stack" />
@@ -61,6 +63,8 @@ Under Claude Code Hub, the app launcher (<kbd>Ctrl+Alt+A</kbd>) lists the global
 To dock a web page that is already a pane, right-click its tab and click **Dock beside the terminal**. It stays a pane of the session.
 
 A rail appears at the right edge of the terminal, with one icon for the card and one for each add-on. Click an icon to put it in the dock. Click the icon on screen to hide the dock and give the terminal its width back. Drag an add-on icon up or down to reorder the rail for this session; the card icon stays first. <kbd>Alt+↑</kbd> and <kbd>Alt+↓</kbd> move to the previous or next icon while the terminal or the card has focus, and focus goes to the card or the add-on's header, so <kbd>Alt+Enter</kbd> expands it next. When Claude posts a card while an add-on is open, a dot shows on the card's icon.
+
+Ask Claude to open or close an add-on, and it runs [`addon show`](/claude-code-kanban/reference/cli/#addon-show) or `addon hide`.
 
 The add-on's header has these buttons:
 

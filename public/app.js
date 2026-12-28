@@ -12408,6 +12408,10 @@ function setupEventSource() {
         handlePaneShowEvent(data);
       }
 
+      if (data.type === 'dock:view') {
+        answerPageQuery(data.id, handleDockView(data));
+      }
+
       if (data.type === 'screen:query') {
         answerPageQuery(data.id, screenSnapshot());
       }
@@ -20829,6 +20833,7 @@ const showState = {
   frameY: 0,
   frameFocused: false,
   listSeq: 0,
+  listDone: 0,
   bodySeq: 0,
   lookup: null,
   review: null,
@@ -21009,6 +21014,7 @@ async function loadShowPosts(tid, { shownId = showState.posts[showState.idx]?.id
   const seq = ++showState.listSeq;
   const data = await getJson(apiPath`/api/terminals/${tid}/show`, null, { cache: 'no-store' });
   if (seq !== showState.listSeq || tid !== showState.terminalId) return false;
+  showState.listDone = seq;
   showState.loading = false;
   showState.sessionId = data?.sessionId ?? null;
   showState.posts = Array.isArray(data?.posts) ? data.posts : [];
@@ -21540,12 +21546,11 @@ function dockOnScreen(active = dockActivePane()) {
   return active ? active.id : dockShowOn(active) ? 'show' : null;
 }
 
-function setDockAddon(id) {
-  const tid = showState.terminalId;
+function setDockAddon(id, tid = showState.terminalId, view = showState) {
   if (!tid || (dockAddons[tid] ?? null) === id) return;
   if (id) {
     dockAddons[tid] = id;
-    showState.closed = true;
+    view.closed = true;
   } else delete dockAddons[tid];
   store.writeJson(DOCK_ADDON_KEY, dockAddons);
 }
@@ -21810,17 +21815,77 @@ function focusDockHead() {
   document.querySelector('#dock-addon .dock-addon-head')?.focus();
 }
 
+function openShowCard(tid = showState.terminalId, view = showState) {
+  setDockAddon(null, tid, view);
+  Object.assign(view, { closed: false, collapsed: false });
+}
+
+function closeDockAddon(tid = showState.terminalId, view = showState) {
+  setDockAddon(null, tid, view);
+  if (view.docked) view.closed = true;
+}
+
+// `card show|hide` and `addon show|hide`. The rail and the card's buttons toggle; this sets, for a
+// terminal on screen or not, so a repeat changes nothing.
+function handleDockView({ terminalId: tid, item, action, target, place }) {
+  const live = tid === showState.terminalId;
+  const view = live ? showState : { ...(showViews[tid] || { collapsed: true }) };
+  const show = action === 'show';
+  const before = live && { on: dockOnScreen(), post: showState.rendered?.id, focused: dockItemHasFocus() };
+  if (item === 'addon') {
+    if (show) setDockAddon(target, tid, view);
+    else if (live ? dockActivePane() : dockAddons[tid]) closeDockAddon(tid, view);
+  } else if (show) {
+    openShowCard(tid, view);
+    if (place) view.docked = place === 'dock';
+  } else view.closed = true;
+  const post = item === 'card' ? target : undefined;
+  setShowView(tid, view, post);
+  if (live) drawDockView(tid, item, post, before);
+  return { onScreen: isOnScreen(), shown: live, post: showViews[tid].post, docked: !!view.docked };
+}
+
+function drawDockView(tid, item, post, before) {
+  const draw = () => {
+    renderShow();
+    if (before.focused) moveDockFocus(before);
+  };
+  const at = showState.posts.findIndex((p) => p.id === post);
+  const missing = !!post && at < 0;
+  if (at >= 0) showState.idx = at;
+  // The old card would show for a moment while the list that holds the new one loads.
+  if (!missing || !showState.posts.length) draw();
+  // A list still on its way would put its own post on screen, or open a card just closed.
+  const overtakes = showState.listSeq !== showState.listDone && (post || showState.closed);
+  if (item === 'card' && (missing || overtakes))
+    loadShowPosts(tid, { shownId: post ?? showViews[tid]?.post }).then((ok) => ok && draw());
+}
+
+function dockItemHasFocus() {
+  if (!isOnScreen() || !document.hasFocus()) return false;
+  // A click in an add-on's page is in another process, and Chrome leaves activeElement on the terminal's frame.
+  if (dockActivePane() && terminalCovers() && terminalPaneFocused()) return true;
+  const el = document.activeElement;
+  return isDockFocused() || isShowCardFocused() || (el?.tagName !== 'IFRAME' && !!el?.closest('#show-card'));
+}
+
+// Focus stays in the card when another post takes its place, else what had it is gone.
+function moveDockFocus({ on, post }) {
+  const now = dockOnScreen();
+  if (now !== on) focusTerminalPane();
+  else if (now === 'show' && showState.rendered?.id !== post) focusShowBody();
+}
+
 // Show and each add-on take the dock in turn; the one on screen hides it.
 function dockRailCommand(id) {
   const active = dockActivePane();
   if (id === 'show') {
-    const showOn = dockShowOn(active);
-    setDockAddon(null);
-    if (showOn) showState.closed = true;
-    else Object.assign(showState, { closed: false, collapsed: false });
+    if (dockShowOn(active)) {
+      setDockAddon(null);
+      showState.closed = true;
+    } else openShowCard();
   } else if (active?.id === id) {
-    setDockAddon(null);
-    if (showState.docked) showState.closed = true;
+    closeDockAddon();
   } else setDockAddon(id);
   renderShow();
 }
@@ -21983,8 +22048,39 @@ async function revealPane(sid, onScreen, { focus = true } = {}) {
   if (focus && sid === paneSessionId()) focusActivePane();
 }
 
+// `pane show terminal`. The server has checked that it runs, so nothing here starts one.
+function handleTerminalShowEvent(sid, { beside, alone }) {
+  const show = () => {
+    if (beside && hasTerminalTab()) return pairBeside(sid, beside, 'terminal');
+    if (alone) unsplitTab(sid, 'terminal');
+    setTerminalMode(sid, true);
+    notePairFocus(sid, 'terminal');
+  };
+  if (sid === paneSessionId()) {
+    show();
+    syncTerminal();
+    return;
+  }
+  if (!beside && !alone) show();
+  offerTab(sid, `The terminal of ${sessionCardOf(sid).name}`, beside || alone, () => {
+    show();
+    openSession(sid);
+  });
+}
+
+function offerTab(sid, name, needsLayout, open) {
+  showToast(`${name} is ready to view`, 'success', {
+    label: 'Open',
+    onClick: async () => {
+      if (needsLayout) await fetchPaneLayout(sid);
+      open();
+    },
+  });
+}
+
 // `pane show` and `pane add --show`. Another session on screen stays there and gets a toast.
 function handlePaneShowEvent({ sessionId: sid, paneId, title, beside, alone }) {
+  if (paneId === 'terminal') return handleTerminalShowEvent(sid, { beside, alone });
   const typing = terminalPaneFocused();
   if (sid === paneSessionId() && placeTab(sid, paneId, { beside, alone })) {
     if (terminalCovers()) hideTerminal();
@@ -21999,13 +22095,9 @@ function handlePaneShowEvent({ sessionId: sid, paneId, title, beside, alone }) {
   // An agent's pane takes no focus, except from the terminal that it covers.
   if (sid === paneSessionId()) revealPane(sid, true, { focus: typing });
   else if (paneId !== 'board') {
-    showToast(`${title} is ready to view`, 'success', {
-      label: 'Open',
-      onClick: async () => {
-        if (beside || alone) await fetchPaneLayout(sid);
-        placeTab(sid, paneId, { beside, alone });
-        revealPane(sid, false);
-      },
+    offerTab(sid, title, beside || alone, () => {
+      placeTab(sid, paneId, { beside, alone });
+      revealPane(sid, false);
     });
   }
 }
@@ -22016,7 +22108,6 @@ function screenSnapshot() {
   const terminal = wantsTerminal();
   const split = sid ? getPaneSplit(sid) : null;
   const dockId = terminal ? dockOnScreen() : null;
-  const dock = terminal ? dockItems().map(({ id, title }) => ({ id, title })) : [];
   const task = detailPanel.classList.contains('visible') && currentTasks.find((t) => t.id === selectedTaskId);
   return {
     onScreen: isOnScreen(),
@@ -22026,16 +22117,29 @@ function screenSnapshot() {
     terminal: terminal ? (terminalCovers() ? 'shown' : 'split') : sid && terminalAvailable() ? 'hidden' : null,
     shown: split ? [split.l, split.r] : sid ? [getActivePaneId(sid)] : [],
     panes: sid ? paneLayout(sid).panes.map(({ id, kind, title, target }) => ({ id, kind, title, target })) : [],
-    dock: {
-      open: dockId === 'show' ? { id: 'show', title: 'show card' } : dock.find((d) => d.id === dockId) || null,
-      others: dock.filter((d) => d.id !== dockId),
-    },
+    // In the order of Ctrl+Alt+<number>.
+    tabs: sid
+      ? paneStripStops(sid).map(({ group, items }) => ({
+          group: group ? group.name || '' : null,
+          ids: items.flatMap((it) => it.ids),
+        }))
+      : [],
+    card: terminal ? showCardSnapshot(dockId === 'show') : null,
+    dock: terminal ? dockItems().map(({ id, title }) => ({ id, title, open: id === dockId })) : [],
     dialogs: visibleDialogs(),
     drawer: !shellDrawerEl().hidden,
     ask: terminal && isAskOnScreen(),
     panels: [task && `task #${task.id} ${task.subject}`, messagePanelOpen && 'session log'].filter(Boolean),
     sidebar: sidebarCardsInView(),
   };
+}
+
+function showCardSnapshot(open) {
+  const { posts, idx, collapsed, docked } = showState;
+  const p = posts[idx];
+  if (!p) return null;
+  const place = !open ? 'closed' : collapsed ? 'collapsed' : docked ? 'docked' : 'floating';
+  return { title: p.title, key: p.key, position: idx + 1, count: posts.length, place };
 }
 
 function visibleDialogs() {

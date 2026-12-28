@@ -38,7 +38,7 @@ describe('terminal style config', () => {
 });
 
 const CONSTS = ['splitSideOf', 'otherSide', 'pairOf', 'withoutTabs', 'isFixedTab', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems', 'unsplitTab', 'boardPlaceIn'];
-const FNS = ['paneTabIds', 'getPanePairs', 'getPaneGroups', 'groupOfTabs', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'dropTerminalPair', 'dropTerminalPairs', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'notePairFocus', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'pairBeside', 'placeTab', 'noteTabShown', 'leaveTab', 'handlePaneShowEvent', 'revealPane', 'updatePaneGroup', 'togglePaneGroup', 'insertNear', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'paneDropAction', 'saveFixedTabPlaces', 'wantsTerminal', 'wantsTerminalFor'];
+const FNS = ['paneTabIds', 'getPanePairs', 'getPaneGroups', 'groupOfTabs', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'dropTerminalPair', 'dropTerminalPairs', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'notePairFocus', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'pairBeside', 'placeTab', 'noteTabShown', 'leaveTab', 'handlePaneShowEvent', 'handleTerminalShowEvent', 'offerTab', 'revealPane', 'updatePaneGroup', 'togglePaneGroup', 'insertNear', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'paneDropAction', 'saveFixedTabPlaces', 'wantsTerminal', 'wantsTerminalFor'];
 
 function board({ tab = true, panes = ['p1', 'p2'], place = 0, boardPlace = 0, running = true, available = true, mode = false, active, pairs = [], groups = [], forwards = false } = {}) {
   const modes = new Set(mode ? ['s'] : []);
@@ -291,6 +291,38 @@ describe('a split with the terminal', () => {
     const b = board({ running: false });
     b.handlePaneShowEvent({ sessionId: 's', paneId: 'p1', beside: 'terminal' });
     assert.deepEqual([b.now(), b.wantsTerminal()], [{ tab: 'p1', shown: ['p1'] }, false]);
+  });
+
+  it('shows the terminal for an agent in both styles, with no change on a repeat and no focus', () => {
+    for (const tab of [true, false]) {
+      const b = board({ tab, active: 'p1' });
+      for (let i = 0; i < 2; i++) {
+        b.handlePaneShowEvent({ sessionId: 's', paneId: 'terminal' });
+        assert.deepEqual([b.now().shown, b.wantsTerminal(), b.lastPaneId('s')], [['terminal'], true, 'p1']);
+      }
+      assert.deepEqual([...b.log], []);
+    }
+  });
+
+  it('puts the terminal beside a tab, takes it out again, and in Quake style shows it alone', () => {
+    const b = board({ active: 'p1' });
+    for (let i = 0; i < 2; i++) {
+      b.handlePaneShowEvent({ sessionId: 's', paneId: 'terminal', beside: 'p2' });
+      assert.deepEqual(b.now().shown, ['terminal', 'p2']);
+    }
+    b.handlePaneShowEvent({ sessionId: 's', paneId: 'terminal', alone: true });
+    assert.deepEqual([b.now(), b.items()], [{ tab: 'terminal', shown: ['terminal'] }, ['terminal', 'board', 'p1', 'p2']]);
+    const quake = board({ tab: false });
+    quake.handlePaneShowEvent({ sessionId: 's', paneId: 'terminal', beside: 'p2' });
+    assert.deepEqual(quake.now().shown, ['terminal']);
+  });
+
+  it('offers the terminal of another session in a toast', () => {
+    const b = board();
+    const toasts = [];
+    Object.assign(b, { sessionCardOf: () => ({ name: 'api' }), showToast: (text) => toasts.push(text) });
+    b.handlePaneShowEvent({ sessionId: 'x', paneId: 'terminal' });
+    assert.deepEqual([toasts, [...b.modes]], [['The terminal of api is ready to view'], ['x']]);
   });
 
   it('in Quake style shows the pane alone beside the terminal, and splits it with a pane', () => {

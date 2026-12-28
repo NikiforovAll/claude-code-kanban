@@ -177,24 +177,28 @@ Without `--force`, a preview with unsent comments stays open. The command says s
 claude-code-kanban screen [--json]
 ```
 
-Prints what the board shows now, so an agent can act on "close this" or "open that one": the open session, the dialogs, terminal, panes and dock page on screen, the panes that are not on screen, and the session cards in view in the sidebar.
+Prints what the board shows now, so an agent can act on "close this" or "open tab 3": the open session, what covers the tabs, the session's tabs, the show card, the dock pages, and the session cards in view in the sidebar.
 
 ```text
-The user is looking at session 4343eea0 "api-worker". This is not your session: add --session 4343eea0 to pane commands.
+The user is looking at session 4343eea0 "api-worker". This is not your session.
 
-Visible now:
-  on top: dialog "risks.md" of C:\work\risks.md (`doc preview --close` closes it)
-  under that: terminal
+Over the tabs: dialog "risks.md" of C:\work\risks.md
 
-Not visible:
-  pane p3 "Plan"  C:\work\plan.md  (shows when the terminal is hidden)
-  board (tasks)
-  pane p4 "Notes"  C:\work\notes.md
+Tabs:
+  1. terminal  (visible)
+  2. board
+  3. group "Docs"
+       p3 "Plan"  C:\work\plan.md
+       p4 "Notes"  C:\work\notes.md
+Show card: "Release plan" (release-plan, 1 of 2, docked)
+Dock pages: Changes, Files
 
 Sessions in the sidebar, top to bottom:
   1. 925590ef  spec-review
   2. 4343eea0  api-worker  (open)
 ```
+
+The number of a tab is the one that <kbd>Ctrl+Alt+1</kbd> to <kbd>Ctrl+Alt+9</kbd> use, so a group or a split has one number and lists its tabs under it. `(visible)` marks the tab on screen, and `(visible, left)` and `(visible, right)` the sides of a split. In Quake style the terminal is not a tab: when it covers the tabs, the output says so above them. The show card and the dock pages are listed only while the terminal is on screen.
 
 The command asks the open board pages and stores nothing. With several windows it takes the one on screen that had focus last. When the board is behind another tab or app, it says so and prints what the user sees when they return. When no page is open or none answers, it says so and exits with 1. It does not report text, selection or scroll position. `--json` prints `{status, screen}`, where `status` is `ok`, `off_screen`, `no_page` or `no_answer`.
 
@@ -217,14 +221,14 @@ A site whose headers refuse framing (`X-Frame-Options` or CSP `frame-ancestors`)
 ### pane show
 
 ```bash
-claude-code-kanban pane show <pane|board> [--beside <tab> | --alone] [--session <id>]
+claude-code-kanban pane show <pane|board|terminal> [--beside <tab> | --alone] [--session <id>]
 ```
 
-Switches the board to a pane of the session, or back to the board with `board`. If the terminal covers the pane, the board leaves the terminal. If another session is on screen, the board stays there and shows a toast with an **Open** button.
+Switches the board to a pane of the session, back to the board with `board`, or to the session's terminal with `terminal`. `terminal` works in both [Terminal styles](/claude-code-kanban/guides/panes/#terminal-tab), and fails when the session has no running terminal. If the terminal covers the pane, the board leaves the terminal. If another session is on screen, the board stays there and shows a toast with an **Open** button.
 
 `--beside` shows the pane in a [split](/claude-code-kanban/guides/panes/#split-view) with `terminal`, `board` or another pane. A pane that is in a split already moves to the new one. When the other tab is the selected one, it stays selected, so you can go on typing in the terminal. `--alone` ends the split the pane is in and shows only the pane.
 
-The terminal can be in a split only in the **Tab** [style](/claude-code-kanban/guides/panes/#terminal-tab). In Quake style the pane shows alone, and the command prints a warning that says how to change the style.
+The terminal can be in a split only in the **Tab** [style](/claude-code-kanban/guides/panes/#terminal-tab). In Quake style the pane or the terminal shows alone, and the command prints a warning that says how to change the style.
 
 ### pane rename
 
@@ -249,6 +253,46 @@ claude-code-kanban pane list [--session <id>] [--json]
 ```
 
 Lists the session's panes in tab order as a table of id, kind, title and target. `--json` prints `{rev, panes: [{id, kind, target, title, addedAt}], updatedAt}`.
+
+## card
+
+Controls the [show cards](/claude-code-kanban/guides/show-cards-use/) of an embedded terminal. Claude posts a card with its `show` tool; these commands open, dock, close and remove it. They act on the terminal they run in, or with `--session <id>` on the running terminal of that session.
+
+A card is given by its key or by its number from `card list`. No command takes the keyboard focus.
+
+### card list
+
+```bash
+claude-code-kanban card list [--session <id>] [--json]
+```
+
+Lists the cards as a table of number, title, key and file. `--json` prints `{terminalId, sessionId, cards}`.
+
+### card show
+
+```bash
+claude-code-kanban card show [<card>] [--dock | --float] [--session <id>]
+```
+
+Opens a card, by default the last one shown. `--dock` puts it beside the terminal and `--float` over it. With neither, it opens the way you left it. A card takes the place of an add-on in the dock.
+
+When the terminal is not on screen, the command prints `Saved: …` and the card opens when you go there. When no board page is open, nothing changes and the command says so.
+
+### card hide
+
+```bash
+claude-code-kanban card hide [--session <id>]
+```
+
+Closes the card view. The cards stay.
+
+### card rm
+
+```bash
+claude-code-kanban card rm <card>... | --all [--session <id>]
+```
+
+Removes the cards, and closes the panes opened from them. A file that Claude passed to the `show` tool stays.
 
 ## addon
 
@@ -283,6 +327,22 @@ claude-code-kanban addon set <id> <k=v> ... [--session <id>]
 ```
 
 Sets a param of an add-on for this session only. `k=` with no value goes back to the add-on's own value.
+
+### addon show
+
+```bash
+claude-code-kanban addon show <addon> [--session <id>]
+```
+
+Opens an add-on in the dock, as a click on its rail icon does, and starts its server when it has a `--run` command and does not answer. `<addon>` is its id or its title; a part of the title is enough when it matches one add-on. It covers a docked card, and [`card show --dock`](#card-show) brings the card back.
+
+### addon hide
+
+```bash
+claude-code-kanban addon hide [--session <id>]
+```
+
+Closes the add-on in the dock. It stays on the rail. Both commands act on a terminal as the [card](#card) commands do.
 
 ### addon rm
 

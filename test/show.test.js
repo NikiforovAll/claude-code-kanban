@@ -15,7 +15,7 @@ const UNKNOWN = 'aaaaaaaa-0000-0000-0000-000000000009';
 
 function board(root, saved = {}) {
   const events = [];
-  const state = { saves: 0, map: saved, removed: [] };
+  const state = { saves: 0, map: saved, removed: [], asked: [] };
   const store = createShowStore({
     load: () => state.map,
     onChange: () => { state.saves++; state.map = store.prune(() => true); },
@@ -37,6 +37,8 @@ function board(root, saved = {}) {
     },
     broadcast: (e) => events.push(e),
     onRemoved: (sessionId, paths) => state.removed.push({ sessionId, paths }),
+    hasDockItem: (_terminalId, id) => id === 'a1',
+    askPages: async (event) => { state.asked.push(event); return { status: 'shown' }; },
   });
   return { app, store, events, state };
 }
@@ -282,6 +284,52 @@ describe('show routes', () => {
     assert.ok(fs.existsSync(showDir(A)));
     assert.deepEqual(b.events.at(-1), { type: 'show:cleared', terminalId: TERMINAL, sessionId: B });
     assert.deepEqual((await api.call('GET', showUrl())).body, { sessionId: B, posts: [] });
+  });
+});
+
+describe('dock route', () => {
+  let root;
+  let b;
+  let api;
+  const dock = (body, token, terminalId = TERMINAL) => api.call('POST', `/api/terminals/${terminalId}/dock`, body, token);
+
+  before(async () => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'cck-dock-'));
+    b = board(root);
+    api = await listen(b.app);
+  });
+
+  after(() => {
+    api.server.close();
+    b.store.prune(() => false);
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('asks the pages only for a card and an add-on that exist', async () => {
+    assert.deepEqual(await dock({ item: 'card', action: 'show' }), { status: 404, body: { error: 'no show cards' } });
+    const { body: post } = await api.call('POST', showUrl(), { sessionId: A, title: 'Plan', key: 'plan' });
+    assert.equal((await dock({ item: 'card', action: 'show', id: UNKNOWN })).status, 404);
+    assert.equal((await dock({ item: 'addon', action: 'show', id: 'a9' })).status, 404);
+    assert.deepEqual(b.state.asked, []);
+    assert.deepEqual(await dock({ item: 'card', action: 'show', id: post.id, place: 'dock' }), { status: 200, body: { status: 'shown' } });
+    await dock({ item: 'card', action: 'hide' });
+    await dock({ item: 'addon', action: 'show', id: 'a1' });
+    const event = { type: 'dock:view', terminalId: TERMINAL };
+    assert.deepEqual(JSON.parse(JSON.stringify(b.state.asked)), [
+      { ...event, item: 'card', action: 'show', target: post.id, place: 'dock' },
+      { ...event, item: 'card', action: 'hide' },
+      { ...event, item: 'addon', action: 'show', target: 'a1' },
+    ]);
+  });
+
+  it('needs the token and a live terminal, and refuses a bad body', async () => {
+    assert.equal((await dock({ item: 'card', action: 'hide' }, 'bad')).status, 401);
+    assert.equal((await dock({ item: 'card', action: 'hide' }, TOKEN, OTHER_TERMINAL)).status, 404);
+    for (const bad of [
+      {}, { item: 'pane', action: 'show' }, { item: 'card', action: 'toggle' }, { item: 'card', action: 'hide', id: 'x' },
+      { item: 'card', action: 'show', id: 3 }, { item: 'card', action: 'show', place: 'left' }, { item: 'card', action: 'hide', place: 'dock' },
+      { item: 'addon', action: 'show' }, { item: 'addon', action: 'show', id: 'a1', place: 'dock' },
+    ]) assert.equal((await dock(bad)).status, 400, JSON.stringify(bad));
   });
 });
 

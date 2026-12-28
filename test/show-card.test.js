@@ -6,8 +6,10 @@ const vm = require('node:vm');
 
 const app = readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
 
+const fnSource = (name) => new RegExp(`^(?:async )?function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(app)[0];
+
 function appFunction(name, globals = {}) {
-  const src = new RegExp(`^(?:async )?function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(app)[0];
+  const src = fnSource(name);
   const context = vm.createContext(globals);
   vm.runInContext(src, context);
   return context[name];
@@ -546,4 +548,121 @@ describe('show chart palette', () => {
       for (const [theme, s] of surfaces[mode]) assert.ok(contrast(ramp[mode][0], s) >= 2, theme);
     });
   }
+});
+
+describe('card and addon commands on the page', () => {
+  const POSTS = [{ id: 'p1' }, { id: 'p2' }];
+  const FNS = ['setShowView', 'saveShowView', 'loadShowPosts', 'onShowPosted', 'resetShowPosts', 'dockShowOn', 'dockOnScreen', 'setDockAddon', 'openShowCard', 'closeDockAddon', 'handleDockView', 'drawDockView', 'moveDockFocus'];
+
+  function page({ live = true, view = { collapsed: true }, addon, focused = false, posts = POSTS, loading = false } = {}) {
+    const lists = [];
+    const ctx = {
+      SHOW_VIEW_FLAGS: appConst('SHOW_VIEW_FLAGS'), SHOW_VIEW_KEY: 'v', DOCK_ADDON_KEY: 'a', log: [], renders: 0, lists,
+      store: { writeJson() {} },
+      showViews: live ? {} : { t1: { ...view } },
+      dockAddons: addon ? { t1: addon } : {},
+      showState: { terminalId: live ? 't1' : 't2', sessionId: 's', posts: loading ? [] : [...posts], idx: 0, closed: false, collapsed: false, docked: false, expanded: false, ...(live && view), loading, listSeq: loading ? 1 : 0, listDone: 0, marked: new Set(), rendered: null },
+      apiPath: () => '',
+      getJson: () => new Promise((resolve) => lists.push((p) => resolve({ sessionId: 's', posts: p }))),
+      isOnScreen: () => true,
+      dockItemHasFocus: () => focused,
+      dockActivePane: () => (ctx.dockAddons[ctx.showState.terminalId] ? { id: ctx.dockAddons[ctx.showState.terminalId] } : null),
+      renderShow: () => {
+        ctx.renders++;
+        ctx.saveShowView();
+        const p = ctx.showState.posts[ctx.showState.idx];
+        ctx.showState.rendered = p && !ctx.showState.closed ? { id: p.id } : null;
+      },
+      focusTerminalPane: () => ctx.log.push('terminal'),
+      focusShowBody: () => ctx.log.push('card'),
+    };
+    vm.createContext(ctx);
+    for (const f of FNS) vm.runInContext(fnSource(f), ctx);
+    if (live && !loading) ctx.renderShow();
+    ctx.renders = 0;
+    ctx.run = (item, action, target, place) => JSON.parse(JSON.stringify(ctx.handleDockView({ terminalId: 't1', item, action, target, place })));
+    ctx.flags = () => ['closed', 'collapsed', 'docked'].filter((f) => ctx.showState[f]);
+    ctx.card = () => ctx.showState.posts[ctx.showState.idx]?.id;
+    ctx.saved = () => ({ ...ctx.showViews.t1 });
+    ctx.answer = async (p) => {
+      lists.shift()(p);
+      await new Promise((r) => setImmediate(r));
+    };
+    return ctx;
+  }
+
+  it('docks, floats and closes, and a repeat changes nothing', () => {
+    const p = page();
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual(p.run('card', 'show', 'p2', 'dock'), { onScreen: true, shown: true, post: 'p2', docked: true });
+      assert.deepEqual([p.flags(), p.card()], [['docked'], 'p2']);
+    }
+    p.run('card', 'show');
+    assert.deepEqual([p.flags(), p.card()], [['docked'], 'p2']);
+    for (let i = 0; i < 2; i++) assert.deepEqual([p.run('card', 'show', undefined, 'float').docked, p.flags()], [false, []]);
+    for (let i = 0; i < 2; i++) assert.deepEqual([p.run('card', 'hide').shown, p.flags()], [true, ['closed']]);
+    assert.equal(p.renders, 7);
+    assert.equal(p.lists.length, 0);
+  });
+
+  it('only saves for a terminal that is not on screen', () => {
+    const p = page({ live: false, view: { docked: true, closed: true, post: 'p1' }, addon: 'a1' });
+    assert.deepEqual(p.run('card', 'show', 'p2'), { onScreen: true, shown: false, post: 'p2', docked: true });
+    assert.deepEqual([p.saved(), p.dockAddons, p.renders], [{ docked: true, post: 'p2' }, {}, 0]);
+    p.run('addon', 'show', 'a1');
+    assert.deepEqual([p.saved(), { ...p.dockAddons }], [{ closed: true, docked: true, post: 'p2' }, { t1: 'a1' }]);
+    p.run('addon', 'hide');
+    assert.deepEqual([p.saved(), { ...p.dockAddons }], [{ closed: true, docked: true, post: 'p2' }, {}]);
+  });
+
+  it('asks once more for a card that its list lacks, with one redraw', async () => {
+    const p = page({ view: {} });
+    p.run('card', 'show', 'p3', 'dock');
+    assert.deepEqual([p.renders, p.saved()], [0, { docked: true, post: 'p3' }]);
+    await p.answer([...POSTS, { id: 'p3' }]);
+    assert.deepEqual([p.card(), p.flags(), p.renders], ['p3', ['docked'], 1]);
+  });
+
+  it('ends on the wanted card when the first list is still on its way', async () => {
+    const p = page({ loading: true });
+    p.run('card', 'show', 'p1', 'dock');
+    assert.deepEqual([p.showState.loading, p.flags()], [true, ['docked']]);
+    await p.answer(POSTS);
+    assert.deepEqual([p.card(), p.flags(), p.showState.loading], ['p1', ['docked'], false]);
+  });
+
+  it('is not undone by a post whose list comes later', async () => {
+    const p = page({ view: {} });
+    const posted = p.onShowPosted({ terminalId: 't1', sessionId: 's', id: 'p3' });
+    p.run('card', 'hide');
+    await p.answer([...POSTS, { id: 'p3' }]);
+    await p.answer([...POSTS, { id: 'p3' }]);
+    await posted;
+    assert.deepEqual([p.flags(), p.showState.posts.length], [['closed'], 3]);
+  });
+
+  it('puts an add-on over a docked card, and closes it as the rail does', () => {
+    const p = page({ view: { docked: true } });
+    for (let i = 0; i < 2; i++) p.run('addon', 'show', 'a1');
+    assert.deepEqual([{ ...p.dockAddons }, p.flags()], [{ t1: 'a1' }, ['closed', 'docked']]);
+    p.run('addon', 'hide');
+    assert.deepEqual([{ ...p.dockAddons }, p.flags()], [{}, ['closed', 'docked']]);
+    p.run('card', 'show');
+    p.run('addon', 'hide');
+    assert.deepEqual(p.flags(), ['docked']);
+  });
+
+  it('gives the focus to the terminal when what had it goes, and else leaves it', () => {
+    const p = page({ view: {}, focused: true });
+    p.run('card', 'show', 'p1', 'dock');
+    assert.deepEqual(p.log, []);
+    p.run('card', 'show', 'p2');
+    assert.deepEqual(p.log, ['card']);
+    p.run('card', 'hide');
+    assert.deepEqual(p.log, ['card', 'terminal']);
+    const idle = page({ view: {} });
+    idle.run('card', 'show', 'p2', 'dock');
+    idle.run('card', 'hide');
+    assert.deepEqual(idle.log, []);
+  });
 });
