@@ -13768,6 +13768,7 @@ function renderFilterState() {
 // of the open session. Session zen nests inside group or project zen: leaving it shows the scope,
 // and the key on the scope's own header leaves the scope. `all` leaves every level at once.
 function toggleZenMode({ all = false } = {}) {
+  if (!all && sidebarHidden()) return revealZen();
   if (zenMode) return applyZen(false, all ? null : zenGroup, all ? null : zenProject);
   const el = focusZone === 'sidebar' && sessionsList.querySelector('.kb-selected');
   const sel = el && sgDragPayload(el);
@@ -13779,6 +13780,12 @@ function toggleZenMode({ all = false } = {}) {
   const group = sel?.kind === 'group' ? sgGroupById(sel.ref)?.id || null : null;
   const project = sel?.kind === 'project' ? sel.ref : null;
   applyZen(!group && !project, group, project);
+}
+
+// Leaving zen in a hidden sidebar would open the full list, so there the key only shows zen.
+function revealZen() {
+  if (!zenMode && !zenGroup && !zenProject) applyZen(true, null, null);
+  leaveTerminalPane();
 }
 
 function applyZen(mode, group, project) {

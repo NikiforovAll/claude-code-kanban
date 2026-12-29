@@ -250,9 +250,16 @@ describe('nested zen', () => {
       },
       sessions: [{ id: 'in' }, { id: 'out' }],
       inZenScope: (s) => s.id === 'in',
+      hidden: false,
+      reveals: 0,
+      sidebarHidden: () => ctx.hidden,
+      leaveTerminalPane() {
+        ctx.reveals++;
+        ctx.hidden = false;
+      },
       ...state,
     });
-    vm.runInContext(['toggleZenMode', 'applyZen', 'setZenScope', 'leaveZenScopeFor'].map(fn).join('\n'), ctx);
+    vm.runInContext(['toggleZenMode', 'revealZen', 'applyZen', 'setZenScope', 'leaveZenScopeFor'].map(fn).join('\n'), ctx);
     return ctx;
   };
   const is = (ctx, zenMode, zenGroup = null, zenProject = null) =>
@@ -302,6 +309,32 @@ describe('nested zen', () => {
     assert.equal(ctx.fetches, 1);
     ctx.toggleZenMode({ all: true });
     is(ctx, true);
+  });
+
+  it('shows a hidden sidebar in zen, and leaves zen on the next press', () => {
+    const ctx = make({ hidden: true, focusZone: 'board' });
+    ctx.toggleZenMode();
+    is(ctx, true);
+    assert.equal(ctx.reveals, 1);
+    ctx.toggleZenMode();
+    is(ctx, false);
+    assert.equal(ctx.reveals, 1);
+  });
+
+  it('keeps the zen that is on when it shows a hidden sidebar', () => {
+    for (const state of [{ zenMode: true }, { zenGroup: 'g' }, { zenProject: '/p' }]) {
+      const ctx = make({ hidden: true, focusZone: 'board', ...state });
+      ctx.toggleZenMode();
+      is(ctx, !!state.zenMode, state.zenGroup, state.zenProject);
+      assert.equal(ctx.reveals, 1);
+    }
+  });
+
+  it('the button does not open a hidden sidebar', () => {
+    const ctx = make({ hidden: true, zenMode: true });
+    ctx.toggleZenMode({ all: true });
+    is(ctx, false);
+    assert.equal(ctx.reveals, 0);
   });
 
   it('session zen from the full list goes back to the full list', () => {
