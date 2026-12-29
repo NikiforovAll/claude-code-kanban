@@ -22,7 +22,7 @@ claude-code-kanban dispatch start --cwd <dir> --spec-file <spec.md> --name <name
 - `--spec-file` keeps a long spec out of shell quoting.
 - Everything after `--` goes to `claude` as it is: any flag in `claude --help`, e.g. `-- --permission-mode auto --add-dir ../shared`. Keep each value one shell word of plain characters (no quotes, `%` or control characters); long text belongs in the spec. cck owns the session id, name, model and worktree, so pass those with its own flags.
 - After a cck restart the terminal comes back with `claude --resume <id>` alone, so the args after `--` apply to the first run only.
-- The result holds the `session` id.
+- The result holds the `session` id and its `link`.
 
 `claude-code-kanban help dispatch start` lists cck's flags (`--model`, `--worktree` and more); `claude --help` lists the ones you can pass after `--`.
 
@@ -51,7 +51,8 @@ claude-code-kanban session map --group <group>                   # everything in
 - `live`: `SendMessage` to the name in the action line.
 - `stopped`: `dispatch resume`, see the next section.
 - No match: try `session search <text>`, then ask the user or start a new dispatch.
-- Several matches: give more of the name or branch, or ask the user.
+- Several matches: give more of the name or branch, or show the user the link of each and ask.
+- "Only the Active view was searched": the match is partial, and an older session can fit better. Add `--all` when the match is not the one you expect.
 - The branch is the current branch of the session's folder. For a ticket, also try the number alone (`--find 3438`), which matches session names, and ask the user when the name and the branch point at different sessions.
 - The lookup takes a session the Active view shows before an old one. Add `--all` to see the old sessions of a branch too.
 

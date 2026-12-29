@@ -700,6 +700,12 @@ app.get(['/', '/index.html'], (_req, res) => {
   res.type('html').send(INDEX_HTML);
 });
 
+// A session link opened outside the board, such as in a browser.
+app.get('/s/:id', (req, res) => {
+  if (!isUUID(req.params.id)) return res.status(404).send('Not a session link');
+  res.redirect(`/?session=${req.params.id}`);
+});
+
 // Serve static files
 app.get('/sw.js', (_req, res) => {
   res.setHeader('Cache-Control', 'no-cache');

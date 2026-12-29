@@ -28,6 +28,10 @@ A follow-up to a stopped worker (`dispatch resume --spec`) ends with the same re
 
 `--handoff` is a skill argument that drops the reply line: the session owns the task, and the user follows it on the board. Keep it out of the `dispatch start` command.
 
+## Name a worker
+
+When you tell the user about a worker (you started it, it reported, it waits), write its name as a markdown link, `[fix-login](<link>)`. A click in the terminal opens its session. The link is `link` in the JSON of `dispatch start` and `resume`; later, `session map --find <name>` prints it.
+
 ## Track on the board (optional)
 
 When the user asks to track the dispatched work, give each worker a card:

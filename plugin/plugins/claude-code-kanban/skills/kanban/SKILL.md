@@ -53,6 +53,12 @@ A scratchpad (a folder with `scratchpad.json`) is one document: `doc link` or `p
 
 Run `session map` first when the user asks what is running, which session works on a ticket, branch or folder, or what is in a group, and before a command that needs another session's id or name. It prints the sidebar's tree, one line a session, with what you can do with each: `live` takes a `SendMessage`, `stopped` takes `dispatch resume`. `session map --find <ticket, branch or name>` gives the one session and that action; `--group <name>` gives one group.
 
+## Name a session
+
+When you name another session to the user, write its name as a markdown link, `[api-worker](<link>)`. A click in the terminal opens that session on the board. Copy the link from the output of `session map --find`, `session search`, `session view` or `dispatch`; without one, write the plain name.
+
+When a name fits several sessions, tell them apart by folder, branch or group. If that does not settle it, show the user each one as a link, and ask before you send work to one.
+
 ## Another session
 
 Read its transcript. `session view <id>` and `session search <text> --json` print the path.

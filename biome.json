@@ -66,6 +66,7 @@
           "treeHighlight",
           "contextUse",
           "linkUrl",
+          "sessionLinkId",
           "MAX_LINKED_DOCS",
           "groupTree",
           "PANE_GROUP_COLORS",

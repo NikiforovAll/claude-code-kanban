@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createLinkedDocStore, linkUrl, MAX_LINKED_DOCS } = require('../lib/linked-docs');
+const { sessionLink, sessionLinkId } = require('../public/link-url');
 
 function fileStore() {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cck-links-')), 'linked-docs.json');
@@ -90,5 +91,13 @@ describe('linkUrl', () => {
     for (const v of ['javascript:alert(1)', 'data:text/html,x', 'file:///C:/a.md', 'ftp://x.test/', '/repo/a.md', 'C:\\a.md', 'https://', 42, null]) {
       assert.equal(linkUrl(v), null, String(v));
     }
+  });
+});
+
+describe('session links', () => {
+  const id = 'eeeeeeee-0000-4000-8000-000000000001';
+  it('reads the id on any local port, and nothing from another page', () => {
+    for (const base of ['http://127.0.0.1:28571', 'http://localhost:881', 'http://[::1]:3541']) assert.equal(sessionLinkId(sessionLink(base, id)), id);
+    for (const url of [`http://localhost:4180/?session=${id}`, `https://example.com/s/${id}`, 'http://localhost:881/s/eeeeeeee', `http://localhost:881/s/${id}/x`, null]) assert.equal(sessionLinkId(url), null, url);
   });
 });

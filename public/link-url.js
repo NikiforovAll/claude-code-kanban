@@ -15,4 +15,15 @@ function linkUrl(value) {
   }
 }
 
-if (typeof module === 'object' && module.exports) module.exports = { linkUrl, MAX_LINKED_DOCS };
+const SESSION_LINK_RE =
+  /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/s\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/i;
+
+const sessionLink = (base, id) => `${base}/s/${id}`;
+
+// Any local port: the board's port can change on a restart, and links stay in old conversations.
+function sessionLinkId(url) {
+  return SESSION_LINK_RE.exec(url)?.[1].toLowerCase() ?? null;
+}
+
+if (typeof module === 'object' && module.exports)
+  module.exports = { linkUrl, MAX_LINKED_DOCS, sessionLink, sessionLinkId };

@@ -86,6 +86,9 @@ describe('buildSessionMap', () => {
     assert.deepEqual(ids(findRows(map, 'plain-peer')), ['plain']);
     assert.deepEqual(findRows(map, 'alo').map((r) => [r.id, r.group]), [['alone', null]]);
     assert.deepEqual(ids(findRows(map, 'ai')), ['plain'], 'an id matches from its start only');
+    const named = { groups: [], ungrouped: ['hub', 'hub-and-rex'].map((name, i) => ({ type: 'session', id: `s${i}`, name })) };
+    assert.deepEqual(ids(findRows(named, 'Hub')), ['s0'], 'an exact name wins');
+    assert.deepEqual(ids(findRows(named, 'hub-')), ['s1']);
   });
 
   it('takes the slot from the folder when git keeps an older worktree name', () => {

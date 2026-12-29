@@ -459,9 +459,9 @@ The reach says what an agent can do with the session:
 | `--find <text>` | Only the sessions whose id starts with the text, or whose name, peer name, branch or slot contains it. Case is ignored. It looks at the Active view first, and at every session only when that has no match, because one branch often has many old sessions. With `--all` it looks at every session at once. It prints 10 matches at most; `--json` has all of them. |
 | `--all` | Also the sessions the Active view hides, empty groups and members with no transcript. |
 | `--tasks` | Adds the open tasks of each session, one line each. It reads the task list of each session that has open tasks. |
-| `--json` | Prints `{groups, ungrouped}`. A group is `{id, name, path, active, total, members, groups}`. A project member is `{type: "project", ref, sessions}`. A group made by a dispatch has `transient: true`. A project that stands with no group around it is a group with `bare: true`; the text output prints only its project line. A session in a group has `type: "session"`; with `--tasks` it has `openTasks`. A session is `{id, name, peerName, status, reach, cwd, slot, branch, worktree, tasks: {open, total}, pin, dispatched}`, plus `child: true` when it is nested under the session before it. A `starting` or `gone` member has only `{type, id, name, reach}`. With `--find` it prints `{matches}`, each a session with `group` (the group path, or `null`) and `project` (its project block). |
+| `--json` | Prints `{groups, ungrouped}`. A group is `{id, name, path, active, total, members, groups}`. A project member is `{type: "project", ref, sessions}`. A group made by a dispatch has `transient: true`. A project that stands with no group around it is a group with `bare: true`; the text output prints only its project line. A session in a group has `type: "session"`; with `--tasks` it has `openTasks`. A session is `{id, name, peerName, status, reach, cwd, slot, branch, worktree, tasks: {open, total}, pin, dispatched}`, plus `child: true` when it is nested under the session before it. A `starting` or `gone` member has only `{type, id, name, reach}`. With `--find` it prints `{matches}`, each a session with `link`, `group` (the group path, or `null`) and `project` (its project block). |
 
-`--find` with one match prints the row and an action line, `send: SendMessage to "<name>"`, `resume: claude-code-kanban dispatch resume <full id>`, `wait:` for a session that starts or `no action:`, and exits 0. With no match or several it exits 1, with `--json` too. A `--group` that names no group, or several, also exits 1. A ticket key such as `PROJ-3438` is found when the branch name holds it; the board stores no ticket. Give the number alone (`--find 3438`) to match session names such as `mcp-3438` too. The branch is the current branch of the session's folder. A session that works in another folder, for example through `git -C`, shows the branch of its own folder, so check the name as well before you route work by ticket. For text in the conversation, use [`session search`](#session-search).
+`--find` with one match prints the row and an action line, `send: SendMessage to "<name>"`, `resume: claude-code-kanban dispatch resume <full id>`, `wait:` for a session that starts or `no action:`, then `link: <address>`, and exits 0. A click on the link in the terminal opens the session. An exact name or id wins over partial matches. With no match or several it exits 1, with `--json` too; several matches have a link each. When the match is partial and only the Active view was searched, a line on stderr says so. A `--group` that names no group, or several, also exits 1. A ticket key such as `PROJ-3438` is found when the branch name holds it; the board stores no ticket. Give the number alone (`--find 3438`) to match session names such as `mcp-3438` too. The branch is the current branch of the session's folder. A session that works in another folder, for example through `git -C`, shows the branch of its own folder, so check the name as well before you route work by ticket. For text in the conversation, use [`session search`](#session-search).
 
 The map is the board's view. It does not know what only a browser keeps: sessions you dismissed, your own order and collapsed groups.
 
@@ -490,7 +490,7 @@ By default pinned and sticky sessions are always in the list, even when they are
 claude-code-kanban session search <text> [--limit <n>] [--json]
 ```
 
-Finds sessions whose name or id contains the text, from every transcript, newest first. The text needs at least 3 characters. `--limit` sets the maximum rows; the default and maximum are 20. The table has the columns `ID`, `STATUS`, `AGE`, `PROJECT` and `TITLE`.
+Finds sessions whose name or id contains the text, from every transcript, newest first. The text needs at least 3 characters. `--limit` sets the maximum rows; the default and maximum are 20. The table has the columns `ID`, `STATUS`, `AGE`, `PROJECT`, `TITLE` and `LINK`. A click on the link in the terminal opens the session.
 
 ### session open
 
@@ -638,7 +638,7 @@ Starts Claude Code in the board's embedded terminal from any shell, and shows it
 | `--cwd <dir>` | Folder to run in. Default is the current folder. |
 | `--name <n>` | Session name. |
 | `--model <m>` | `fable`, `opus`, `sonnet` or `haiku`. |
-| `--json` | Prints `{session, cwd}`. |
+| `--json` | Prints `{session, cwd, link}`. |
 | `-- <claude args>` | Passed to `claude` as they are, for example `--permission-mode auto`. |
 
 Every open board tab adds the session's card and opens its terminal. Under Claude Code Hub, the hub also switches to the Kanban tab. With no board tab open, the command fails with `409 no board tab is open`, because the session would run where no one sees it. When tabs are open but none can show the terminal in 3 seconds (the terminal is off there, or its terminal token is from an earlier server run), the server ends the session and the command fails with `409 no open board tab can show the terminal`. Like `dispatch start`, it needs the terminal token, so it runs on the machine of the cck server. The session is not marked as dispatched.
@@ -678,7 +678,10 @@ On success it prints:
 
 ```text
 Started session <uuid> in <cwd> [child | group]
+link: http://127.0.0.1:<port>/s/<uuid>
 ```
+
+The link opens the session on the board. `--json` has it as `link`, and `dispatch resume` prints it too.
 
 cck sends no report back. Say in the spec how the session reports, for example with `SendMessage`.
 

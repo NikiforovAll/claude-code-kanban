@@ -269,16 +269,21 @@ describe('session map', () => {
     await withBoard(async (run, hits) => {
       const stopped = await run(['session', 'map', '--find', 'proj-3438']);
       assert.equal(stopped.code, 0);
-      assert.match(stopped.stdout, /^eeeeeeee\s+idle\s+stopped\s+scopes\s+feature\/PROJ-3438-scopes\s+repo\s+in Cloud\nresume: claude-code-kanban dispatch resume eeeeeeee-0000-0000-0000-000000000002 \[--spec-file <file>\]\n$/);
+      assert.match(stopped.stdout, /^eeeeeeee\s+idle\s+stopped\s+scopes\s+feature\/PROJ-3438-scopes\s+repo\s+in Cloud\nresume: claude-code-kanban dispatch resume eeeeeeee-0000-0000-0000-000000000002 \[--spec-file <file>\]\nlink: http:\/\/127\.0\.0\.1:\d+\/s\/eeeeeeee-0000-0000-0000-000000000002\n$/);
+      assert.equal(stopped.stderr, '', 'every session was searched');
       assert.deepEqual(sessionHits(hits).map((u) => u.searchParams.get('filter')), ['active', null], 'the Active view first, then every session');
       const live = await run(['session', 'map', '--find', 'slot1']);
-      assert.match(live.stdout, /\nsend: SendMessage to "logos"\n$/);
+      assert.match(live.stdout, /\nsend: SendMessage to "logos"\nlink: \S+\/s\/eeeeeeee-0000-0000-0000-000000000001\n$/);
+      assert.match(live.stderr, /Only the Active view was searched/);
+      const exact = await run(['session', 'map', '--find', 'logos']);
+      assert.equal(exact.stderr, '', 'an exact name needs no wider search');
       const shown = await run(['session', 'map', '--find', 'PROJ-34']);
       assert.equal(shown.code, 0, 'one match in the Active view wins over stopped ones');
       assert.match(shown.stdout, /^eeeeeeee\s+active\s+live\s+logos/);
       const many = await run(['session', 'map', '--find', 'PROJ-34', '--all']);
       assert.equal(many.code, 1);
       assert.match(many.stderr, /2 sessions match/);
+      assert.equal(many.stdout.match(/\/s\/eeeeeeee-/g).length, 2, 'a link each');
       const none = await run(['session', 'map', '--find', 'nothing-here']);
       assert.equal(none.code, 1);
       assert.match(none.stderr, /No session matches "nothing-here"\. Try: claude-code-kanban session search nothing-here/);

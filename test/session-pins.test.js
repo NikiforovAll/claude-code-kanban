@@ -179,7 +179,6 @@ function makePage(local = {}) {
     rendered: 0,
     sessions: [{ id: 'a' }, { id: 'b' }],
     deferredPinPlacement: new Set(),
-    openedStickyIds: new Set(),
     store: { removeItem: (k) => ls.delete(k) },
     readStoredList: (k) => (ls.has(k) ? JSON.parse(ls.get(k)) : []),
     showToast: (msg, kind) => ctx.toasts.push([msg, kind]),
@@ -265,17 +264,6 @@ describe('board pins', () => {
     assert.equal(page.ls.size, 1);
   });
 
-  it('saves what the user set, not the sticky that session open added', async () => {
-    const page = makePage();
-    await page.ctx.syncSessionPins();
-    page.ctx.openedStickyIds.add('a');
-    page.ctx.stickySessionIds.add('a');
-    page.ctx.toggleSessionPin('a');
-    await new Promise((r) => setImmediate(r));
-    assert.deepEqual(JSON.parse(JSON.stringify(page.server.posts)), [{ ids: ['a'], state: 'pinned' }]);
-    assert.equal(page.ctx.getSessionPinState('a'), 'sticky', 'the page still shows it sticky');
-  });
-
   it('pinning the selected session moves it at once', async () => {
     const page = makePage();
     await page.ctx.syncSessionPins();
@@ -353,15 +341,6 @@ describe('board pins', () => {
     assert.deepEqual(page.ctx.pins(), { pinned: [], sticky: [] });
   });
 
-  it('a pin event for a session that session open showed keeps it shown', async () => {
-    const page = makePage();
-    await page.ctx.syncSessionPins();
-    page.ctx.openedStickyIds.add('a');
-    page.ctx.stickySessionIds.add('a');
-    page.ctx.handleSessionPinEvent({ id: 'a', state: 'none' });
-    assert.ok(page.ctx.openedStickyIds.has('a'));
-  });
-
   it('Clean Orphaned unpins every orphan in one request', async () => {
     const page = makePage();
     page.server.pins = { a: 'pinned', x: 'pinned', y: 'sticky' };
@@ -400,7 +379,6 @@ describe('board session list request', () => {
       currentSessionId: 'focus',
       revealedPlanSessionId: null,
       revealedStorageSessionId: null,
-      openedStickyIds: new Set(['opened']),
       filterProject: '/p',
       sessionLimit: 20,
       sessionFilter: 'active',
@@ -419,9 +397,9 @@ describe('board session list request', () => {
     return query;
   };
 
-  it('asks for the sessions that session open showed', async () => {
+  it('asks for the open session', async () => {
     const query = await listRequest();
-    assert.equal(query.include, 'focus,opened');
+    assert.equal(query.include, 'focus');
     assert.equal(query.filter, 'active');
     assert.equal(query.project, '/p');
   });
@@ -434,14 +412,14 @@ describe('board session list request', () => {
 
   it('group zen under All drops the filters and asks for the subtree session members', async () => {
     const query = await listRequest({ zenGroup: 'g', sessionFilter: 'all', sessionGroups: groups });
-    assert.equal(query.include, 'focus,opened,s1,s2');
+    assert.equal(query.include, 'focus,s1,s2');
     assert.equal(query.filter, null);
     assert.equal(query.project, null);
   });
 
   it('group zen under Active keeps the Active filter and asks for no members', async () => {
     const query = await listRequest({ zenGroup: 'g', sessionGroups: groups });
-    assert.equal(query.include, 'focus,opened');
+    assert.equal(query.include, 'focus');
     assert.equal(query.filter, 'active');
     assert.equal(query.project, null);
   });

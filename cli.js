@@ -1,12 +1,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { getClaudeDir, displayPath } = require('./lib/claude-dir');
-const { linkUrl } = require('./public/link-url');
+const { linkUrl, sessionLink } = require('./public/link-url');
 const { NO_ANSWER, formatScreen, formatClosed } = require('./lib/screen');
 const { contextUse } = require('./public/context-window');
 const groupTree = require('./public/group-tree');
 const { isAddonId, isPaneId, isFixedTab, rowStops } = require('./public/tab-order');
-const { buildSessionMap, findGroupNode, findRows, flatRows, projectCounts, sessionStatus, sessionTitle } = require('./lib/session-map');
+const { buildSessionMap, findGroupNode, findRows, flatRows, isExactRow, projectCounts, sessionStatus, sessionTitle } = require('./lib/session-map');
 const { MODELS, UUID_RE } = require('./lib/terminal');
 
 const MODEL_HELP = [...MODELS].join(', ').replace(/, (\w+)$/, ' or $1');
@@ -346,12 +346,12 @@ const COMMANDS = {
         usage: 'claude-code-kanban session map [--group <name|path|id>] [--find <text>] [--all] [--tasks] [--json]',
         flags: {
           '--group <name|path|id>': 'Only that group and its subgroups',
-          '--find <text>': 'Only sessions whose id starts with the text, or whose name, peer name, branch or slot contains it. Looks at the Active view, then at every session when that has no match; --all looks at every session at once. Prints 10 matches at most; --json has all',
+          '--find <text>': 'Only sessions whose id starts with the text, or whose name, peer name, branch or slot contains it. Looks at the Active view, then at every session when that has no match; --all looks at every session at once. An exact name or id wins over partial matches. Prints 10 matches at most; --json has all',
           '--all': 'Also sessions the Active view hides, empty groups and members with no transcript',
           '--tasks': 'Add the open tasks of each session, one line each',
           '--json': 'Output JSON ({groups: [{id, name, path, active, total, members, groups}], ungrouped}); with --find, {matches}, each with its group path',
         },
-        notes: 'One line a session: id, status, reach, name, branch, slot (the last part of its folder), open/total tasks, pin, (you). `>` marks a session nested under the one above. Reach says what to do: live = SendMessage to the name; stopped = `dispatch resume <id>`; unnamed = ask the user; starting = wait. A group line counts active/all sessions in its subtree. --find with one match prints the action line and exits 0; no match or several exit 1, as does a --group that names no group or several. The branch is the current branch of the folder the session runs in, not of a folder it works in through git -C. A ticket key is found through the branch name; give the number alone (--find 3438) to match names too. Sessions the user dismissed on the board still show.',
+        notes: 'One line a session: id, status, reach, name, branch, slot (the last part of its folder), open/total tasks, pin, (you). `>` marks a session nested under the one above. Reach says what to do: live = SendMessage to the name; stopped = `dispatch resume <id>`; unnamed = ask the user; starting = wait. A group line counts active/all sessions in its subtree. --find with one match prints the action line and a link to the session, and exits 0; several matches have a link each; no match or several exit 1, as does a --group that names no group or several. The branch is the current branch of the folder the session runs in, not of a folder it works in through git -C. A ticket key is found through the branch name; give the number alone (--find 3438) to match names too. Sessions the user dismissed on the board still show.',
         examples: [
           'claude-code-kanban session map',
           'claude-code-kanban session map --group presales-cloud',
@@ -2284,6 +2284,17 @@ function printMapLines(lines) {
   }
 }
 
+let linkBase;
+function boardLink(id) {
+  linkBase ??= cliBaseUrl();
+  return sessionLink(linkBase, id);
+}
+
+function printStarted(out, args, text) {
+  if (args.includes('--json')) console.log(JSON.stringify({ ...out, link: boardLink(out.session) }, null, 2));
+  else console.log(`${text}\nlink: ${boardLink(out.session)}`);
+}
+
 function mapActionLine(r) {
   if (r.reach === 'live') return `send: SendMessage to "${r.peerName}"`;
   if (r.reach === 'stopped') return `resume: claude-code-kanban dispatch resume ${r.id} [--spec-file <file>]`;
@@ -2304,6 +2315,7 @@ async function runSessionMapCli(args) {
   const list = (activeOnly) => fetchSessionsList({ limit: null, activeOnly, lite: true }, 'Session map');
   let map;
   let matches;
+  let searchedAll = everything;
   try {
     const [{ groups }, shown] = await Promise.all([cliGetJson('/api/groups', 'Session map'), list(!everything)]);
     let dispatches;
@@ -2324,6 +2336,7 @@ async function runSessionMapCli(args) {
     // A ticket's branch has many old sessions, so the Active view answers first. A stopped
     // session it does not show is found in the second pass over every session.
     if (find && !everything && !matches.length) {
+      searchedAll = true;
       loaded = await load(await list(false));
       matches = look(loaded);
     }
@@ -2335,16 +2348,21 @@ async function runSessionMapCli(args) {
   } catch (e) { reportCliError(e); return 1; }
 
   if (find) {
+    matches = matches.map((r) => ({ ...r, link: r.reach === 'gone' ? null : boardLink(r.id) }));
     if (asJson) console.log(JSON.stringify({ matches }, null, 2));
     else if (!matches.length) console.error(`No session matches "${find}". Try: claude-code-kanban session search ${find}`);
     else {
       printMapLines(matches.slice(0, MAP_FIND_MAX).map((r) => {
         const cells = mapRowCells(r, self);
-        cells[6] = [cells[6], r.group ? `in ${r.group}` : 'ungrouped'].filter(Boolean).join('  ');
+        cells[6] = [cells[6], r.group ? `in ${r.group}` : 'ungrouped', matches.length > 1 && r.link].filter(Boolean).join('  ');
         return { depth: 0, cells };
       }));
-      if (matches.length === 1) console.log(mapActionLine(matches[0]));
+      if (matches.length === 1) {
+        console.log(mapActionLine(matches[0]));
+        if (matches[0].link) console.log(`link: ${matches[0].link}`);
+      }
       else console.error(`${matches.length} sessions match "${find}"${matches.length > MAP_FIND_MAX ? `, ${MAP_FIND_MAX} shown` : ''}. Give more of the name, branch or id.`);
+      if (!searchedAll && !isExactRow(matches[0], find)) console.error('Only the Active view was searched. Add --all to search older sessions too.');
     }
     return matches.length === 1 ? 0 : 1;
   }
@@ -2452,6 +2470,7 @@ async function runSessionViewCli(args, entry) {
     lines.push(`  Limits: 5h ${rl.five_hour?.used_percentage ?? '-'}% · 7d ${rl.seven_day?.used_percentage ?? '-'}%`);
   }
   if (s.jsonlPath) lines.push(`  Transcript: ${s.jsonlPath}`);
+  lines.push(`  Link: ${boardLink(s.id)}`);
   console.log(lines.join('\n'));
   return 0;
 }
@@ -2494,7 +2513,7 @@ async function runSessionSearchCli(args) {
     const ids = (await cliGetJson(`/api/sessions/search?q=${encodeURIComponent(text)}`, 'Search')).slice(0, parsed.limit);
     const list = ids.length ? await fetchSessionsByIds(ids, 'Search') : [];
     const byId = new Map(list.map(s => [s.id, s]));
-    const rows = ids.map(id => byId.get(id) || { id });
+    const rows = ids.map(id => ({ ...(byId.get(id) || { id }), link: boardLink(id) }));
     if (args.includes('--json')) {
       console.log(JSON.stringify(rows, null, 2));
       return 0;
@@ -2503,12 +2522,13 @@ async function runSessionSearchCli(args) {
       console.log(`No sessions match "${text}".`);
       return 0;
     }
-    printTable(['ID', 'STATUS', 'AGE', 'PROJECT', 'TITLE'], rows.map(s => [
+    printTable(['ID', 'STATUS', 'AGE', 'PROJECT', 'TITLE', 'LINK'], rows.map(s => [
       s.id.slice(0, 8),
       byId.has(s.id) ? sessionStatus(s) : '-',
       ageOf(s.modifiedAt),
       path.basename(s.project || ''),
       sessionTitle(s),
+      s.link,
     ]));
     return 0;
   } catch (e) { reportCliError(e); return 1; }
@@ -2717,8 +2737,7 @@ async function runDispatchStartCli(argv) {
   try {
     const out = await cliPostJson('/api/dispatch', body, 'Dispatch', { 'x-terminal-token': token });
     if (!out) return 1;
-    if (args.includes('--json')) console.log(JSON.stringify(out, null, 2));
-    else console.log(`Started session ${out.session} in ${out.cwd}${child ? ' [child]' : ''}${out.group ? ` [${out.group}${out.transient ? ', transient' : ''}]` : ''}`);
+    printStarted(out, args, `Started session ${out.session} in ${out.cwd}${child ? ' [child]' : ''}${out.group ? ` [${out.group}${out.transient ? ', transient' : ''}]` : ''}`);
     if (out.groupError) console.error(`Not grouped: ${out.groupError}`);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
@@ -2743,8 +2762,7 @@ async function runNewCli(argv) {
   try {
     const out = await cliPostJson('/api/terminal/start', body, 'Start', { 'x-terminal-token': token });
     if (!out) return 1;
-    if (args.includes('--json')) console.log(JSON.stringify(out, null, 2));
-    else console.log(`Started session ${out.session} in ${out.cwd}; it shows on the board.`);
+    printStarted(out, args, `Started session ${out.session} in ${out.cwd}; it shows on the board.`);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }
@@ -2838,8 +2856,7 @@ async function runDispatchResumeCli(argv) {
     const body = { spec: spec || undefined, claudeArgs, parent: process.env.CLAUDE_CODE_SESSION_ID || null };
     const out = await cliPostJson(`/api/dispatch/${session}/resume`, body, 'Dispatch resume', { 'x-terminal-token': token });
     if (!out) return 1;
-    if (args.includes('--json')) console.log(JSON.stringify(out, null, 2));
-    else console.log(`Resumed session ${out.session}${out.name ? ` (${out.name})` : ''} in ${out.cwd}${out.prompted ? '' : '; it is idle, no message was sent'}`);
+    printStarted(out, args, `Resumed session ${out.session}${out.name ? ` (${out.name})` : ''} in ${out.cwd}${out.prompted ? '' : '; it is idle, no message was sent'}`);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }
@@ -2868,8 +2885,7 @@ async function runDispatchForkCli(args, claudeArgs) {
     const body = { spec, name: getArgValue(args, 'name'), taskList, claudeArgs, parent: own };
     const out = await cliPostJson(`/api/dispatch/${session}/fork`, body, 'Dispatch fork', { 'x-terminal-token': token });
     if (!out) return 1;
-    if (args.includes('--json')) console.log(JSON.stringify(out, null, 2));
-    else console.log(`Started session ${out.session}${out.name ? ` (${out.name})` : ''} in ${out.cwd}, a copy of ${out.forkOf}`);
+    printStarted(out, args, `Started session ${out.session}${out.name ? ` (${out.name})` : ''} in ${out.cwd}, a copy of ${out.forkOf}`);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }

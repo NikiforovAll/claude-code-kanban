@@ -339,7 +339,7 @@ async function fetchSessions(includeTasks = true, focusId = currentSessionId) {
     // The focused session must come back whatever the filters say: renderSession and the
     // info modal both look it up in `sessions` and bail when it is absent, so a session
     // opened from outside the current filter would leave the view on the previous one.
-    // The server adds the pinned sessions itself; the ones `session open` showed are this page's.
+    // The server adds the pinned sessions itself.
     // Group and project zen keep the Active/All filter and drop the others. Under All, a group's
     // session members come back through `include`, as they may be past the page limit.
     const zenScope = !!(zenGroup || zenProject);
@@ -351,13 +351,7 @@ async function fetchSessions(includeTasks = true, focusId = currentSessionId) {
     const zenMembers = sessionGroups.flatMap((g) =>
       g.members.filter((m) => m.type === 'session' && inZen(g, m)).map((m) => m.ref),
     );
-    const include = [
-      focusId,
-      revealedPlanSessionId,
-      revealedStorageSessionId,
-      ...openedStickyIds,
-      ...zenMembers,
-    ].filter(Boolean);
+    const include = [focusId, revealedPlanSessionId, revealedStorageSessionId, ...zenMembers].filter(Boolean);
     const recent = !zenScope && filterProject === '__recent__';
     const project = zenProject || (!zenScope && !recent && filterProject) || null;
     const listScope = `${project}|${recent}|${sessionFilter}|${sessionLimit}`;
@@ -2187,9 +2181,6 @@ let stickySessionIds = new Set();
 // Pinning the currently-selected session keeps it in place until deselected (less UI movement).
 const deferredPinPlacement = new Set();
 
-// Sessions that `session open` keeps on screen for this page only; the server never has them.
-const openedStickyIds = new Set();
-
 // The server keeps the pins (`/api/session/pins`, lib/session-pins.js); the two sets are only the
 // page's copy. The localStorage lists are from before that. Each origin has its own (the hub's
 // proxied port, the standalone board), so each one merges its lists into the server's once, then
@@ -2215,13 +2206,10 @@ let pinsApplied = false;
 function applyServerPins(pins) {
   const before = new Map([...pinnedSessionIds].map((id) => [id, getSessionPinState(id)]));
   pinnedSessionIds = new Set();
-  stickySessionIds = new Set(openedStickyIds);
+  stickySessionIds = new Set();
   for (const [id, state] of Object.entries(pins || {})) {
     pinnedSessionIds.add(id);
-    if (state === 'sticky') {
-      stickySessionIds.add(id);
-      openedStickyIds.delete(id);
-    }
+    if (state === 'sticky') stickySessionIds.add(id);
   }
   for (const id of deferredPinPlacement) if (!isAnyPinned(id)) deferredPinPlacement.delete(id);
   const first = !pinsApplied;
@@ -2243,7 +2231,7 @@ function showPinnedSessions(added) {
 }
 
 function sendPinChange(sessionId) {
-  return postPins({ ids: [sessionId], state: getSessionPinState(sessionId, { saved: true }) });
+  return postPins({ ids: [sessionId], state: getSessionPinState(sessionId) });
 }
 
 // A write names only its sessions, so the last write for a session wins. A failed save re-reads the
@@ -2264,21 +2252,14 @@ async function postPins(body) {
 function clearSessionPin(sessionId) {
   pinnedSessionIds.delete(sessionId);
   stickySessionIds.delete(sessionId);
-  openedStickyIds.delete(sessionId);
   deferredPinPlacement.delete(sessionId);
 }
 
-// A sticky that `session open` added is only this page's, so only an unpin drops it.
 function putSessionPin(sessionId, state) {
-  const opened = openedStickyIds.has(sessionId);
   clearSessionPin(sessionId);
   if (state === 'none') return;
   pinnedSessionIds.add(sessionId);
   if (state === 'sticky') stickySessionIds.add(sessionId);
-  else if (opened) {
-    stickySessionIds.add(sessionId);
-    openedStickyIds.add(sessionId);
-  }
 }
 
 function setSessionPinState(sessionId, state) {
@@ -2304,7 +2285,7 @@ function toggleSessionSticky(sessionId) {
 
 // The echo of this page's own change is a no-op, so the selected session keeps its deferred place.
 function handleSessionPinEvent({ id, state }) {
-  if (!id || getSessionPinState(id, { saved: true }) === state) return;
+  if (!id || getSessionPinState(id) === state) return;
   putSessionPin(id, state);
   showPinnedSessions(isAnyPinned(id) ? [id] : []);
 }
@@ -2316,9 +2297,8 @@ function isPlacedSticky(id) {
   return stickySessionIds.has(id) && !deferredPinPlacement.has(id);
 }
 
-// `saved` gives the pin the user set: a sticky that `session open` added is only this page's.
-function getSessionPinState(sessionId, { saved = false } = {}) {
-  if (stickySessionIds.has(sessionId) && !(saved && openedStickyIds.has(sessionId))) return 'sticky';
+function getSessionPinState(sessionId) {
+  if (stickySessionIds.has(sessionId)) return 'sticky';
   if (pinnedSessionIds.has(sessionId)) return 'pinned';
   return 'none';
 }
@@ -9497,6 +9477,13 @@ function topModalId() {
   return MODAL_ESC_PRIORITY.find((id) => visible.some((m) => m.id === id)) || visible[visible.length - 1].id;
 }
 
+function closeTopModal() {
+  const id = topModalId();
+  const close = MODAL_CLOSERS[id];
+  if (close) close();
+  else document.getElementById(id).classList.remove('visible');
+}
+
 // Focus is on the dialog, a button or the page behind, not inside the text, so the browser finds no
 // scroll box for Page Up and Page Down. The letter keys have no native scroll, so they work there too.
 function pageTopModal(e) {
@@ -9571,10 +9558,7 @@ document.addEventListener('keydown', (e) => {
         return;
       }
       // Close only the topmost so a child Esc doesn't also dismiss its parent.
-      const topId = topModalId();
-      const close = MODAL_CLOSERS[topId];
-      if (close) close();
-      else document.getElementById(topId).classList.remove('visible');
+      closeTopModal();
       e.stopImmediatePropagation();
     } else if (matchKey(e, 'PageDown', 'PageUp') || scrollStep(ClaudeHub.comboOf(e))) {
       if (pageTopModal(e)) e.preventDefault();
@@ -11540,10 +11524,6 @@ async function handleSessionOpenEvent(data) {
     if (sel) sel.value = 'active';
     updateUrl();
   }
-  if (!isSessionActive(target)) {
-    stickySessionIds.add(id);
-    openedStickyIds.add(id);
-  }
   setSessionDismissed(id, false);
   cliOpenedId = id;
   await fetchTasks(id);
@@ -11575,6 +11555,16 @@ async function openSessionFromOutside(id, addon) {
   }
   if (newSpecs.has(id)) openPlaceholder(id);
   else handleSessionOpenEvent({ id });
+}
+
+// The link can be in a message window, which would cover the session it opens.
+async function openSessionLink(id) {
+  if (newSpecs.has(id) || (await ensureSessionLoaded(id))) {
+    // At most once each: a dialog can refuse to close.
+    let open = document.querySelectorAll('.modal-overlay.visible').length;
+    while (open-- && isAnyModalOpen()) closeTopModal();
+  }
+  openSessionFromOutside(id);
 }
 
 // An add-on's tab needs no terminal, so a session with none does not start Claude.
@@ -23972,6 +23962,14 @@ const hub = ClaudeHub.connect({
   }),
 });
 
+// The terminal, the panes, the click listener here and the SDK's own all open a link through this.
+const openOutside = hub.openExternal;
+hub.openExternal = (url) => {
+  const id = sessionLinkId(url);
+  if (id) openSessionLink(id);
+  else openOutside(url);
+};
+
 hub.onActive((active) => {
   onHubActive(active);
   pushTerminalClaims();
@@ -24341,13 +24339,13 @@ document.addEventListener(
     const href = e.target.closest?.('a[href]')?.getAttribute('href');
     if (!href) return;
     const url = webUrl(href);
-    const external = url && url.origin !== window.location.origin;
+    const external = url && (url.origin !== window.location.origin || sessionLinkId(url.href));
     if (e.defaultPrevented) {
       if (external) e.stopPropagation();
       return;
     }
     const local = isLocalHref(href);
-    if (!local && (!external || hub.inHub)) return;
+    if (!local && (!external || (hub.inHub && !sessionLinkId(url.href)))) return;
     e.preventDefault();
     e.stopPropagation();
     if (local) openLocalHref(href, linkPlace(e.ctrlKey || e.metaKey, e.shiftKey));
