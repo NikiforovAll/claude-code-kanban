@@ -57,6 +57,7 @@ const {
   readCachedImage,
   updateLoopInfo,
   buildLoopInfoFromState,
+  filterActiveLoopInfo,
   readLines
 } = require('./lib/parsers');
 const { inlineHtmlAssets, MIME_BY_EXT } = require('./lib/inline-assets');
@@ -1127,24 +1128,6 @@ function getPlanInfo(slug) {
   }
 }
 
-// Hide wakeups whose fire time is more than this far in the past — long /loop
-// sessions otherwise produce dozens of stale entries that drown the badge.
-const WAKEUP_FIRED_GRACE_MS = 5 * 60 * 1000;
-
-function isWakeupActive(w, now = Date.now()) {
-  if (!w?.timestamp || w.delaySeconds == null) return true;
-  const fireMs = new Date(w.timestamp).getTime() + w.delaySeconds * 1000;
-  return (now - fireMs) <= WAKEUP_FIRED_GRACE_MS;
-}
-
-function filterActiveLoopInfo(info) {
-  const now = Date.now();
-  return {
-    wakeups: info.wakeups.filter(w => isWakeupActive(w, now)),
-    crons: info.crons
-  };
-}
-
 // Per-path incremental scan state. Populated lazily on first access and
 // updated in place; the projectsWatcher event handler keeps entries warm so
 // the request path does O(1) work in steady state.
@@ -1160,7 +1143,8 @@ function refreshLoopInfoState(jsonlPath) {
 
 function getLoopInfoSummary(meta) {
   const empty = { wakeupCount: 0, cronCount: 0, latest: null };
-  if (!meta?.jsonlPath) return empty;
+  // Schedules run only inside the claude process, so a stopped session has none.
+  if (!meta?.jsonlPath || !meta.running) return empty;
   try {
     const state = refreshLoopInfoState(meta.jsonlPath);
     const filtered = filterActiveLoopInfo(buildLoopInfoFromState(state));
@@ -1875,7 +1859,7 @@ app.get('/api/sessions/:sessionId/plan', async (req, res) => {
 app.get('/api/sessions/:sessionId/loop', (req, res) => {
   try {
     const meta = sessionMetaFor(req.params.sessionId);
-    if (!meta?.jsonlPath) return res.json({ wakeups: [], crons: [] });
+    if (!meta?.jsonlPath || !liveEntry(req.params.sessionId)) return res.json({ wakeups: [], crons: [] });
     const state = refreshLoopInfoState(meta.jsonlPath);
     const filtered = filterActiveLoopInfo(buildLoopInfoFromState(state));
     res.json({
@@ -5440,8 +5424,8 @@ async function prewarmCaches() {
     const metadata = loadSessionMetadata();
 
     let sliceStart = Date.now();
-    for (const meta of Object.values(metadata)) {
-      if (meta?.jsonlPath) {
+    for (const [id, meta] of Object.entries(metadata)) {
+      if (meta?.jsonlPath && liveEntry(id)) {
         try { refreshLoopInfoState(meta.jsonlPath); } catch {}
       }
       if (Date.now() - sliceStart >= PREWARM_SLICE_MS) {

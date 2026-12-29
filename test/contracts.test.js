@@ -29,6 +29,7 @@ const {
   extractAgentResultFromTranscript,
   updateLoopInfo,
   buildLoopInfoFromState,
+  filterActiveLoopInfo,
   modelDisplayName
 } = require('../lib/parsers');
 
@@ -768,11 +769,12 @@ describe('Parser: readSessionInfoFromJsonl', () => {
 
 describe('Parser: updateLoopInfo', () => {
   const line = (o) => `${JSON.stringify({ timestamp: '2026-01-01T00:00:00Z', ...o })}\n`;
-  const toolUse = (id, name, input) => line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
-  const toolResult = (toolUseId, resultId) => line({
+  const toolUse = (id, name, input, extra) => line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] }, ...extra });
+  const toolResult = (toolUseId, resultId, extra) => line({
     type: 'user',
     message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: 'ok' }] },
     ...(resultId && { toolUseResult: { id: resultId } }),
+    ...extra,
   });
   const otherTools = toolUse('toolu_b1', 'Bash', { command: 'ls' }) + toolResult('toolu_b1', 'not-a-cron');
 
@@ -842,6 +844,65 @@ describe('Parser: updateLoopInfo', () => {
     writeFileSync(p, wake.slice(20), { flag: 'a' });
     state = updateLoopInfo(p, state);
     assert.equal(buildLoopInfoFromState(state).wakeups.length, 1);
+  });
+
+  const T0 = Date.parse('2026-01-01T00:00:00Z');
+  const MIN = 60000;
+  const cronInput = { cron: '0 * * * *', prompt: 'report' };
+  const cronCreated = (id, taskId, input, nextFireAt, extra) =>
+    toolUse(id, 'CronCreate', { ...cronInput, ...input }, extra) + toolResult(id, taskId, { toolUseResult: { id: taskId, nextFireAt }, ...extra });
+  const fired = (taskId, at) => line({ type: 'system', subtype: 'scheduled_task_fire', taskId, timestamp: new Date(at).toISOString() });
+  const scan = (name, ...lines) => {
+    const p = path.join(dir, name);
+    writeFileSync(p, lines.join(''));
+    return buildLoopInfoFromState(updateLoopInfo(p, null));
+  };
+  const taskIds = (info) => info.crons.map((c) => c.taskId);
+
+  it('reads a cron once when an api-request-blob record repeats its call', () => {
+    const call = { type: 'tool_use', id: 'toolu_c1', name: 'CronCreate', input: cronInput };
+    const blob = `${JSON.stringify({ type: 'api-request-blob', sessionId: 's1', message: { content: [call] } })}\n`;
+    assert.deepEqual(taskIds(scan('blob.jsonl', cronCreated('toolu_c1', 'task-1'), blob)), ['task-1']);
+  });
+
+  it('keeps the next run of the create result and the last run of a recurring cron', () => {
+    const info = scan('runs.jsonl', cronCreated('toolu_c1', 'task-1', {}, T0 + 90 * MIN), fired('task-1', T0 + 90 * MIN), fired('task-1', T0 + 150 * MIN));
+    assert.deepEqual(info.crons.map((c) => [c.nextFireAt, c.lastFiredAt]), [[T0 + 90 * MIN, T0 + 150 * MIN]]);
+  });
+
+  it('drops a one-time cron after it fired, or when its time passed with no run', () => {
+    const once = { recurring: false };
+    const info = scan(
+      'once.jsonl',
+      cronCreated('toolu_c1', 'fired', once, T0 + MIN),
+      cronCreated('toolu_c2', 'missed', once, T0 + 2 * MIN),
+      cronCreated('toolu_c3', 'pending', once, T0 + 60 * MIN),
+      cronCreated('toolu_c4', 'recurring', {}, T0 + 2 * MIN),
+      fired('fired', T0 + MIN),
+    );
+    assert.deepEqual(taskIds(info), ['missed', 'pending', 'recurring']);
+    assert.deepEqual(taskIds(filterActiveLoopInfo(info, T0 + 30 * MIN)), ['pending', 'recurring']);
+  });
+
+  it('drops the crons and the pending wakeup that an exit ended', () => {
+    const carry = (attachment) => line({ type: 'attachment', attachment: { type: 'session_cron_carry', tasks: [], ...attachment } });
+    const before = cronCreated('toolu_c1', 'task-1') + toolUse('toolu_w1', 'ScheduleWakeup', { delaySeconds: 600 });
+    const kept = scan('carry.jsonl', before, carry({}));
+    assert.deepEqual([taskIds(kept), kept.wakeups.length], [['task-1'], 1]);
+    const ended = scan('ended.jsonl', before, carry({ ended: ['task-1', 'wakeup-id'] }), cronCreated('toolu_c2', 'task-2'));
+    assert.deepEqual([taskIds(ended), ended.wakeups.length], [['task-2'], 0]);
+  });
+
+  it('drops a cron whose create call failed', () => {
+    const failed = line({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_c1', is_error: true, content: 'Invalid cron expression' }] }, toolUseResult: 'Error' });
+    assert.deepEqual(scan('failed.jsonl', toolUse('toolu_c1', 'CronCreate', { cron: 'bad' }), failed).crons, []);
+  });
+
+  it('skips the records a fork copied, but not the ones written after /clear', () => {
+    const ids = { session_id: 'parent', sessionId: 'child' };
+    const now = new Date(Date.now() + MIN).toISOString();
+    const info = scan('fork.jsonl', cronCreated('toolu_c1', 'copied', {}, null, ids), cronCreated('toolu_c2', 'own', {}, null, { ...ids, timestamp: now }));
+    assert.deepEqual(taskIds(info), ['own']);
   });
 });
 

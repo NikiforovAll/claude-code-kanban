@@ -93,12 +93,12 @@ Eager recursion is a deliberate omission, not an oversight: a pruned depth-3 wal
 
 ### 3. Boot-time prewarm
 
-`prewarmCaches()` runs once, after the first `/api/sessions` answer is sent, or `PREWARM_FALLBACK_MS` (5 s) after `app.listen` when no client asks. It primes the metadata + loop-info caches in the background so later requests land warm. It does not start on the ready line because its full read of every transcript competes for disk and CPU with the hub's other apps while they render.
+`prewarmCaches()` runs once, after the first `/api/sessions` answer is sent, or `PREWARM_FALLBACK_MS` (5 s) after `app.listen` when no client asks. It primes the metadata + loop-info caches in the background so later requests land warm. It does not start on the ready line because its reads of whole transcripts compete for disk and CPU with the hub's other apps while they render.
 
 Steps, with a `setImmediate` yield after every `PREWARM_SLICE_MS` (10 ms) of work so any inbound request isn't starved. The yield is by time, not by session count, because one large transcript is a long synchronous read:
 
 1. `loadSessionMetadata()` — full directory scan, populates `sessionMetadataCache`.
-2. For each metadata entry: `refreshLoopInfoState(meta.jsonlPath)` — primes `loopInfoStateByPath` so the per-session loop scan is a single `statSync` afterwards.
+2. For each session with a live process: `refreshLoopInfoState(meta.jsonlPath)` — primes `loopInfoStateByPath` so the per-session loop scan is a single `statSync` afterwards.
 
 Previously this also pre-warmed `gitBranchCache` per distinct `cwd` and ran a self-request to `/api/sessions?limit=all` to drive task-count / plan / team / agent caches. Both were removed once the `/api/sessions` handler grew a **cheap-probe** for `?filter=active`: inactive non-pinned sessions short-circuit before `buildSessionObject`, so the survivors (typically <10) don't need bulk-warmed caches. The self-request was 690× wasted work for an active-filter first hit.
 
@@ -187,7 +187,7 @@ All of the above do no work while cck is off screen: the browser tab is hidden, 
 
 ## Loop activity scan (`updateLoopInfo`)
 
-The clock badge on session cards needs to know whether a session contains `ScheduleWakeup` / `CronCreate` / `CronDelete` tool calls. Computed by `updateLoopInfo(jsonlPath, prevState)` in `lib/parsers.js`, called from `getLoopInfoSummary` in `server.js`.
+The clock badge on session cards shows how many schedules (`ScheduleWakeup` and `CronCreate`) a session has. Computed by `updateLoopInfo(jsonlPath, prevState)` in `lib/parsers.js`, called from `getLoopInfoSummary` in `server.js`.
 
 ### Hot-path constraint: no full scans
 
@@ -202,10 +202,9 @@ The clock badge on session cards needs to know whether a session contains `Sched
 JSONL is append-only: new tool_use / tool_result lines only appear at the end. So we keep per-path state:
 
 ```
-{ mtimeMs, size, scannedOffset,
-  wakeups[], crons[],
-  taskIdByToolUseId<Map>,   // resolves CronCreate tool_use_id → cron task id
-  deletedTaskIds<Set> }     // populated by CronDelete
+{ mtimeMs, size, scannedOffset, birthtimeMs,
+  wakeups[],
+  crons[] }   // { id: tool_use id, taskId: null until the result, recurring, nextFireAt, lastFiredAt, … }
 ```
 
 Each call to `updateLoopInfo(path, prev)`:
@@ -213,13 +212,27 @@ Each call to `updateLoopInfo(path, prev)`:
 1. `statSync` the file. If `mtimeMs` + `size` match `prev` → return `prev` as-is (zero IO beyond `stat`).
 2. Otherwise `fs.openSync` + `readSync` from `prev.scannedOffset` to current `size` — reads only the appended delta.
 3. Process complete lines (anything past the last `\n` is held back until next call).
-4. Mutate `wakeups` / `crons` / `taskIdByToolUseId` / `deletedTaskIds` in place; advance `scannedOffset`.
+4. Mutate `wakeups` / `crons` in place; advance `scannedOffset`.
 
 If `size < prev.size` (file truncated/replaced) → start over from offset 0.
 
 A `ScheduleWakeup` call first drops every wakeup that has not fired by the call's timestamp, because the harness keeps one pending wakeup per session: a newer call replaces it, and `stop: true` cancels it. A stop call adds no row. Wakeups that already fired stay, so the 5-min grace filter below still shows the last one.
 
-`buildLoopInfoFromState(state)` resolves cron task ids on read and filters out cancelled crons. This keeps the cron state monotonic (append-only) — `CronDelete` doesn't mutate prior entries, it only adds to `deletedTaskIds`.
+Only `assistant` and `user` records hold tool calls to read. An `api-request-blob` record repeats calls that are already in the file. These records change the cron list:
+
+| Record | Effect |
+|---|---|
+| `CronCreate` result | sets `taskId` and `nextFireAt`; an error result removes the cron |
+| `CronDelete` call | removes the cron |
+| `scheduled_task_fire` | sets `lastFiredAt` of a recurring cron, removes a one-time cron |
+| `session_cron_carry` with `ended` (exit with "stop tasks") | removes the listed crons; an id that is no known cron is the pending wakeup |
+| Copied by a fork | skipped: `session_id` differs from `sessionId` and the time is before the file's birth |
+
+`nextFireAt` is exact for the first run only, because Claude Code adds a delay to the cron time (a `2 10 * * 1-5` cron ran at 10:32). After that the modal shows the last run.
+
+The scan cannot tell these: a job that is still armed from before `/clear` (it is in the old transcript), and the next run after the first one.
+
+`getLoopInfoSummary` and `/api/sessions/:id/loop` return no schedules for a session with no live process, because schedules run only inside it.
 
 ### Watcher warming
 
@@ -231,12 +244,12 @@ A `ScheduleWakeup` call first drops every wakeup that has not fired by the call'
 
 Two gates run before `JSON.parse`:
 
-1. **Bytes.** `hasLoopMarker` tests the appended bytes with `Buffer.includes` for `"ScheduleWakeup"` / `"CronCreate"` / `"CronDelete"`, and for the id of each `CronCreate` call whose task id is still unknown. Bytes with no marker are never decoded: `scannedOffset` moves to the last `\n` and a partial last line waits for the next call. Most appends take this path.
-2. **Lines.** When the bytes hit, each complete line is checked for the tool names. A tool result is parsed only when it holds `"tool_use_id"` and the id of a pending `CronCreate`, because `buildLoopInfoFromState` reads `taskIdByToolUseId` only for cron ids, and a result is always written after its `tool_use`. Other tool results, most lines of a transcript, are skipped.
+1. **Bytes.** `hasLoopMarker` tests the appended bytes with `Buffer.includes` for `"ScheduleWakeup"` / `"CronCreate"` / `"CronDelete"` / `"scheduled_task_fire"` / `"session_cron_carry"`, and for the id of each `CronCreate` call whose task id is still unknown. Bytes with no marker are never decoded: `scannedOffset` moves to the last `\n` and a partial last line waits for the next call. Most appends take this path.
+2. **Lines.** When the bytes hit, each complete line is checked for the same markers. A tool result is parsed only when it holds `"tool_use_id"` and the id of a pending `CronCreate`, because the scan needs no other result, and a result is always written after its `tool_use`. Other tool results, most lines of a transcript, are skipped.
 
 ### 5-min fired-grace filter
 
-`filterActiveLoopInfo` (`server.js`) hides wakeups whose computed fire time is more than `WAKEUP_FIRED_GRACE_MS` (5 min) in the past. Applied at consumption sites only (`getLoopInfoSummary`, `/api/sessions/:id/loop`), because it depends on the current time; the cached state does not.
+`filterActiveLoopInfo` (`lib/parsers.js`) hides wakeups and one-time crons whose fire time is more than `LOOP_FIRED_GRACE_MS` (5 min) in the past. Applied at consumption sites only (`getLoopInfoSummary`, `/api/sessions/:id/loop`), because it depends on the current time; the cached state does not.
 
 ### Cost summary
 
@@ -247,7 +260,7 @@ Two gates run before `JSON.parse`:
 | First-time access (cold) | Single `readSync` of full file, processed once per process lifetime |
 | File truncated/replaced | Cold-start rescan |
 
-The cold first-access is the only remaining full read. In practice the watcher warms it before any request arrives.
+The cold first-access is the only remaining full read. The prewarm covers the live sessions. For a session resumed later, the watcher does it on the first change.
 
 ### Live updates
 

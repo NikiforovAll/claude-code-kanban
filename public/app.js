@@ -15898,10 +15898,12 @@ function fmtLoopDelay(s) {
 
 function fmtLoopFireTime(timestamp, delaySeconds) {
   if (!timestamp || delaySeconds == null) return { abs: '', rel: '', status: '' };
-  const fireMs = new Date(timestamp).getTime() + delaySeconds * 1000;
-  const fireDate = new Date(fireMs);
+  return fmtLoopTime(new Date(timestamp).getTime() + delaySeconds * 1000);
+}
+
+function fmtLoopTime(fireMs) {
   const diff = fireMs - Date.now();
-  const abs = fireDate.toLocaleString(undefined, {
+  const abs = new Date(fireMs).toLocaleString(undefined, {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
@@ -15939,8 +15941,12 @@ function renderLoopRow(item, kind) {
     fields = loopField('Reason', item.reason) + loopField('Prompt', item.prompt, true);
     footer = `<div class="loop-foot">scheduled ${escapeHtml(when)}${delayLbl ? ` · ${delayLbl}` : ''}</div>`;
   } else {
+    // The transcript has the exact next run only until the first one. After that, only past runs.
+    const next = item.nextFireAt && fmtLoopTime(item.nextFireAt);
+    const last = item.lastFiredAt && fmtLoopTime(item.lastFiredAt);
+    const run = next?.status === 'pending' ? `next run ${next.abs}` : last ? `last run ${last.abs}` : '';
     if (item.cron) {
-      headline = `<div class="loop-headline">${LOOP_CRON_SVG}<span class="loop-headline-rel"><code>${escapeHtml(item.cron)}</code></span></div>`;
+      headline = `<div class="loop-headline">${LOOP_CRON_SVG}<span class="loop-headline-rel"><code>${escapeHtml(item.cron)}</code></span><span class="loop-headline-abs">${escapeHtml(run)}</span></div>`;
     }
     fields = loopField('Description', item.description) + loopField('Prompt', item.prompt, true);
     footer = `<div class="loop-foot">created ${escapeHtml(when)}</div>`;
