@@ -19,13 +19,13 @@ Before you build one, run `claude-code-kanban addon list --all`: it lists the ad
 
 Install for this session, unless the user asks for every session.
 
-1. Run `claude-code-kanban addon list --all` and match the name to a title. When it is there, run the command printed under it and stop. Ask the user for each `<value>` you do not know.
-2. When it is not there, find its id with `claude-code-hub ext list` (already downloaded) or in `https://nikiforovall.blog/claude-code-hub/extensions.json` (`kind` is `addon`). Without `claude-code-hub` on PATH, tell the user that the registry needs the hub, and ask for the add-on's URL or folder.
-3. Run `claude-code-hub ext install <id> --scope session`. For every session, leave out `--scope session`.
+1. Run `claude-code-hub ext list` and find the add-on's id. It lists the installed extensions, then the folders the user registered, with what is not installed yet. For a folder that is not there, `claude-code-hub ext register <folder>` lists its add-ons and installs nothing. When you find the id, go to step 3.
+2. Else run `claude-code-kanban addon list --all` and match the name to a title. When it is there, run the command printed under it and stop. Else find the id in `https://nikiforovall.blog/claude-code-hub/extensions.json` (`kind` is `addon`). Without `claude-code-hub` on PATH, tell the user that registered folders and the registry need the hub, and ask for the add-on's URL or folder.
+3. Run `claude-code-hub ext install <id> --scope session`, with `--param <name>=<value>` for each value its URL needs; ask the user for the ones you do not know. For every session, leave out `--scope session`. It also installs the skills the add-on brings, which `addon add` does not. They load in a new session, or after `/reload-plugins`.
 4. A first install stops, because it asks for a yes on a terminal. Show the user the source and what runs from its output, and ask. Only after their yes, run it again with `--yes`.
 5. Run `claude-code-kanban addon list` to confirm it is there, and follow its "For the agent" line when it has one.
 
-To copy the add-ons of another session, run `addon list --all` and run the printed command of each row that names that session under USED IN. Only the add-ons come over, not their data or values.
+To copy the add-ons of another session, run `addon list --all`, and install each add-on that names that session under USED IN with the steps above. Only the add-ons come over, not their data or values.
 
 ## Send to an add-on
 
