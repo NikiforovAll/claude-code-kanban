@@ -12372,6 +12372,10 @@ function setupEventSource() {
         handlePaneGroupEvent(data);
       }
 
+      if (data.type === 'pane:move') {
+        handlePaneMoveEvent(data);
+      }
+
       if (data.type === 'pane:show') {
         handlePaneShowEvent(data);
       }
@@ -16509,22 +16513,6 @@ function tabPanes(sid) {
   return addons.length ? orderTabs(addons, panes, addonsOf(sid).tabs || []) : panes;
 }
 
-// An add-on goes after the nearest tab before it in the saved order that is still open, so a closed pane
-// moves no add-on. One that is not in the order goes first. The panes keep the order of their layout.
-function orderTabs(addons, panes, order) {
-  const rest = new Map(addons.map((a) => [a.id, a]));
-  const tabs = [...panes];
-  let at = 0;
-  for (const id of order) {
-    const addon = rest.get(id);
-    if (addon) {
-      tabs.splice(at++, 0, addon);
-      rest.delete(id);
-    } else at = tabs.findIndex((t) => t.id === id) + 1 || at;
-  }
-  return [...rest.values(), ...tabs];
-}
-
 function leaveGoneTab(sid) {
   const active = getActivePaneId(sid);
   if (active === 'board' || tabPanes(sid).some((p) => p.id === active)) return;
@@ -18688,15 +18676,29 @@ function paneDropAction(e) {
     const el = groupEl || tab.closest('.pane-pair') || tab;
     const box = el.getBoundingClientRect();
     const after = e.clientX > box.left + box.width / 2;
-    const near = to.at(after ? -1 : 0);
-    const others = items.filter((it) => it !== from);
-    const order = insertNear(others, (it) => it === near, from, after);
-    const group = groupEl ? null : (to[0].group?.id ?? null);
-    return { kind: 'move', sid, el, items, order, from, group, after };
+    return {
+      kind: 'move',
+      sid,
+      el,
+      items,
+      order: stripOrder(items, from, to, after),
+      from,
+      group: groupAfterMove(from, to[0]),
+      after,
+    };
   }
   const pair = pairOf(sid, paneDragId);
   return pair ? { kind: 'unpair', sid, pair } : null;
 }
+
+// `to` is the item the moved one goes next to, or all items of a group that it cannot join.
+function stripOrder(items, from, to, after) {
+  const near = to.at(after ? -1 : 0);
+  const others = items.filter((it) => it !== from);
+  return insertNear(others, (it) => it === near, from, after);
+}
+
+const groupAfterMove = (from, to) => (from.ids.some(joinsNoGroup) ? null : (to.group?.id ?? null));
 
 function markPaneDrop(action) {
   paneStrip.classList.toggle('drop-hot', action?.kind === 'unpair');
@@ -18708,7 +18710,7 @@ function markPaneDrop(action) {
   }
 }
 
-async function movePaneItem({ sid, items, order }) {
+async function movePaneItem({ sid, items, order, savePlaces = true }) {
   const was = items.flatMap((it) => it.ids);
   const ids = order.flatMap((it) => it.ids);
   const tabIds = ids.filter((id) => !isFixedTab(id));
@@ -18721,10 +18723,35 @@ async function movePaneItem({ sid, items, order }) {
     showToast(res.error, 'error');
     return;
   }
-  saveFixedTabPlaces(was, ids);
+  if (savePlaces) saveFixedTabPlaces(was, ids);
   if (addonsMoved) saveAddonOrder(sid, 'tabs', tabIds);
   if (res) applyPaneLayout(sid, res.layout);
   syncPanes();
+}
+
+// `pane move`. The server has saved the order of the two tabs. It does not know the splits and groups of this
+// browser, so a move that touches one is done again here, as a drop does it.
+async function handlePaneMoveEvent({ sessionId: sid, paneId, near, after }) {
+  paneGroups = loadPaneState(PANE_GROUPS_KEY, store);
+  const placed = [
+    ...(panePairs[sid] || []).flatMap((p) => [p.l, p.r]),
+    ...(paneGroups[sid] || []).flatMap((g) => g.ids),
+  ];
+  if (!placed.includes(paneId) && !placed.includes(near)) return;
+  await Promise.all([paneLayouts.has(sid) || fetchPaneLayout(sid), addonsLoaded(sid) || fetchAddons(sid)]);
+  if (!paneLayouts.has(sid) || !addonsLoaded(sid)) return;
+  const itemsIn = (list) => [paneId, near].map((id) => list.find((it) => it.ids.includes(id)));
+  let [from, to] = itemsIn(paneStripItems(sid));
+  if (!from || !to || from.ids.includes(near) || ![from, to].some((it) => it.pair || it.group)) return;
+  const group = groupAfterMove(from, to);
+  // First, because a group shows at its first tab, and that can be the moved one.
+  if ((from.group?.id ?? null) !== group) movePanesToGroup(sid, from.ids, group);
+  const stops = paneStripStops(sid);
+  const items = stops.flatMap((s) => s.items);
+  [from, to] = itemsIn(items);
+  const nextTo = to.group && !group ? stops.find((s) => s.group === to.group).items : [to];
+  const savePlaces = [...from.ids, ...to.ids].some(isFixedTab);
+  await movePaneItem({ sid, items, order: stripOrder(items, from, nextTo, after), savePlaces });
 }
 
 function focusAfterDrag() {

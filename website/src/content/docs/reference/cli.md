@@ -206,7 +206,7 @@ The command asks the open board pages and stores nothing. With several windows i
 
 Adds live panes to a session's view: a web URL or a local file, each a tab next to Board. The commands take `--session` like `doc`.
 
-`pane show`, `pane rename` and `pane rm` take a pane by its id (`p3`), its title or its file name, with or without the extension. A part of the name is enough when it matches one pane. When it matches several, the command lists them and changes nothing.
+`pane show`, `pane move`, `pane rename` and `pane rm` take a pane by its id (`p3`), its title or its file name, with or without the extension. A part of the name is enough when it matches one pane. When it matches several, the command lists them and changes nothing.
 
 ### pane add
 
@@ -230,6 +230,18 @@ Switches the board to a pane of the session, back to the board with `board`, or 
 
 The terminal can be in a split only in the **Tab** [style](/claude-code-kanban/guides/panes/#terminal-tab). In Quake style the pane or the terminal shows alone, and the command prints a warning that says how to change the style.
 
+### pane move
+
+```bash
+claude-code-kanban pane move <tab> --before <tab> | --after <tab> [--session <id>]
+```
+
+Moves a pane or an add-on tab next to another one in the tab row, and saves the order for the session as a [drag](/claude-code-kanban/guides/panes/#work-with-tabs) does. Open boards show the new order at once. The tab on screen and the focus stay.
+
+`board` and `terminal` work on neither side, because the browser keeps their places, the same for all sessions. To put a tab first, use `--before` with the first pane or add-on tab.
+
+On an open board, a [split](/claude-code-kanban/guides/panes/#split-view) moves as one tab. A pane that goes next to a tab in a [group](/claude-code-kanban/guides/panes/#tab-groups) joins the group, and one that goes next to a tab outside it leaves the group. An add-on tab goes past the whole group. With no board open, splits and groups stay as they are.
+
 ### pane rename
 
 ```bash
@@ -252,7 +264,7 @@ Removes the pane. The shell of a shell pane ends.
 claude-code-kanban pane list [--session <id>] [--json]
 ```
 
-Lists the session's panes in tab order as a table of id, kind, title and target. `--json` prints `{rev, panes: [{id, kind, target, title, addedAt}], updatedAt}`.
+Lists the session's panes and add-on tabs in tab order as a table of id, kind, title and target. `--json` prints `{rev, panes: [{id, kind, target, title, addedAt}], updatedAt, addons: [{id, kind, title, target}], tabs: [id]}`; `tabs` is the tab order of both.
 
 ## card
 

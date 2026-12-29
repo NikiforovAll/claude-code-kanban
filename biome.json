@@ -31,6 +31,7 @@
       "public/link-url.js",
       "public/context-window.js",
       "public/group-tree.js",
+      "public/tab-order.js",
       "public/text-match.js",
       "public/inbox.js",
       "public/tree-highlight.js",
@@ -67,6 +68,7 @@
           "linkUrl",
           "MAX_LINKED_DOCS",
           "groupTree",
+          "orderTabs",
           "inbox",
           "textMatch"
         ]

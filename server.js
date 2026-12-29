@@ -4640,6 +4640,15 @@ const sessionAddons = (sessionId) => {
   return [...global, ...session];
 };
 
+const sessionTabs = (sessionId) => [...panes.get(sessionId).panes, ...sessionAddons(sessionId).filter((a) => a.place === 'pane')];
+
+function noTabError(sessionId, id) {
+  const error = sessionAddons(sessionId).some((a) => a.id === id)
+    ? `${id} is an add-on on the rail. Open it with: claude-code-kanban addon show ${id}`
+    : `No pane ${id} in session ${sessionId}`;
+  return { error, code: 'no_pane' };
+}
+
 function noPaneError(sessionId, paneId) {
   const addon = sessionAddons(sessionId).some((a) => a.id === paneId);
   return previewError(
@@ -4726,17 +4735,26 @@ app.post('/api/panes/:sessionId/group', (req, res) => {
   res.json({ success: true, tabs: clients.size });
 });
 
+// The splits and groups live in the browser too. `pane move` saves the order, then tells the open pages which tab
+// went where, so one with a split or group there can move it whole.
+app.post('/api/panes/:sessionId/:paneId/move', (req, res) => {
+  const { sessionId, paneId } = req.params;
+  const { near, after } = req.body || {};
+  const tabs = sessionTabs(sessionId);
+  const isTab = (id) => tabs.some((t) => t.id === id);
+  if (!isTab(paneId)) return res.status(404).json(noTabError(sessionId, paneId));
+  if (!isTab(near) || near === paneId || typeof after !== 'boolean') {
+    return res.status(400).json({ error: 'near must be another pane or add-on tab of the session, and after a boolean', code: 'bad_move' });
+  }
+  broadcast({ type: 'pane:move', sessionId, paneId, near, after });
+  res.json({ success: true, tabs: clients.size });
+});
+
 app.post('/api/panes/:sessionId/:paneId/show', (req, res) => {
   const { sessionId, paneId } = req.params;
-  const own = sessionAddons(sessionId);
-  const tabs = [...panes.get(sessionId).panes, ...own.filter((a) => a.place === 'pane')];
+  const tabs = sessionTabs(sessionId);
   const isTab = (id) => id === 'board' || id === 'terminal' || tabs.some((t) => t.id === id);
-  if (!isTab(paneId)) {
-    const error = own.some((a) => a.id === paneId)
-      ? `${paneId} is an add-on on the rail. Open it with: claude-code-kanban addon show ${paneId}`
-      : `No pane ${paneId} in session ${sessionId}`;
-    return res.status(404).json({ error, code: 'no_pane' });
-  }
+  if (!isTab(paneId)) return res.status(404).json(noTabError(sessionId, paneId));
   if (paneId === 'terminal' && !terminal.isRunning(sessionId)) {
     return res.status(404).json({ error: `Session ${sessionId} has no running terminal on this board`, code: 'no_terminal' });
   }

@@ -5,6 +5,7 @@ const { linkUrl } = require('./public/link-url');
 const { NO_ANSWER, formatScreen, formatClosed } = require('./lib/screen');
 const { contextUse } = require('./public/context-window');
 const groupTree = require('./public/group-tree');
+const { orderTabs } = require('./public/tab-order');
 const { buildSessionMap, findGroupNode, findRows, flatRows, projectCounts, sessionStatus, sessionTitle } = require('./lib/session-map');
 const { MODELS, UUID_RE } = require('./lib/terminal');
 
@@ -164,6 +165,19 @@ const COMMANDS = {
         examples: ['claude-code-kanban pane show p3', 'claude-code-kanban pane show terminal', 'claude-code-kanban pane show p3 --beside terminal'],
         run: runPaneShowCli,
       },
+      move: {
+        summary: 'Move a pane or an add-on tab before or after another one in the tab row',
+        usage: 'claude-code-kanban pane move <tab> --before <tab> | --after <tab> [--session <id>]',
+        flags: {
+          '<tab>': 'A pane or an add-on tab: its id, title or file name, as `pane list` prints them',
+          '--before <tab>': 'The tab it goes in front of',
+          '--after <tab>': 'The tab it goes behind',
+          [SESSION_FLAG]: SESSION_FLAG_HELP,
+        },
+        notes: 'The order is saved for the session, and open boards show it at once. The tab on screen and the focus stay. `board` and `terminal` work on neither side: the browser keeps their places, the same for all sessions, and only the user can drag them. To put a tab first, use --before with the first pane or add-on tab. On an open board, splits and groups act as in a drag: a split counts as one tab, and a pane joins or leaves a group by where it goes.',
+        examples: ['claude-code-kanban pane move p3 --before p1', 'claude-code-kanban pane move Changes --after notes.md'],
+        run: runPaneMoveCli,
+      },
       rename: {
         summary: 'Change the tab title of a pane',
         usage: 'claude-code-kanban pane rename <pane> <title> [--session <id>]',
@@ -188,11 +202,11 @@ const COMMANDS = {
         run: runPaneRmCli,
       },
       list: {
-        summary: 'List the add-on tabs of a session, then its panes in tab order',
+        summary: 'List the panes and add-on tabs of a session, in tab order',
         usage: 'claude-code-kanban pane list [--session <id>] [--json]',
         flags: {
           [SESSION_FLAG]: SESSION_FLAG_HELP,
-          '--json': 'Output JSON ({rev, panes: [{id, kind, target, title, addedAt}], updatedAt, addons: [{id, kind, title, target}]})',
+          '--json': 'Output JSON ({rev, panes: [{id, kind, target, title, addedAt}], updatedAt, addons: [{id, kind, title, target}], tabs: [id]}); tabs is the tab order of both',
         },
         run: runPaneListCli,
       },
@@ -1140,13 +1154,15 @@ async function showTab(sessionId, id, label, place) {
   return 0;
 }
 
+const isFixedTab = (id) => id === 'board' || id === 'terminal';
+
 function tabLabel(id) {
   if (isAddonId(id)) return `add-on ${id}`;
-  return ['board', 'terminal'].includes(id) ? `the ${id}` : `pane ${id}`;
+  return isFixedTab(id) ? `the ${id}` : `pane ${id}`;
 }
 
 async function resolveTabArg(sessionId, arg) {
-  if (['board', 'terminal'].includes(arg) || /^p\d+$/.test(arg) || isAddonId(arg)) return arg;
+  if (isFixedTab(arg) || /^p\d+$/.test(arg) || isAddonId(arg)) return arg;
   const [addons, { panes }] = await Promise.all([addonTabs(sessionId), cliGetJson(panesPath(sessionId), 'Pane list')]);
   return pickNamed([...addons, ...panes], arg, cliTarget(arg), 'pane', sessionId)?.id ?? null;
 }
@@ -1295,9 +1311,11 @@ async function runCardRmCli(args, entry) {
   });
 }
 
+const addonRows = (list) => [...list.global, ...list.session].map(({ id, title, url, place }) => ({ id, title, target: url, place }));
+
 async function sessionAddons(sessionId) {
   const list = await cliGetJson(`/api/addons${sessionQuery({ id: sessionId })}`, 'Add-on list');
-  return [...list.global, ...list.session].map(({ id, title, url, place }) => ({ id, title, target: url, place }));
+  return addonRows(list);
 }
 
 // The rail also holds the panes docked beside the terminal, and `screen` lists them with the add-ons.
@@ -1381,10 +1399,9 @@ function pickNamed(items, word, target, noun, sessionId) {
 const isAddonId = (arg) => /^a\d+$/.test(arg);
 
 // The add-ons in the session's tab row, with the fields of a pane.
-async function addonTabs(sessionId) {
-  const addons = await sessionAddons(sessionId);
-  return addons.filter((a) => a.place === 'pane').map(({ id, title, target }) => ({ id, kind: 'add-on', title, target }));
-}
+const addonTabRows = (addons) => addons.filter((a) => a.place === 'pane').map(({ id, title, target }) => ({ id, kind: 'add-on', title, target }));
+
+const addonTabs = async (sessionId) => addonTabRows(await sessionAddons(sessionId));
 
 // An id goes to the server as it is, so only a name costs a second request. Returns null after printing why.
 async function resolvePaneArg(sessionId, arg) {
@@ -1422,6 +1439,76 @@ async function runPaneShowCli(args, entry) {
   }, resolveTabArg);
 }
 
+async function runPaneMoveCli(args, entry) {
+  const [tabArg] = positionals(args, ['--session', '--before', '--after']);
+  if (!tabArg) {
+    printLeafHelp(entry);
+    return 1;
+  }
+  const after = hasFlag(args, 'after');
+  if (after === hasFlag(args, 'before')) return usageError(entry, after ? 'use --before or --after, not both' : 'say where it goes with --before <tab> or --after <tab>');
+  const nearArg = getArgValue(args, after ? 'after' : 'before');
+  if (!nearArg) return usageError(entry, `${after ? '--after' : '--before'} needs a tab`);
+  const fixed = [tabArg, nearArg].find(isFixedTab);
+  if (fixed) {
+    console.error(`The browser keeps the place of the ${fixed} tab, so \`pane move\` cannot use it. Name a pane or an add-on tab; only the user can drag the ${fixed} tab.`);
+    return 1;
+  }
+  const resolved = await resolveSessionArg(entry, args, PANES_WHY);
+  if (!resolved) return 1;
+  try {
+    return await movePaneTab(resolved.id, tabArg, nearArg, after);
+  } catch (e) { reportCliError(e); return 1; }
+}
+
+// The order is saved by now, so a failure here is only a note.
+async function tellMove(sessionId, id, move) {
+  const res = await cliFetch(`${panesPath(sessionId, id)}/move`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(move),
+  });
+  if (res.ok) return;
+  const why = res.status === 404 ? 'this board server is older than `pane move`' : `the open boards were not told (${res.status})`;
+  console.error(`note: the order is saved, but ${why}, so a split or a group may show the tab in another place. Restart the board to update it.`);
+}
+
+async function movePaneTab(sessionId, tabArg, nearArg, after) {
+  const [list, { panes }] = await Promise.all([
+    cliGetJson(`/api/addons${sessionQuery({ id: sessionId })}`, 'Add-on list'),
+    cliGetJson(panesPath(sessionId), 'Pane list'),
+  ]);
+  const addons = addonRows(list);
+  const row = orderTabs(addons.filter((a) => a.place === 'pane'), panes, list.tabs ?? []);
+  const pick = (arg) => {
+    if (row.some((t) => t.id === arg)) return arg;
+    const onRail = addons.some((a) => a.id === arg);
+    if (!onRail) return pickNamed(row, arg, cliTarget(arg), 'tab', sessionId)?.id;
+    console.error(`${arg} is an add-on on the rail, not a tab. Make it a tab with: claude-code-kanban addon move ${arg} --place pane`);
+  };
+  const id = pick(tabArg);
+  const near = id && pick(nearArg);
+  if (!near) return 1;
+  if (id === near) {
+    console.error(`Both names are ${tabLabel(id)}. Name another tab to put it next to.`);
+    return 1;
+  }
+  if (!list.tabs && [id, near].some(isAddonId)) {
+    console.error('This board server is too old to save the place of an add-on tab. Restart the board to update it.');
+    return 1;
+  }
+  const was = row.map((t) => t.id);
+  const ids = was.filter((t) => t !== id);
+  ids.splice(ids.indexOf(near) + (after ? 1 : 0), 0, id);
+  const order = ids.filter((t) => !isAddonId(t));
+  if (order.join() !== panes.map((p) => p.id).join() && !await cliSendJson('PATCH', panesPath(sessionId), { order }, 'Pane move')) return 1;
+  if (list.tabs && ids.some(isAddonId) && ids.join() !== was.join()
+    && !await cliSendJson('PUT', '/api/addons/order', { session: sessionId, tabs: ids }, 'Pane move')) return 1;
+  await tellMove(sessionId, id, { near, after });
+  console.log(`Moved ${tabLabel(id)} ${after ? 'after' : 'before'} ${tabLabel(near)} in session ${sessionId.slice(0, 8)}`);
+  return 0;
+}
+
 async function runPaneRenameCli(args, entry) {
   const words = positionals(args, ['--session']).slice(1);
   if (!words.length) {
@@ -1448,12 +1535,16 @@ async function runPaneListCli(args, entry) {
   const resolved = await resolveSessionArg(entry, args, PANES_WHY);
   if (!resolved) return 1;
   try {
-    const [layout, addons] = await Promise.all([cliGetJson(panesPath(resolved.id), 'Pane list'), addonTabs(resolved.id)]);
-    const rows = [
-      ...addons.map((a) => [a.id, a.kind, a.title, a.target.split(/[?#]/)[0]]),
-      ...layout.panes.map((p) => [p.id, p.dock ? `${p.kind} (dock)` : p.kind, p.title, p.target]),
-    ];
-    if (args.includes('--json')) console.log(JSON.stringify({ ...layout, addons }, null, 2));
+    const [layout, list] = await Promise.all([
+      cliGetJson(panesPath(resolved.id), 'Pane list'),
+      cliGetJson(`/api/addons${sessionQuery({ id: resolved.id })}`, 'Add-on list'),
+    ]);
+    const addons = addonTabRows(addonRows(list));
+    const tabs = orderTabs(addons, layout.panes, list.tabs ?? []);
+    const rows = tabs.map((t) => (isAddonId(t.id)
+      ? [t.id, t.kind, t.title, t.target.split(/[?#]/)[0]]
+      : [t.id, t.dock ? `${t.kind} (dock)` : t.kind, t.title, t.target]));
+    if (args.includes('--json')) console.log(JSON.stringify({ ...layout, addons, tabs: tabs.map((t) => t.id) }, null, 2));
     else if (!rows.length) console.log(`No panes for session ${resolved.id.slice(0, 8)}.`);
     else printTable(['ID', 'KIND', 'TITLE', 'TARGET'], rows);
     return 0;

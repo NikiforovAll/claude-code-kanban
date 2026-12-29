@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { terminalTabEnabled } = require('../lib/terminal-tab');
+const { orderTabs } = require('../public/tab-order');
 const { scratchConfigDir, startServer } = require('./helpers/server');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
@@ -37,8 +38,8 @@ describe('terminal style config', () => {
   });
 });
 
-const CONSTS = ['splitSideOf', 'otherSide', 'pairOf', 'withoutTabs', 'isAddonId', 'isFixedTab', 'joinsNoGroup', 'addonsOf', 'savesTabOrder', 'addonsLoaded', 'paneViewKey', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems', 'unsplitTab', 'boardPlaceIn'];
-const FNS = ['tabPanes', 'orderTabs', 'movePaneItem', 'saveAddonOrder', 'leaveGoneTab', 'applyPaneLayout', 'applyAddons', 'addonItems', 'fillAddonUrl', 'closeFocusedPane', 'focusedPaneId', 'activePane', 'paneById', 'paneTabIds', 'getPanePairs', 'setPanePairs', 'getPaneGroups', 'groupOfTabs', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'dropTerminalPair', 'dropTerminalPairs', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'notePairFocus', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'pairBeside', 'placeTab', 'noteTabShown', 'leaveTab', 'handlePaneShowEvent', 'handleTerminalShowEvent', 'offerTab', 'revealPane', 'updatePaneGroup', 'togglePaneGroup', 'insertNear', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'paneDropAction', 'saveFixedTabPlaces', 'wantsTerminal', 'wantsTerminalFor'];
+const CONSTS = ['splitSideOf', 'otherSide', 'pairOf', 'withoutTabs', 'isAddonId', 'isFixedTab', 'joinsNoGroup', 'addonsOf', 'savesTabOrder', 'addonsLoaded', 'paneViewKey', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems', 'unsplitTab', 'boardPlaceIn', 'groupAfterMove'];
+const FNS = ['tabPanes', 'movePaneItem', 'stripOrder', 'handlePaneMoveEvent', 'movePanesToGroup', 'saveAddonOrder', 'leaveGoneTab', 'applyPaneLayout', 'applyAddons', 'addonItems', 'fillAddonUrl', 'closeFocusedPane', 'focusedPaneId', 'activePane', 'paneById', 'paneTabIds', 'getPanePairs', 'setPanePairs', 'getPaneGroups', 'groupOfTabs', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'dropTerminalPair', 'dropTerminalPairs', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'notePairFocus', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'pairBeside', 'placeTab', 'noteTabShown', 'leaveTab', 'handlePaneShowEvent', 'handleTerminalShowEvent', 'offerTab', 'revealPane', 'updatePaneGroup', 'togglePaneGroup', 'insertNear', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'paneDropAction', 'saveFixedTabPlaces', 'wantsTerminal', 'wantsTerminalFor'];
 
 function board({ tab = true, panes = ['p1', 'p2'], place = 0, boardPlace = 0, running = true, available = true, mode = false, active, pairs = [], groups = [], forwards = false, addons, loadedPanes = true } = {}) {
   const modes = new Set(mode ? ['s'] : []);
@@ -73,6 +74,7 @@ function board({ tab = true, panes = ['p1', 'p2'], place = 0, boardPlace = 0, ru
     setPaneGroups: (sid, g) => {
       ctx.paneGroups = { [sid]: g };
     },
+    orderTabs, PANE_GROUPS_KEY: '', loadPaneState: () => ctx.paneGroups, fetchPaneLayout: () => log.push('fetch panes'),
     noteGroupFocus() {}, splitPaneFrameFocused: () => false, syncTabs() {}, syncPanes() {}, syncTerminal() {}, closePanePop() {},
     focusActivePane: () => log.push('focus pane'),
     focusTerminalPane: () => log.push('focus terminal'),
@@ -253,6 +255,65 @@ describe('the place of the Board and Terminal tabs', () => {
       await move(b, 'a1', 'p2', true);
       await new Promise(setImmediate);
       assert.deepEqual(b.log.slice(1), ['PUT refused', 'fetch add-ons']);
+    });
+  });
+
+  describe('moved by the CLI, with the plain order saved before the page hears of it', () => {
+    const P = ['p1', 'p2', 'p3', 'p4'];
+    const group = [{ id: 'g', name: 'G', color: 'blue', ids: ['p1', 'p2'] }];
+    async function told(over, paneId, near, after) {
+      const moved = (ids) => {
+        const rest = ids.filter((id) => id !== paneId);
+        rest.splice(rest.indexOf(near) + (after ? 1 : 0), 0, paneId);
+        return rest;
+      };
+      const saved = { panes: P, ...over };
+      if (saved.addons?.tabs) {
+        const tabs = moved(saved.addons.tabs);
+        Object.assign(saved, { addons: { ...saved.addons, tabs }, panes: tabs.filter((id) => id.startsWith('p')) });
+      } else saved.panes = moved(saved.panes);
+      const b = board(saved);
+      await b.handlePaneMoveEvent({ sessionId: 's', paneId, near, after });
+      return { items: b.items(), log: b.log, groups: Array.from(b.getPaneGroups('s'), (g) => Array.from(g.ids).join()), active: b.getActivePaneId('s') };
+    }
+
+    it('writes nothing when neither tab is in a split or a group', async () => {
+      assert.deepEqual((await told({}, 'p1', 'p3', true)).log, []);
+      assert.deepEqual((await told({ pairs: [{ l: 'p1', r: 'p2', f: 'l' }] }, 'p4', 'p3', false)).log, []);
+    });
+
+    it('takes a split as one tab, on either side of the move', async () => {
+      const pairs = [{ l: 'p2', r: 'p3', f: 'l' }];
+      assert.deepEqual((await told({ pairs, active: 'p4' }, 'p2', 'p4', true)).items, ['terminal', 'board', 'p1', 'p4', 'p2|p3']);
+      const before = await told({ panes: ['p2', 'p1', 'p3', 'p4'], pairs, active: 'p4' }, 'p1', 'p3', false);
+      assert.deepEqual([before.items, before.active], [['terminal', 'board', 'p1', 'p2|p3', 'p4'], 'p4']);
+      assert.deepEqual((await told({ pairs }, 'p2', 'p3', true)).log, []);
+    });
+
+    it('takes a split with the board along, and keeps Board and Terminal in place otherwise', async () => {
+      assert.deepEqual((await told({ pairs: [{ l: 'p1', r: 'board', f: 'l' }] }, 'p1', 'p3', true)).items, ['terminal', 'p2', 'p3', 'p1|board', 'p4']);
+      assert.deepEqual((await told({ boardPlace: 1, pairs: [{ l: 'p3', r: 'p4', f: 'l' }] }, 'p3', 'p1', false)).items, ['terminal', 'p3|p4', 'board', 'p1', 'p2']);
+    });
+
+    it('joins the group it lands in, and leaves its own', async () => {
+      const join = await told({ groups: group }, 'p4', 'p1', true);
+      assert.deepEqual([join.items, join.groups], [['terminal', 'board', 'p1', 'p4', 'p2', 'p3'], ['p1,p2,p4']]);
+      const leave = await told({ groups: group }, 'p1', 'p3', true);
+      assert.deepEqual([leave.items, leave.groups], [['terminal', 'board', 'p2', 'p3', 'p1', 'p4'], ['p2']]);
+      const first = await told({ groups: [{ ...group[0], ids: ['p2', 'p3'] }] }, 'p3', 'p1', false);
+      assert.deepEqual([first.items, first.groups, first.log], [['terminal', 'board', 'p3', 'p1', 'p2', 'p4'], ['p2'], []]);
+    });
+
+    it('puts an add-on past the whole group', async () => {
+      const addons = { global: [], session: [addon('a2')], tabs: ['p1', 'a2', 'p2', 'p3', 'p4'] };
+      const r = await told({ groups: group, addons }, 'a2', 'p1', true);
+      assert.deepEqual([r.items, r.groups, r.log], [['terminal', 'board', 'p1', 'p2', 'a2', 'p3', 'p4'], ['p1,p2'], [{ PUT: ['p1', 'p2', 'a2', 'p3', 'p4'] }]]);
+    });
+
+    it('saves nothing while the lists are not here', async () => {
+      const r = await told({ groups: group, addons: null }, 'p1', 'p3', true);
+      assert.deepEqual(r.log, ['fetch add-ons']);
+      assert.deepEqual((await told({ groups: group, addons: null }, 'p4', 'p3', true)).log, []);
     });
   });
 
