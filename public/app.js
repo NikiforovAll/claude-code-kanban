@@ -8042,6 +8042,8 @@ async function deleteTask(taskId, sessionId) {
 //#endregion
 
 //#region HELP
+const IS_MAC = /^Mac/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+
 // Each tab shows its groups two to a row; a pair shares grid rows, so the two headings sit level and
 // the shorter group leaves empty rows. `combo` joins the keys with a plus (a chord) instead of
 // listing them as alternatives. The `hub` tab only works inside Claude Code Hub.
@@ -8087,6 +8089,9 @@ const SHORTCUT_TABS = [
           { keys: ['Ctrl', 'Click'], combo: true, label: 'Open a file link as a pane beside the current tab' },
           { keys: ['Ctrl', 'Shift', 'Click'], combo: true, label: 'Open a file link as a pane on its own' },
           { keys: ['{', '}'], label: 'Focus left / right side of a split' },
+          ...(IS_MAC
+            ? []
+            : [{ keys: ['Alt', '← / →'], combo: true, label: 'Focus left / right side of a split, from anywhere' }]),
           {
             keys: ['Alt', '{ / }'],
             combo: true,
@@ -8244,7 +8249,6 @@ const SHORTCUT_TABS = [
 ];
 
 // macOS names Control, Option and Shift by their symbols.
-const IS_MAC = /^Mac/i.test(navigator.userAgentData?.platform || navigator.platform || '');
 const MAC_KEYS = { Ctrl: '⌃', Alt: '⌥', Shift: '⇧' };
 if (IS_MAC) document.getElementById('new-session-btn')?.setAttribute('title', 'New session (⌃⌥N)');
 
@@ -17042,6 +17046,8 @@ function activePane(sid) {
   return tabPanes(sid).find((p) => p.id === id) || null;
 }
 
+let splitKeysClaimed = false;
+
 function syncPanes() {
   const sid = paneSessionId();
   if (sid !== paneLayoutSid) {
@@ -17065,6 +17071,10 @@ function syncPanes() {
   sessionView.classList.toggle('pane-mode', split ? !boardSide : !!pane);
   sessionView.classList.toggle('split-mode', !!split);
   const term = terminalCovers();
+  if (splitKeysClaimed !== (!!split && !term)) {
+    splitKeysClaimed = !splitKeysClaimed;
+    pushTerminalClaims();
+  }
   sessionView.classList.toggle('terminal-mode', term);
   if (wantsTerminal()) terminalFinish.delete(sid);
   const inTerminal = terminalSelected();
@@ -19097,6 +19107,15 @@ function terminalShortcut(e, probe = false) {
   if (ctrlShift && e.code === 'Period') return currentSessionId ? () => toggleSessionSticky(currentSessionId) : null;
   if (ctrlAlt && (e.code === 'KeyN' || e.code === 'KeyR') && terminalAvailable()) {
     return () => openNewSession(null, e.code === 'KeyR');
+  }
+  // On macOS, Option+arrows move by word in the terminal and in text fields.
+  const side = e.code === 'ArrowLeft' ? 'l' : e.code === 'ArrowRight' ? 'r' : null;
+  if (side && e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
+    if (IS_MAC || !shownPaneSplit() || (!probe && isAnyModalOpen())) return null;
+    return () => {
+      focusPaneSide(side);
+      focusActivePane();
+    };
   }
   if ((e.code === 'ArrowUp' || e.code === 'ArrowDown') && e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
     if (!(probe || terminalPaneFocused() || isShowCardFocused() || isDockFocused()) || dockRailItems().length < 2)

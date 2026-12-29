@@ -79,9 +79,9 @@ Show two tabs side by side, for example the board next to a report Claude is wri
 - <kbd>Ctrl</kbd>+click (<kbd>Cmd</kbd> on macOS) a file link to open the file beside the current tab. With <kbd>Shift</kbd> too, the file opens in a pane on its own. The keyboard goes to the file.
 - Ask Claude to show a file next to the terminal. It runs [`pane add --beside terminal`](/claude-code-kanban/reference/cli/#pane-add).
 - Drag the divider to resize the sides, or to an edge to end the split. Double-click it to reset.
-- <kbd>&#123;</kbd> and <kbd>&#125;</kbd> move focus to the left or right side.
+- <kbd>Alt+←</kbd> and <kbd>Alt+→</kbd> move focus to the left or right side, also from the terminal. On macOS, use <kbd>&#123;</kbd> and <kbd>&#125;</kbd>, which work on every system.
 - <kbd>[</kbd> and <kbd>]</kbd> treat a split as one tab.
-- With <kbd>Alt</kbd>, these keys also work while you type in a shell pane or in the terminal in the Tab style.
+- With <kbd>Alt</kbd>, <kbd>[</kbd>, <kbd>]</kbd>, <kbd>&#123;</kbd> and <kbd>&#125;</kbd> also work while you type in a shell pane or in the terminal in the Tab style.
 - With the terminal in the **Tab** [style](#terminal-tab), it can be a side of a split too. When the terminal ends, the other side shows alone, and the split comes back when the terminal runs again.
 
 You can keep several splits. Click a tab outside a split to show it alone. The split comes back when you go to one of its tabs. The server stores the splits of each session, so every browser shows them. The divider position is the same for all splits and stays in your browser.

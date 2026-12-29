@@ -88,7 +88,7 @@ function board({ tab = true, panes = ['p1', 'p2'], order = [], running = true, a
     splitPaneFrameFocused: () => false, syncTabs() {}, syncPanes() {}, syncTerminal() {}, closePanePop() {},
     focusActivePane: () => log.push('focus pane'),
     focusTerminalPane: () => log.push('focus terminal'),
-    terminalPaneFocused: () => ctx.wantsTerminalFor('s'), zoomDelta: () => undefined, matchKey: () => false, inPageField: () => false, isAnyModalOpen: () => false,
+    terminalPaneFocused: () => ctx.wantsTerminalFor('s'), zoomDelta: () => undefined, matchKey: () => false, IS_MAC: false, inPageField: () => false, isAnyModalOpen: () => false,
     PANE_ACTIVE_KEY: '', CLOSED_GROUPS_KEY: '', TAB_HISTORY_KEY: '', TERMINAL_SHOWN_KEY: '', TERMINAL_MODES_KEY: '',
   };
   vm.createContext(ctx);
@@ -116,6 +116,30 @@ function board({ tab = true, panes = ['p1', 'p2'], order = [], running = true, a
 const settled = () => new Promise(setImmediate);
 const digit = (n) => ({ ctrlKey: true, altKey: true, key: String(n), code: `Digit${n}`, target: null });
 const TB = { l: 'terminal', r: 'board', f: 'l' };
+
+describe('Alt+Left and Alt+Right', () => {
+  const arrow = (d) => ({ altKey: true, key: `Arrow${d}`, code: `Arrow${d}`, target: null });
+
+  it('move to the side of the split, and stay on it when pressed again', () => {
+    const b = board({ mode: true, active: 'board', pairs: [TB] });
+    const tabs = ['Right', 'Right', 'Left'].map((d) => {
+      b.terminalShortcut(arrow(d))();
+      return b.now().tab;
+    });
+    assert.deepEqual(tabs, ['board', 'board', 'terminal']);
+    assert.deepEqual(b.log, ['focus pane', 'focus pane', 'focus pane']);
+  });
+
+  it('stay with the terminal and the page when no split is on screen, on macOS, and with another modifier', () => {
+    const split = { mode: true, active: 'board', pairs: [TB] };
+    assert.equal(board({ mode: true }).terminalShortcut(arrow('Left'), true), null);
+    assert.equal(board({ mode: true, tab: false, active: 'p1', pairs: [{ l: 'p1', r: 'p2' }] }).terminalShortcut(arrow('Left'), true), null);
+    const mac = board(split);
+    mac.IS_MAC = true;
+    assert.equal(mac.terminalShortcut(arrow('Left'), true), null);
+    assert.equal(board(split).terminalShortcut({ ...arrow('Left'), shiftKey: true }, true), null);
+  });
+});
 
 const addon = (id, over) => ({ id, title: `T${id}`, url: `http://localhost:1/${id}?s={sessionId}`, place: 'pane', params: {}, ...over });
 
