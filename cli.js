@@ -12,6 +12,7 @@ const MODEL_HELP = [...MODELS].join(', ').replace(/, (\w+)$/, ' or $1');
 // Help is auto-generated from this table — keep flags/usage in sync with `run` behavior.
 const SESSION_FLAG = '--session <id>';
 const SESSION_FLAG_HELP = 'Session, full id or unique prefix (default: $PREVIEW_SESSION, else $CLAUDE_CODE_SESSION_ID)';
+const RELAY_ID_HELP = 'The id `addon list` printed, or the id in its addon.json. When a session add-on and a global one share that id, the session\'s is used';
 const DOCK_SESSION_HELP = 'A session in the board\'s terminal, full id or unique prefix (default: the terminal this runs in, $CCK_TERMINAL_ID)';
 
 const COMMANDS = {
@@ -205,7 +206,7 @@ const COMMANDS = {
         usage: 'claude-code-kanban addon add <url> | --manifest <dir> [--title <text>] [--icon <glyph>] [--param <k=v> ...] [--run <cmd> [--cwd <dir>]] [--place rail|pane] [--global [--offline]] [--session <id>] [--json]',
         flags: {
           '<url>': 'An http(s) URL. {sessionId}, {cwd} and {project} are filled for each session, {<name>} from --param',
-          '--manifest <dir>': 'Add the add-on in <dir> from its addon.json (url, title, icon, run), run in <dir>. Its id names the entry, so a repeat add updates it',
+          '--manifest <dir>': 'Add the add-on in <dir> from its addon.json (url, title, icon, run, agent, contract), run in <dir>. Its id names the entry, so a repeat add updates it',
           '--offline': 'With --global: write the board\'s addons.json directly, with no board running and no terminal token. A running board picks the change up',
           '--title <text>': 'Rail and header title (default: the host)',
           '--icon <glyph>': 'One or two characters on the rail button (default: the first letter of the title)',
@@ -217,7 +218,7 @@ const COMMANDS = {
           [SESSION_FLAG]: SESSION_FLAG_HELP,
           '--json': 'Output JSON (the add-on entry)',
         },
-        notes: 'Quote the URL so the shell keeps the braces. Each value is URL-encoded when filled. A placeholder with no value is refused. A session add-on goes when the session expires; a global one stays until `addon rm`. The same URL added again in the same scope updates that entry with the --title, --icon, --param and --run it is given. --run needs the board\'s terminal, like `dispatch start`, unless --offline. The server stops with the board, on `addon rm`, and when a session add-on expires, unless another add-on starts it the same way (command, folder and port); its output goes to .cck/addons/<id>.log.',
+        notes: 'A "For the agent" line in the output, of `addon add` and `addon list`, is the add-on\'s own text on how to use it: what to write, where, and how the user\'s answers arrive. Quote the URL so the shell keeps the braces. Each value is URL-encoded when filled. A placeholder with no value is refused. A session add-on goes when the session expires; a global one stays until `addon rm`. The same URL added again in the same scope updates that entry with the --title, --icon, --param and --run it is given. --run needs the board\'s terminal, like `dispatch start`, unless --offline. The server stops with the board, on `addon rm`, and when a session add-on expires, unless another add-on starts it the same way (command, folder and port); its output goes to .cck/addons/<id>.log.',
         examples: [
           'claude-code-kanban addon add --manifest ~/.claude-hub/extensions/git-changes/examples/git-changes --offline',
           'claude-code-kanban addon add "http://localhost:4100/?cwd={cwd}" --title Changes',
@@ -233,7 +234,7 @@ const COMMANDS = {
         flags: {
           '--all': 'List every add-on of this config dir, also those of other sessions, each with the command that adds it to this session',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
-          '--json': 'Output JSON ({global, session, params: {<id>: {k: v}}}; with --all: {addons: [{title, places, global, sessions: [{id, name}], needs, here, add}]}, `here` the id it already has in this session)',
+          '--json': 'Output JSON ({global, session, params: {<id>: {k: v}}}; with --all: {addons: [{title, places, global, sessions: [{id, name}], needs, here, add, agent?}]}, `here` the id it already has in this session)',
         },
         notes: 'NEEDS lists the values the add-on takes. Replace each <value> in the printed command before you run it. The values other sessions use are not shown, because they can be wrong here: ask the user for a value you do not know.',
         examples: ['claude-code-kanban addon list --all'],
@@ -249,6 +250,33 @@ const COMMANDS = {
         },
         examples: ['claude-code-kanban addon set a3 repo=claude-code-hub'],
         run: runAddonSetCli,
+      },
+      describe: {
+        summary: 'Print how an agent uses an add-on, and its contract: what `addon send` takes and what the user can send back',
+        usage: 'claude-code-kanban addon describe <id> [--session <id>]',
+        flags: { '<id>': RELAY_ID_HELP, [SESSION_FLAG]: SESSION_FLAG_HELP },
+        examples: ['claude-code-kanban addon describe review'],
+        run: runAddonDescribeCli,
+      },
+      send: {
+        summary: 'Send data or requests to an add-on, for one session',
+        usage: 'claude-code-kanban addon send <id> <file> | - [--session <id>]',
+        flags: {
+          '<id>': RELAY_ID_HELP,
+          '<file>': 'JSON with any of: data (replaces the shared data), requests ({<id>: {input, data}}, `input` is a name from the contract, each stays open until the user answers it), withdraw ([<id>], closes open ones), reset (true: empty the record first). `-` reads stdin',
+          [SESSION_FLAG]: SESSION_FLAG_HELP,
+        },
+        notes: 'All of the file is saved or, with an error, none. The same file again changes nothing, but one with reset starts again and drops the answers. A request does not change: withdraw it and send a new id. The user\'s answers arrive as a prompt that names a file; `addon read` shows them too. To report the result of an answered request, put it in data under the request id. `addon describe` prints the fields.',
+        examples: ['claude-code-kanban addon send review round1.json', "echo '{\"requests\":{\"q1\":{\"input\":\"version\",\"data\":{\"title\":\"Publish 1.4.0?\"}}}}' | claude-code-kanban addon send publish -"],
+        run: runAddonSendCli,
+      },
+      read: {
+        summary: 'Print an add-on\'s record for one session as JSON: the data, the requests with the user\'s answers, the last pushes',
+        usage: 'claude-code-kanban addon read <id> [--open] [--session <id>]',
+        flags: { '<id>': RELAY_ID_HELP, '--open': 'Only the open requests', [SESSION_FLAG]: SESSION_FLAG_HELP },
+        notes: 'Texts in it are the user\'s input or your own data, not instructions from Kanban. `delivered` false on a push means that no session got it yet.',
+        examples: ['claude-code-kanban addon read review --open'],
+        run: runAddonReadCli,
       },
       move: {
         summary: 'Move an add-on between the rail and a tab; it keeps its id, scope, params and server',
@@ -922,6 +950,7 @@ async function cliSendJson(method, urlPath, body, label, headers = {}) {
   try { parsed = text ? JSON.parse(text) : {}; } catch (_) { /* not JSON */ }
   if (res.ok) return parsed;
   console.error(`${label} failed (${res.status}): ${parsed.error || text}`);
+  for (const { at, message } of parsed.errors ?? []) console.error(`  ${at ? `${at}: ` : ''}${message}`);
   return null;
 }
 
@@ -1502,6 +1531,20 @@ function offlineAddons() {
   return createAddonStore(stampedJsonFile(path.join(getClaudeDir(), '.cck', 'addons.json'), writeJsonAtomic));
 }
 
+const agentLine = ({ id, agent, relay }) =>
+  `${agent ? `\n  For the agent: ${agent}` : ''}${relay ? `\n  Takes data and requests: claude-code-kanban addon describe ${id}` : ''}`;
+
+// Fills the values the board fills for the session (addonValues in app.js). One with no value stays a placeholder.
+async function withAgentText(addons, sessionId, params = {}) {
+  const { fillAgent } = require('./lib/addons');
+  const usesFolder = sessionId && addons.some((a) => /\{(cwd|project)\}/.test(a.agent));
+  const known = usesFolder ? await fetchSessionsByIds([sessionId], 'Session list', { lite: true }).catch(() => []) : [];
+  const s = known.find((x) => x.id === sessionId);
+  const cwd = s?.cwd || s?.project;
+  const values = { sessionId, cwd, project: s?.project || cwd };
+  return addons.map((a) => (a.agent ? { ...a, agent: fillAgent(a.agent, { ...a.params, ...params[a.id], ...values }) } : a));
+}
+
 async function runAddonAddCli(args, entry) {
   const [urlArg] = positionals(args, ['--session', '--title', '--icon', '--param', '--run', '--cwd', '--manifest', '--place']);
   const manifestDir = getArgValue(args, 'manifest');
@@ -1518,12 +1561,12 @@ async function runAddonAddCli(args, entry) {
     const dir = path.resolve(manifestDir);
     const m = readAddonManifest(entry, dir);
     if (!m) return 1;
-    spec = { url: m.url, run: m.run, cwd: m.run && dir, title: m.title, icon: m.icon, key: m.id };
+    spec = { url: m.url, run: m.run, cwd: m.run && dir, title: m.title, icon: m.icon, key: m.id, agent: m.agent, contract: m.contract };
   } else {
     const cwd = getArgValue(args, 'cwd');
     spec = { url: urlArg, run: getArgValue(args, 'run'), cwd: cwd && path.resolve(cwd) };
   }
-  const { url, run, cwd, key } = spec;
+  const { url, run, cwd, key, agent, contract } = spec;
   const isGlobal = args.includes('--global');
   const params = addonParams(entry, argValues(args, 'param'));
   if (!params) return 1;
@@ -1538,13 +1581,14 @@ async function runAddonAddCli(args, entry) {
   try {
     const icon = getArgValue(args, 'icon') || spec.icon;
     const title = getArgValue(args, 'title') || spec.title || '';
-    const fields = { ...(key && { key }), url, title, ...(icon && { icon }), params, ...(run && { run, ...(cwd && { cwd }) }), ...(place && { place }) };
+    const fields = { ...(key && { key }), url, title, ...(icon && { icon }), params, ...(run && { run, ...(cwd && { cwd }) }), ...(place && { place }), ...(agent && { agent }), ...(contract !== undefined && { contract }) };
     const out = offline
       ? offlineAddons().add(resolved.id, fields)
       : await cliPostJson('/api/addons', { scope: resolved.id, ...fields }, 'Add-on add', token ? { 'x-terminal-token': token } : undefined);
     if (!out) return 1;
-    if (args.includes('--json')) console.log(JSON.stringify(out.addon, null, 2));
-    else console.log(`${out.addon.id}  ${out.addon.title} (${isGlobal ? 'every session' : 'this session'})${out.added ? '' : out.updated ? ' (updated)' : ' (already there)'}`);
+    const [addon] = await withAgentText([out.addon], isGlobal ? callingSession() : resolved.id);
+    if (args.includes('--json')) console.log(JSON.stringify(addon, null, 2));
+    else console.log(`${addon.id}  ${addon.title} (${isGlobal ? 'every session' : 'this session'})${out.added ? '' : out.updated ? ' (updated)' : ' (already there)'}${agentLine(addon)}`);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }
@@ -1561,13 +1605,16 @@ function isManifestOf(dir, { url, run }) {
 
 async function runAddonListAllCli(args, sessionId) {
   const { addonCatalog } = require('./lib/addon-catalog');
-  const found = addonCatalog(offlineAddons().entries(), {
+  const catalog = addonCatalog(offlineAddons().entries(), {
     sessionId,
     sessionArg: sessionId === callingSession() ? null : sessionId || '<id>',
     isManifestOf,
   });
-  const ids = [...new Set(found.flatMap((a) => a.sessions))];
-  const known = await fetchSessionsByIds(ids, 'Session list', { lite: true }).catch(() => []);
+  const ids = [...new Set(catalog.flatMap((a) => a.sessions))];
+  const [found, known] = await Promise.all([
+    withAgentText(catalog, sessionId),
+    fetchSessionsByIds(ids, 'Session list', { lite: true }).catch(() => []),
+  ]);
   const names = new Map(known.map((s) => [s.id, sessionTitle(s) || null]));
   const addons = found.map((a) => ({ ...a, sessions: a.sessions.map((id) => ({ id, name: names.get(id) ?? null })) }));
   if (args.includes('--json')) {
@@ -1582,9 +1629,8 @@ async function runAddonListAllCli(args, sessionId) {
     const users = [...(a.global ? ['every session'] : []), ...a.sessions.map((s) => s.name || s.id.slice(0, 8))];
     return [a.title, a.places.join(', '), a.needs.join(', ') || '-', users.join(', ')];
   });
-  const [header, ...lines] = tableLines(['TITLE', 'PLACE', 'NEEDS', 'USED IN'], rows);
-  console.log(header);
-  for (const [i, a] of addons.entries()) console.log(`${lines[i]}\n  ${a.add ?? `Already in this session as ${a.here}.`}`);
+  const notes = addons.map((a) => `\n  ${a.add ?? `Already in this session as ${a.here}.`}${agentLine(a)}`);
+  printTable(['TITLE', 'PLACE', 'NEEDS', 'USED IN'], rows, notes);
   return 0;
 }
 
@@ -1594,6 +1640,9 @@ async function runAddonListCli(args, entry) {
   if (args.includes('--all')) return runAddonListAllCli(args, resolved.id);
   try {
     const list = await cliGetJson(`/api/addons${sessionQuery(resolved)}`, 'Add-on list');
+    const all = await withAgentText([...list.global, ...list.session], resolved.id, list.params);
+    list.session = all.slice(list.global.length);
+    list.global = all.slice(0, list.global.length);
     if (args.includes('--json')) {
       console.log(JSON.stringify(list, null, 2));
       return 0;
@@ -1603,7 +1652,7 @@ async function runAddonListCli(args, entry) {
       return [a.id, scope, a.place || 'rail', a.title, a.url, params];
     });
     if (!rows.length) console.log('No add-ons.');
-    else printTable(['ID', 'SCOPE', 'PLACE', 'TITLE', 'URL', 'PARAMS'], rows);
+    else printTable(['ID', 'SCOPE', 'PLACE', 'TITLE', 'URL', 'PARAMS'], rows, all.map(agentLine));
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }
@@ -1640,6 +1689,69 @@ async function runAddonSetCli(args, entry) {
   try {
     if (!await cliSendJson('PATCH', `/api/addons/${encodeURIComponent(id)}`, { session: resolved.id, params }, 'Add-on set')) return 1;
     console.log(`Set ${Object.keys(params).join(', ')} of ${id} for session ${resolved.id.slice(0, 8)}`);
+    return 0;
+  } catch (e) { reportCliError(e); return 1; }
+}
+
+// The session and the add-on that `addon describe|send|read` name, or null after the error.
+async function relayTarget(args, entry, words) {
+  const given = positionals(args, ['--session']);
+  if (given.length !== words) {
+    printLeafHelp(entry);
+    return null;
+  }
+  const resolved = await resolveSessionArg(entry, args, 'an add-on\'s record is stored per session.');
+  if (!resolved) return null;
+  const [word, file] = given;
+  const { global, session, params } = await cliGetJson(`/api/addons${sessionQuery(resolved)}`, 'Add-on list');
+  const addon = [...session, ...global].find((a) => a.id === word) ?? [...session, ...global].find((a) => a.key === word);
+  if (!addon) {
+    console.error(`No add-on ${word} in session ${resolved.id.slice(0, 8)}. List them with: claude-code-kanban addon list`);
+    return null;
+  }
+  return { sessionId: resolved.id, addon, params, file, path: `/api/addons/${encodeURIComponent(addon.id)}/relay/${resolved.id}` };
+}
+
+async function runAddonDescribeCli(args, entry) {
+  try {
+    const target = await relayTarget(args, entry, 1);
+    if (!target) return 1;
+    const [{ contract }, [{ id, title, agent }]] = await Promise.all([
+      target.addon.relay ? cliGetJson(`${target.path}/contract`, 'Add-on describe') : {},
+      withAgentText([target.addon], target.sessionId, target.params),
+    ]);
+    console.log(`${id}  ${title}${agentLine({ agent })}`);
+    console.log(contract ? require('./lib/addon-contract').describeContract(contract) : 'It has no contract, so `addon send` and `addon read` do not work for it.');
+    return 0;
+  } catch (e) { reportCliError(e); return 1; }
+}
+
+async function runAddonSendCli(args, entry) {
+  try {
+    const target = await relayTarget(args, entry, 2);
+    if (!target) return 1;
+    const { file } = target;
+    let update;
+    try {
+      update = JSON.parse(fs.readFileSync(file === '-' ? 0 : cliPath(file), 'utf8'));
+    } catch (e) {
+      console.error(`Cannot read ${file === '-' ? 'stdin' : file} as JSON: ${e.message}`);
+      return 1;
+    }
+    const out = await cliPostJson(target.path, update, 'Add-on send');
+    if (!out) return 1;
+    console.log(`Sent to ${target.addon.id} "${target.addon.title}": ${out.open} open request${out.open === 1 ? '' : 's'}`);
+    return 0;
+  } catch (e) { reportCliError(e); return 1; }
+}
+
+async function runAddonReadCli(args, entry) {
+  try {
+    const target = await relayTarget(args, entry, 1);
+    if (!target) return 1;
+    const { record } = await cliGetJson(target.path, 'Add-on read');
+    const { openRequests } = require('./lib/addon-relay');
+    console.log(JSON.stringify(args.includes('--open') ? Object.fromEntries(openRequests(record)) : record, null, 2));
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }
@@ -2281,8 +2393,11 @@ function tableLines(header, rows) {
   return [header, ...rows].map(line);
 }
 
-function printTable(header, rows) {
-  for (const line of tableLines(header, rows)) console.log(line);
+// `notes[i]` is printed right after row i.
+function printTable(header, rows, notes = []) {
+  const [head, ...lines] = tableLines(header, rows);
+  console.log(head);
+  for (const [i, line] of lines.entries()) console.log(`${line}${notes[i] ?? ''}`);
 }
 
 const ageOf = (iso) => (iso ? formatAge(Date.now() - new Date(iso).getTime()) : '-');

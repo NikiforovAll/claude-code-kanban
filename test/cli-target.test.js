@@ -653,7 +653,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
           if (req.url.startsWith('/api/panes/') && req.method === 'POST') return json({ success: true, tabs: 1 });
           if (req.method === 'POST') return json(o.view);
           if (req.url.startsWith('/api/session/resolve')) return json({ id: S1 });
-          if (req.url.startsWith('/api/sessions?')) return json([{ id: S2, customTitle: 'other work' }]);
+          if (req.url.startsWith('/api/sessions?')) return json([{ id: S2, customTitle: 'other work' }, { id: S1, cwd: 'C:/work' }]);
           if (req.url === '/api/terminals?show=1') return json({ sessions: o.terminals });
           if (req.url.endsWith('/show')) return json({ sessionId: S1, posts: o.posts });
           if (req.url.startsWith('/api/addons')) return json(o.addons);
@@ -708,6 +708,27 @@ describe('CLI argument parsing', { concurrency: true }, () => {
           { title: 'Files', places: ['pane'], global: false, sessions: [{ id: S2, name: 'other work' }], needs: ['root'], here: null, add },
         ]);
         assert.deepEqual(b.sent, []);
+      } finally {
+        b.close();
+      }
+    });
+
+    it('prints the agent text of an add-on, with the values of this session only', async () => {
+      const agent = 'Write {root}/{sessionId}.json for {cwd}, as {id}.';
+      const url = 'http://localhost:4100/?root={root}';
+      const files = { id: 'a1', url, title: 'Files', params: { root: 'C:/mine' }, agent };
+      const b = await board({ addons: { global: [{ id: 'a3', title: 'Plain', url: 'http://localhost:1/' }], session: [files], params: { a1: { root: 'C:/set' } } } });
+      try {
+        fs.writeFileSync(path.join(b.dir, '.cck', 'addons.json'), JSON.stringify({ version: 1, nextId: 2, global: [], sessions: { [S2]: { addons: [files], params: {}, updatedAt: Date.now() } } }));
+        fs.writeFileSync(path.join(b.dir, 'addon.json'), JSON.stringify({ kind: 'addon', id: 'files', url, agent }));
+        const env = { CLAUDE_CODE_SESSION_ID: S1, PREVIEW_SESSION: '' };
+        const [list, json, all] = await Promise.all([b.run(['addon', 'list'], env), b.run(['addon', 'list', '--json'], env), b.run(['addon', 'list', '--all'], env)]);
+        assert.match(list.stdout, /Plain .*\na1 .*\n {2}For the agent: Write C:\/set\/abcdef12-full\.json for C:\/work, as \{id\}\.\n$/);
+        assert.equal(JSON.parse(json.stdout).session[0].agent, 'Write C:/set/abcdef12-full.json for C:/work, as {id}.');
+        assert.match(all.stdout, /For the agent: Write \{root\}\/abcdef12-full\.json for C:\/work, as \{id\}\.\n$/);
+        assert.doesNotMatch(all.stdout, /C:\/mine/);
+        await b.run(['addon', 'add', '--manifest', b.dir, '--param', 'root=C:/mine'], env);
+        assert.equal(b.sent.at(-1)[2].agent, agent);
       } finally {
         b.close();
       }

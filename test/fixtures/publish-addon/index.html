@@ -1,0 +1,71 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Publish?</title>
+<style>
+  :where(:root) {
+    --color-bg: white;
+    --color-text: black;
+    --color-border: gray;
+    --font-ui: sans-serif;
+  }
+  :root { color-scheme: var(--color-scheme, light dark); }
+  body { margin: 12px; background: var(--color-bg); color: var(--color-text); font: 14px var(--font-ui); }
+  li { margin: 8px 0; padding: 8px; border: 1px solid var(--color-border); list-style: none; }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-thumb { background: var(--color-border); }
+</style>
+<p id="status">Connecting…</p>
+<ul id="requests"></ul>
+<button id="later">Later</button>
+<button id="deliver" hidden>Try again</button>
+<script src="cck-addon.js"></script>
+<script>
+  addEventListener('message', (e) => {
+    if (e.source !== parent || e.data?.type !== 'cck-show:tokens') return;
+    for (const [k, v] of Object.entries(e.data.tokens)) document.documentElement.style.setProperty(k, v);
+  });
+  const $ = (id) => document.getElementById(id);
+  const say = (text) => { $('status').textContent = text; };
+  const addon = CckAddon.connect();
+  const drafts = {};
+  let session = null;
+
+  const button = (label, onclick) => Object.assign(document.createElement('button'), { textContent: label, onclick });
+
+  async function send(call) {
+    const r = await call();
+    say(r.ok ? (r.delivered ? 'Sent' : 'Saved, not delivered') : r.errors.map((e) => `${e.at} ${e.message}`).join('; '));
+  }
+
+  addon.onAvailable((yes) => say(yes ? 'Connected' : 'Not available'));
+  addon.onState(({ sessionId, record }) => {
+    session = sessionId;
+    drafts[session] ??= {};
+    $('requests').replaceChildren(
+      ...Object.entries(record.requests).map(([id, r]) => {
+        const li = document.createElement('li');
+        li.dataset.id = id;
+        li.dataset.state = r.state;
+        const isQuestion = r.input === 'question';
+        li.append(`${isQuestion ? r.data.text : r.data.title} `);
+        if (r.state !== 'open') {
+          li.append(r.state === 'answered' ? (r.response.data.choice ?? r.response.data.text) : 'withdrawn');
+          return li;
+        }
+        const note = Object.assign(document.createElement('input'), { value: drafts[sessionId][id] ?? '' });
+        note.oninput = () => { drafts[sessionId][id] = note.value; };
+        if (isQuestion) {
+          li.append(note, button('send', () => send(() => addon.push([{ action: 'reply', request: id, data: { text: note.value } }]))));
+          return li;
+        }
+        const answer = (choice) => () => send(() => addon.push([{ action: 'answer', request: id, data: { choice, ...(note.value && { note: note.value }) } }]));
+        li.append(note, button('yes', answer('yes')), button('no', answer('no')));
+        return li;
+      }),
+    );
+    const failed = record.pushes.findLast((p) => !p.delivered);
+    $('deliver').hidden = !failed;
+    $('deliver').onclick = () => send(() => addon.deliver(failed.id));
+  });
+  $('later').onclick = () => send(() => addon.push([{ action: 'later' }]));
+</script>

@@ -1,0 +1,104 @@
+{
+  "manifest": 1,
+  "kind": "addon",
+  "id": "publish",
+  "title": "Publish?",
+  "url": "http://localhost:4199/",
+  "run": "node server.js",
+  "agent": "Send one `version` per version to publish, and a `question` for what you must know first.",
+  "contract": {
+    "version": 1,
+    "data": {
+      "type": "object",
+      "properties": {
+        "results": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "inputs": {
+      "version": {
+        "description": "One version to publish",
+        "actions": [
+          "answer"
+        ],
+        "schema": {
+          "type": "object",
+          "required": [
+            "title"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "title": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        }
+      },
+      "question": {
+        "description": "A question for the user",
+        "actions": [
+          "reply"
+        ],
+        "schema": {
+          "type": "object",
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "type": "string",
+              "maxLength": 500
+            }
+          }
+        }
+      }
+    },
+    "actions": {
+      "answer": {
+        "description": "Publish this version or not",
+        "schema": {
+          "type": "object",
+          "required": [
+            "choice"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "choice": {
+              "enum": [
+                "yes",
+                "no"
+              ]
+            },
+            "note": {
+              "type": "string",
+              "maxLength": 500
+            }
+          }
+        }
+      },
+      "reply": {
+        "description": "The user's reply to a question",
+        "schema": {
+          "type": "object",
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          }
+        }
+      },
+      "later": {
+        "description": "Ask again tomorrow"
+      }
+    }
+  }
+}

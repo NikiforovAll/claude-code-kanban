@@ -92,6 +92,7 @@ const { createPageQuery, pickScreen, pickClosed, pickDockView } = require('./lib
 const { setTask } = require('./lib/md-tasks');
 const { createAddonStore, sampleUrl } = require('./lib/addons');
 const { writeJsonAtomic } = require('./lib/write-json-atomic');
+const { createAddonRelay, formatPushMarkdown, openRequests } = require('./lib/addon-relay');
 const { createAddonRunner } = require('./lib/addon-runner');
 const { probeFraming, parseOrigin } = require('./lib/frame-policy');
 const { pickFolder } = require('./lib/folder-dialog');
@@ -140,6 +141,7 @@ const WORKTREES_FILE = path.join(CCK_DIR, 'worktrees.json');
 const LINKED_DOCS_FILE = path.join(CCK_DIR, 'linked-docs.json');
 const PANES_FILE = path.join(CCK_DIR, 'panes.json');
 const ADDONS_FILE = path.join(CCK_DIR, 'addons.json');
+const ADDON_RELAY_DIR = path.join(CCK_DIR, 'addon-relay');
 const SERVER_INFO_FILE = path.join(CCK_DIR, 'server.json');
 const TERMINAL_TOKENS_DIR = path.join(CCK_DIR, 'terminal-tokens');
 const SESSION_CACHE_FILE = path.join(CCK_DIR, 'session-cache.json');
@@ -3885,6 +3887,7 @@ const {
   enqueueSessionEvent,
   formatReviewSubmitted,
   formatActionSubmitted,
+  formatAddonPush,
   formatTaskMoved,
   handleSessionEvents,
   hasDoorbell,
@@ -4583,7 +4586,7 @@ const boardHosts = [...net.ALLOWED_HOSTS.split(','), net.EXPOSED ? net.BIND_HOST
 function paneRouteError(res, error, what) {
   if (!error.status) console.error(`Error in ${what}:`, error);
   const code = error.status ? error.code : 'internal';
-  res.status(error.status || 500).json({ error: error.message || `${what} failed`, code });
+  res.status(error.status || 500).json({ error: error.message || `${what} failed`, code, ...(error.errors && { errors: error.errors }) });
 }
 
 async function resolvePaneTarget(target, base) {
@@ -4782,6 +4785,7 @@ const addonRunner = createAddonRunner({
   env: (entry) => ({ ...boardEnv(boardPort && `http://127.0.0.1:${boardPort}`), CCK_ADDON_ID: entry.id }),
 });
 process.on('exit', addonRunner.shutdown);
+const addonRelay = createAddonRelay({ dir: ADDON_RELAY_DIR, onChange: (change) => broadcast({ type: 'addon:relay', ...change }) });
 const addons = createAddonStore({
   ...stampedJsonFile(ADDONS_FILE, writeJsonAtomic),
   onChange: (all) => {
@@ -4801,11 +4805,11 @@ app.get('/api/addons', (req, res) => {
 
 app.post('/api/addons', (req, res) => {
   try {
-    const { scope, url, title, icon, params, run, cwd, key, place } = req.body || {};
+    const { scope, url, title, icon, params, run, cwd, key, place, agent, contract } = req.body || {};
     if (typeof scope !== 'string' || !scope) throw previewError(400, "scope must be 'global' or a session id", 'bad_scope');
     // A run command is a command line the board will start, so it needs what dispatch needs.
     if (run && !terminal.authorized(req.get('x-terminal-token'))) return res.status(401).json({ error: 'invalid terminal token' });
-    const result = addons.add(scope, { url, title, icon, params, run, cwd, key, place });
+    const result = addons.add(scope, { url, title, icon, params, run, cwd, key, place, agent, contract });
     res.status(result.added ? 201 : 200).json(result);
   } catch (error) {
     paneRouteError(res, error, 'POST /api/addons');
@@ -4862,6 +4866,60 @@ app.post('/api/addons/:id/start', async (req, res) => {
     res.status(500).json({ state: 'failed', error: error.message });
   }
 });
+
+// The relay between a session and an add-on with a contract (lib/addon-relay.js).
+function relayRoute(what, handle) {
+  return async (req, res) => {
+    try {
+      const { id, sessionId } = req.params;
+      if (!isUUID(sessionId)) throw previewError(400, 'invalid session id', 'bad_session');
+      const addon = addons.relayEntry(id, sessionId);
+      if (!addon) throw previewError(404, `No add-on ${id} in session ${sessionId}`, 'no_addon');
+      if (!addon.contract) throw previewError(404, `The add-on ${id} has no contract`, 'no_contract');
+      res.json(await handle(req, sessionId, addon));
+    } catch (error) {
+      paneRouteError(res, error, what);
+    }
+  };
+}
+
+app.get('/api/addons/:id/relay/:sessionId', relayRoute('GET /api/addons/:id/relay', (_req, sessionId, addon) => (
+  { record: addonRelay.read(sessionId, addon) }
+)));
+
+app.get('/api/addons/:id/relay/:sessionId/contract', relayRoute('GET /api/addons/:id/relay/contract', (_req, _sessionId, addon) => (
+  { contract: addon.contract.raw }
+)));
+
+app.post('/api/addons/:id/relay/:sessionId', relayRoute('POST /api/addons/:id/relay', (req, sessionId, addon) => {
+  const record = addonRelay.update(sessionId, addon, req.body);
+  return { rev: record.rev, open: openRequests(record).length };
+}));
+
+async function deliverPush(req, sessionId, addon, pushId) {
+  let markdown;
+  const delivered = await addonRelay.deliver(sessionId, addon, pushId, async (record, push) => {
+    markdown = formatPushMarkdown({ title: addon.title, contract: addon.contract, record, push });
+    try {
+      const file = await writeReviewFile(sessionId, markdown);
+      return await deliverReviewFile(req, sessionId, file, {
+        line: formatAddonPush(push, addon.title, file),
+        paste: `Act on what I sent from the add-on "${addon.title}" (push ${pushId}): ${file}`,
+      });
+    } catch (error) {
+      // The push is saved, so the page hears that it waits, not that it failed.
+      console.error(`Error in the delivery of add-on push ${sessionId}/${addon.id}/${pushId}:`, error);
+      return null;
+    }
+  });
+  return { push: pushId, delivered, markdown };
+}
+
+app.post('/api/addons/:id/relay/:sessionId/push', relayRoute('POST /api/addons/:id/relay/push', (req, sessionId, addon) =>
+  deliverPush(req, sessionId, addon, addonRelay.push(sessionId, addon, req.body?.items).push.id)));
+
+app.post('/api/addons/:id/relay/:sessionId/push/:push/deliver', relayRoute('POST /api/addons/:id/relay/push/deliver', (req, sessionId, addon) =>
+  deliverPush(req, sessionId, addon, req.params.push)));
 
 // The hub's app launcher rows (`launcher.items` in hub-app.json): the global add-ons, then the
 // session add-ons whose server this board runs, with Restart for the ones with a run command.
@@ -5376,14 +5434,15 @@ async function runRetention() {
     if (layouts) queuePaneFileWatch();
     const addonSessions = addons.prune(opts);
     const reviews = await pruneSessionDirs(REVIEW_DIR, opts);
+    const relays = await pruneSessionDirs(ADDON_RELAY_DIR, opts);
     const attachments = await pruneSessionDirs(ATTACHMENTS_DIR, opts);
     const shows = await pruneSessionDirs(SHOW_DIR, opts);
     const contexts = await pruneContextStatus(CONTEXT_STATUS_DIR, opts);
     const wts = worktrees.prune(scan?.dirs);
     const taskMaps = await pruneTaskMaps(TASK_MAPS_DIR, opts);
     const grouped = expireGroupMembers(scan?.ids);
-    if (markers || forkMarkers || layouts || addonSessions || reviews || attachments || shows || contexts || wts || taskMaps || grouped.members) {
-      console.log(`[retention] removed ${markers} dispatch markers, ${forkMarkers} fork markers, ${layouts} pane layouts, ${addonSessions} add-on sessions, ${reviews} reviews, ${attachments} attachments, ${shows} show files, ${contexts} context status files, ${wts} worktrees, ${taskMaps} task-list mappings, ${grouped.members} group members, ${grouped.groups} groups`);
+    if (markers || forkMarkers || layouts || addonSessions || reviews || relays || attachments || shows || contexts || wts || taskMaps || grouped.members) {
+      console.log(`[retention] removed ${markers} dispatch markers, ${forkMarkers} fork markers, ${layouts} pane layouts, ${addonSessions} add-on sessions, ${reviews} reviews, ${relays} add-on records, ${attachments} attachments, ${shows} show files, ${contexts} context status files, ${wts} worktrees, ${taskMaps} task-list mappings, ${grouped.members} group members, ${grouped.groups} groups`);
     }
   } catch (e) {
     console.warn('[retention] failed:', e.message);

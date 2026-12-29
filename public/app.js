@@ -11429,13 +11429,17 @@ function folderAddon() {
   return (a && dockItems().find((p) => p.id === a.id)) || null;
 }
 
+function postToFrame(frame, msg) {
+  const origin = URL.parse(frame.src)?.origin;
+  if (origin) frame.contentWindow?.postMessage(msg, origin);
+}
+
 // Sends the waiting folder to the add-on's page and gives the frame focus: this add-on hands the
 // board's keys back, so its frame can take it.
 function flushFolder(id, frame) {
   const dir = folderWaiting.get(id);
   if (!folderWaiting.delete(id)) return;
-  const origin = URL.parse(frame.src)?.origin;
-  if (origin) frame.contentWindow?.postMessage({ type: 'cck-addon:path', path: dir }, origin);
+  postToFrame(frame, { type: 'cck-addon:path', path: dir });
   frame.focus({ preventScroll: true });
   frame.contentWindow?.focus();
 }
@@ -12212,6 +12216,7 @@ function setupEventSource() {
       if (wasConnected) {
         console.warn('[SSE] Reconnected after drop — forcing full refresh');
         refetchAddons();
+        refreshRelays();
         // The board that started their servers may have restarted, and the servers end with it.
         reloadAddonTabs((view) => view.dataset.run);
         fetchSessions().catch(() => {});
@@ -12379,7 +12384,14 @@ function setupEventSource() {
         answerPageQuery(data.id, screenSnapshot());
       }
 
-      if (data.type === 'addon:changed') refetchAddons();
+      if (data.type === 'addon:changed') {
+        refetchAddons();
+        refreshRelays();
+      }
+
+      if (data.type === 'addon:relay') {
+        refreshRelays((relay) => relay.sid === data.sessionId && relay.id === data.addonId);
+      }
 
       if (data.type === 'addon:restarted') {
         const ids = Array.isArray(data.ids) ? data.ids : [data.id];
@@ -17338,7 +17350,7 @@ async function startAddon(pane, retryAttr) {
   return paneCardHtml(`${pane.title} did not start`, r.error || 'No answer', 'Retry', { attr: retryAttr, extra });
 }
 
-async function loadAddonView(pane, view) {
+async function loadAddonView(sid, pane, view) {
   view.innerHTML = pane.loading ? paneWaitHtml(pane.title) : paneBlockedHtml(pane);
   if (view.firstChild) return;
   if (pane.run) {
@@ -17348,7 +17360,7 @@ async function loadAddonView(pane, view) {
     view.innerHTML = failed;
     if (failed) return;
   }
-  mountPaneUrlFrame(pane, view);
+  mountPaneUrlFrame(pane, view).relay = { sid, id: pane.id };
 }
 
 // As on the dock, a page hidden for a minute unloads.
@@ -17371,7 +17383,7 @@ function reloadAddonTabs(matches) {
 }
 
 async function loadPaneView(sid, pane, view, scroll) {
-  if (pane.addon) return loadAddonView(pane, view);
+  if (pane.addon) return loadAddonView(sid, pane, view);
   const blocked = paneBlockedHtml(pane);
   if (blocked) {
     view.insertAdjacentHTML('beforeend', blocked);
@@ -19575,6 +19587,75 @@ window.addEventListener('message', (e) => {
   else openPreviewByPath(target, undefined, undefined, sid);
 });
 
+// Any click on the board activates it, so the page must hold the focus too.
+const userActedIn = (frame) =>
+  navigator.userActivation?.isActive && document.activeElement === frame && document.hasFocus();
+
+// The relay between an add-on page and its session (lib/addon-relay.js). `frame.relay` is {sid, id, on}: the session
+// and the add-on the frame was made for, and whether its page connected. It never comes from the page.
+const relayPath = ({ id, sid }) => apiPath`/api/addons/${id}/relay/${sid}`;
+
+// One read at a time for each frame. A change that comes in during a read starts one more.
+async function sendRelayState(frame) {
+  const { relay } = frame;
+  if (!relay?.on) return;
+  relay.stale = true;
+  if (relay.reading) return;
+  relay.reading = true;
+  while (relay.stale) {
+    relay.stale = false;
+    const { sid } = relay;
+    const { record, code } = await paneRequest('GET', relayPath(relay));
+    if (relay.stale) continue;
+    const state = { type: 'cck-addon:state', v: 1 };
+    if (record) postToFrame(frame, { ...state, relay: true, sessionId: sid, record });
+    else if (code === 'no_contract' || code === 'no_addon') postToFrame(frame, { ...state, relay: false });
+  }
+  relay.reading = false;
+}
+
+function refreshRelays(matches = () => true) {
+  for (const f of [...dockFrameEls(), ...urlPaneFrames()]) if (f.relay && matches(f.relay)) sendRelayState(f);
+}
+
+// A dock frame whose URL is the same in the next session stays, and its page then serves that session.
+function moveDockRelays(sid) {
+  for (const f of dockFrameEls()) {
+    if (!f.relay) continue;
+    f.relay.sid = sid;
+    sendRelayState(f);
+  }
+}
+
+async function relayPush(frame, { type, sessionId, items, push }) {
+  const refused = (message) => ({ ok: false, errors: [{ at: '', message }] });
+  if (!userActedIn(frame)) {
+    return refused('The board takes this only right after a click or a key press in the page');
+  }
+  const { relay } = frame;
+  // The page can still show the session before a switch, whose request ids can be the same.
+  if (sessionId !== relay.sid) return refused('The page shows another session now. Send it again');
+  const path = `${relayPath(relay)}/push${type === 'cck-addon:deliver' ? `/${encodeURIComponent(push)}/deliver` : ''}`;
+  const out = await newSessionPost(path, { items }, 'Not sent');
+  if (out.error) return out.errors ? { ok: false, errors: out.errors } : refused(out.error);
+  if (out.markdown) toastDelivery(out, 'answer');
+  return { ok: true, push: out.push, delivered: out.delivered };
+}
+
+window.addEventListener('message', async (e) => {
+  const { type, v, n } = e.data || {};
+  if (type !== 'cck-addon:connect' && type !== 'cck-addon:push' && type !== 'cck-addon:deliver') return;
+  const { frame } = pageFrameOf(e);
+  if (!frame?.relay) return;
+  if (type === 'cck-addon:connect') {
+    if (v !== 1) return;
+    frame.relay.on = true;
+    sendRelayState(frame);
+    return;
+  }
+  postToFrame(frame, { type: 'cck-addon:pushResult', n, ...(await relayPush(frame, e.data)) });
+});
+
 window.addEventListener('message', (e) => {
   const type = e.data?.type;
   if (type !== 'hub:hostKey' && type !== 'hub:hostReady') return;
@@ -21735,7 +21816,8 @@ function dockRailButton(id, label, title, on, dot) {
 // Runs from every renderShow, so it does no work past a class toggle until a session has add-ons.
 function renderDockRail() {
   const sid = dockSessionId();
-  if (sid !== dockSid) {
+  const moved = sid !== dockSid;
+  if (moved) {
     dockSid = sid;
     if (sid && !paneLayouts.has(sid)) fetchPaneLayout(sid);
     if (sid) loadAddons(sid);
@@ -21748,6 +21830,7 @@ function renderDockRail() {
   for (const [id, view] of dockFrames) {
     if (!addons.some((p) => p.id === id && p.target === view.dataset.target)) dropDockView(id);
   }
+  if (moved) moveDockRelays(sid);
   const on = addons.length > 0;
   const termPane = document.getElementById('terminal-pane');
   const rail = document.getElementById('dock-rail');
@@ -21867,6 +21950,7 @@ function createDockFrame(pane) {
   const frame = paneUrlFrame(pane, 'dock-addon-frame');
   frame.dataset.target = pane.target;
   frame.addEventListener('load', () => onDockFrameLoad(pane.id, frame));
+  if (pane.addon) frame.relay = { sid: dockSid, id: pane.id };
   if (pane.addon || paneFraming.get(pane.target)) return frame;
   const sid = dockSid;
   probePaneFraming(sid, pane).then((frameable) => {
@@ -23089,13 +23173,16 @@ function renderNewSessionForm() {
   start.textContent = v.cwd ? `${verb} in ${pathBasename(v.cwd)}` : verb;
 }
 
-// Resolves to the response body, or to { error } with the message for the dialog.
+// Resolves to the response body, or to { error } with the message for the dialog, and the list `errors` if the board sent one.
 async function newSessionPost(url, body, failure) {
   try {
     const res = await terminalFetch(url, 'POST', body);
     const out = await res.json().catch(() => ({}));
     if (res.ok) return out;
-    return { error: res.status === 401 ? STALE_TOKEN_MSG : out.error || `${failure} (${res.status})` };
+    return {
+      error: res.status === 401 ? STALE_TOKEN_MSG : out.error || `${failure} (${res.status})`,
+      ...(out.errors && { errors: out.errors }),
+    };
   } catch (e) {
     return { error: e instanceof TypeError ? 'The board did not answer' : e.message };
   }

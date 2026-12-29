@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createAddonStore, MAX_ADDONS, MAX_SESSIONS } = require('../lib/addons');
+const { createAddonStore, fillAgent, MAX_ADDONS, MAX_SESSIONS } = require('../lib/addons');
 const { GRACE_MS, DAY_MS } = require('../lib/retention');
 
 function memoryStore() {
@@ -237,6 +237,18 @@ describe('add-on store', () => {
     assert.equal(open().list(null).global.length, 1);
     assert.equal(addons.add('global', { key: 'other', url: 'http://localhost:4118/?cwd={cwd}' }).added, true);
     assert.throws(() => addons.add('global', { key: 'Bad Key', url: 'http://localhost:1/' }), code('bad_key'));
+  });
+
+  it('keeps the agent text, refuses a long one, and fills only the placeholders that have a value', () => {
+    const addons = memoryStore().open();
+    const url = 'http://localhost:4100/?r={root}';
+    const add = (over) => addons.add('s1', { url, params: { root: 'C:/a' }, ...over }).addon;
+    assert.equal(add({ agent: 'Write {root}/x.json\nas {id, title}.' }).agent, 'Write {root}/x.json as {id, title}.');
+    assert.equal(add({}).agent, 'Write {root}/x.json as {id, title}.');
+    assert.throws(() => add({ agent: 'a'.repeat(601) }), code('bad_agent'));
+    assert.throws(() => add({ agent: { text: 'x' } }), code('bad_agent'));
+    assert.equal('agent' in add({ key: 'files' }), false);
+    assert.equal(fillAgent('{root} {id, title} {cwd}', { root: 'C:/a b', cwd: undefined }), 'C:/a b {id, title} {cwd}');
   });
 
   it('keeps a rail order per session, without duplicates or bad ids, and an empty order resets it', () => {
