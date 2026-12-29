@@ -291,14 +291,25 @@ body::before {
 }
 .sidebar.collapsed:not(.peek) .activity-chip {
   flex-direction: column;
-  gap: 4px;
-  width: 32px;
-  padding: 6px 0;
-  border-radius: 8px;
+  gap: 2px;
+  width: 26px;
+  padding: 4px 0;
+  font-size: 10px;
+  line-height: 1.2;
+  letter-spacing: 0;
+  border-radius: 6px;
+}
+.sidebar.collapsed:not(.peek) .activity-dot {
+  width: 5px;
+  height: 5px;
+}
+.sidebar.collapsed:not(.peek) .activity-icon svg {
+  width: 9px;
+  height: 9px;
 }
 .sidebar.collapsed:not(.peek) .activity-warn {
+  width: 32px;
   font-size: 9px;
-  letter-spacing: 0;
 }
 /* The inbox count next to them covers the waiting sessions. */
 .sidebar.collapsed:not(.peek) .activity-waiting,
