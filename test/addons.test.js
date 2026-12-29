@@ -1,5 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
 const { createAddonStore, fillAgent, MAX_ADDONS, MAX_SESSIONS } = require('../lib/addons');
 const { GRACE_MS, DAY_MS } = require('../lib/retention');
 
@@ -291,7 +292,7 @@ describe('add-on store', () => {
 
   it('copies an entry to another scope without its values', () => {
     const addons = memoryStore().open();
-    const { addon } = addons.add('s1', { url: 'http://localhost:4100/?r={root}', title: 'Log', params: { root: 'C:/one' }, run: 'node a.js', cwd: 'C:/a' });
+    const { addon } = addons.add('s1', { url: 'http://localhost:4100/?r={root}', title: 'Log', params: { root: 'C:/one' }, run: 'node a.js', cwd: path.resolve('a') });
     assert.throws(() => addons.copyTo('s2', addon.id), code('missing_param'));
     const copied = addons.copyTo('s2', addon.id, { params: { root: 'C:/two' } }).addon;
     assert.deepEqual([copied.title, copied.run, copied.params], ['Log', 'node a.js', { root: 'C:/two' }]);
