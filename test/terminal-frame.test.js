@@ -121,7 +121,8 @@ describe('createTerminalFrame', () => {
     const listeners = {};
     const docListeners = {};
     const textareaListeners = {};
-    const host = { offsetWidth: 0, offsetHeight: 0 };
+    const hostListeners = {};
+    const host = { offsetWidth: 0, offsetHeight: 0, addEventListener: (type, fn) => (hostListeners[type] = fn) };
     const frames = [];
     const parent = { postMessage: (message, origin) => posted.push({ message, origin }) };
     const terms = [];
@@ -155,6 +156,9 @@ describe('createTerminalFrame', () => {
       }
       onData() {}
       onResize() {}
+      onRender(fn) {
+        this.rendered = fn;
+      }
       refresh() {}
       focus() {
         this.focused = true;
@@ -210,8 +214,40 @@ describe('createTerminalFrame', () => {
     const send = (data, from = {}) =>
       listeners.message({ source: from.source ?? parent, origin: from.origin ?? BOARD, data });
     const flush = () => microtasks.splice(0).forEach((fn) => { fn(); });
-    return { posted, terms, send, docListeners, listeners, textareaListeners, host, frames, win, focus, flush, webLinks };
+    return { posted, terms, send, docListeners, listeners, textareaListeners, host, hostListeners, frames, win, focus, flush, webLinks };
   }
+
+  it('uses names that the installed xterm still has', () => {
+    const xterm = readFileSync(require.resolve('@xterm/xterm'), 'utf8');
+    for (const name of ['get linkifier()', '_activeLine', '_lastBufferCell', '_currentLink']) assert.ok(xterm.includes(name), name);
+  });
+
+  it('looks for links again when the row under the pointer was drawn again', () => {
+    const f = stubWindow({ MouseEvent: class { constructor(type, init) { Object.assign(this, { type }, init); } } });
+    f.send(init);
+    const term = f.terms[0];
+    const linkifier = { _activeLine: 4, _lastBufferCell: {}, _currentLink: undefined };
+    term._core = { linkifier };
+    const sent = [];
+    const press = { clientX: 5, clientY: 6, target: { dispatchEvent: (e) => sent.push(e) } };
+
+    f.hostListeners.mousemove({});
+    assert.equal(linkifier._activeLine, 4, 'nothing drawn: the answer still holds');
+    term.rendered();
+    f.hostListeners.mousemove({});
+    assert.equal(linkifier._activeLine, -1);
+    assert.equal(linkifier._lastBufferCell, undefined);
+    f.hostListeners.mousedown(press);
+    assert.equal(sent.length, 0);
+    term.rendered();
+    f.hostListeners.mousedown(press);
+    assert.deepEqual([sent[0].type, sent[0].clientX, sent[0].clientY], ['mousemove', 5, 6]);
+
+    Object.assign(linkifier, { _activeLine: 4, _currentLink: {} });
+    term.rendered();
+    f.hostListeners.mousemove({});
+    assert.equal(linkifier._activeLine, 4, 'xterm refreshes a link it has');
+  });
 
   const init = { type: 'cck-term:init', fontFamily: 'mono', fontSize: 13, scrollback: 1000, themeOptions: { theme: {} } };
 

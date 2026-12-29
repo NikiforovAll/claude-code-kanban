@@ -307,6 +307,33 @@
       return !(ctrlOnly && e.code === 'KeyV');
     }
 
+    // xterm keeps the links of the row under the pointer until the pointer leaves that row. When the
+    // row is drawn again meanwhile, a link that came with it is dead. It has no public call to forget them.
+    function refreshLinksUnderPointer(term) {
+      let drawn = false;
+      term.onRender(() => {
+        drawn = true;
+      });
+      const forget = () => {
+        const linkifier = term._core?.linkifier;
+        if (!drawn || !linkifier || linkifier._currentLink) return false;
+        drawn = false;
+        linkifier._activeLine = -1;
+        linkifier._lastBufferCell = undefined;
+        return true;
+      };
+      host.addEventListener('mousemove', forget, true);
+      host.addEventListener(
+        'mousedown',
+        (e) => {
+          if (!forget()) return;
+          const { clientX, clientY } = e;
+          e.target.dispatchEvent(new win.MouseEvent('mousemove', { clientX, clientY, bubbles: true }));
+        },
+        true,
+      );
+    }
+
     function init(o) {
       if (state.term) return;
       const term = new win.Terminal({
@@ -337,6 +364,7 @@
         provideLinks: (y, done) => relativeLinks(linksOn(term, y, cellReuse, relativePathsIn), done),
       });
       term.open(host);
+      refreshLinksUnderPointer(term);
       try {
         const gl = new win.WebglAddon.WebglAddon();
         gl.onContextLoss(() => {
