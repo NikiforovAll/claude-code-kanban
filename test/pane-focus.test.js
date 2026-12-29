@@ -104,3 +104,49 @@ describe('focus of a pane that cannot take it yet', () => {
     assert.deepEqual(fresh.focused, []);
   });
 });
+
+describe('Kanbot key', () => {
+  let page;
+  beforeEach(() => {
+    const doc = { activeElement: 'card' };
+    const classes = new Set();
+    const el = { classList: { contains: (c) => classes.has(c) }, contains: (x) => x === 'kanbot' };
+    page = { doc, classes, calls: [], state: { el, returnFocus: null } };
+    const ctx = vm.createContext({
+      document: doc,
+      kanbotState: page.state,
+      terminalPaneFocused: () => doc.activeElement === 'terminal frame',
+      toggleKanbot: (force) => page.calls.push(force),
+    });
+    vm.runInContext(['kanbotFocused', 'focusOrigin', 'pressKanbotKey'].map(fn).join('\n'), ctx);
+    page.press = ctx.pressKanbotKey;
+  });
+
+  it('toggles before the first open and when it is hidden', () => {
+    const { el } = page.state;
+    page.state.el = null;
+    page.press();
+    page.state.el = el;
+    page.press();
+    assert.deepEqual(page.calls, [undefined, undefined]);
+  });
+
+  it('keeps a visible Kanbot open and remembers where the focus was', () => {
+    page.classes.add('visible');
+    page.press();
+    assert.equal(page.state.returnFocus, 'card');
+    page.doc.activeElement = 'terminal frame';
+    page.press();
+    assert.equal(page.state.returnFocus, 'terminal');
+    assert.deepEqual(page.calls, [true, true]);
+  });
+
+  it('toggles a focused Kanbot and keeps the place to return to', () => {
+    page.classes.add('visible');
+    page.state.returnFocus = 'card';
+    page.doc.activeElement = 'kanbot';
+    page.press();
+    assert.equal(page.state.returnFocus, 'card');
+    assert.deepEqual(page.calls, [undefined]);
+  });
+});

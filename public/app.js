@@ -8132,7 +8132,7 @@ const SHORTCUT_TABS = [
             combo: true,
             label: 'Zen mode (current session, or the group or project under the cursor)',
           },
-          { keys: ['Ctrl', 'Shift', 'K'], combo: true, label: 'Show / hide Kanbot' },
+          { keys: ['Ctrl', 'Shift', 'K'], combo: true, label: 'Show, focus or hide Kanbot' },
           { keys: ['J', 'K'], label: 'Scroll a document down / up (a pane or card needs focus)' },
           { keys: ['D', 'U'], label: 'Scroll a document half a page down / up' },
           { keys: ['G'], label: 'Top of a document (Shift+G: bottom)' },
@@ -19121,7 +19121,7 @@ function terminalShortcut(e, probe = false) {
   if (ctrlShift && e.code === 'KeyP') return toggleSessionPicker;
   // Ctrl+Shift+Z is redo in a text field, so only the terminal's own textarea gives it up.
   if (ctrlShift && e.code === 'KeyZ') return inPageField(e) ? null : toggleZenMode;
-  if (ctrlShift && e.code === 'KeyK') return kanbotAvailable() ? () => toggleKanbot() : null;
+  if (ctrlShift && e.code === 'KeyK') return kanbotAvailable() ? pressKanbotKey : null;
   if (ctrlShift && e.code === 'KeyL') return toggleMessagePanel;
   if (ctrlShift && e.code === 'KeyM') return toggleLastMessage;
   if (ctrlShift && e.code === 'KeyD') return dismissContextSession;
@@ -20470,6 +20470,12 @@ function toggleKanbot(force, layout) {
     postToKanbotFrame('focus');
     if (!kanbotState.attached) openKanbot();
   }
+}
+
+function pressKanbotKey() {
+  if (!kanbotState.el?.classList.contains('visible') || kanbotFocused()) return toggleKanbot();
+  kanbotState.returnFocus = focusOrigin();
+  toggleKanbot(true);
 }
 
 async function openKanbot() {
