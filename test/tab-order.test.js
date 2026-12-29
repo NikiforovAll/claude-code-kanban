@@ -1,0 +1,133 @@
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { cleanRow, openRow, rowStops, changeRow, defaultTabs } = require('../public/tab-order');
+
+const group = (id, ids, over) => ({ id, name: id, color: 'blue', ids, ...over });
+const row = (over) => ({ order: [], groups: [], splits: [], ...over });
+const tabs = (panes, addons = [], hidden = []) => ({ ids: defaultTabs([...addons, ...panes]), hidden });
+const P = tabs(['p1', 'p2', 'p3', 'p4']);
+const strip = (r, t = P) => rowStops(openRow(r, t)).flatMap((s) => s.items).map((it) => `${it.ids.join('|')}${it.group ? `@${it.group.id}` : ''}`);
+const after = (r, change, t = P) => {
+  const next = changeRow(r, t, change);
+  return next && strip(next, t);
+};
+const move = (id, near, isAfter) => ({ kind: 'move', id, near, after: isAfter });
+
+describe('the tab row', () => {
+  it('is terminal, board, add-ons and panes with no saved row', () => {
+    assert.deepEqual(strip(undefined, tabs(['p1'], ['a1'])), ['terminal', 'board', 'a1', 'p1']);
+    assert.deepEqual(strip(undefined, tabs(['p1'], ['a1'], ['terminal'])), ['board', 'a1', 'p1']);
+  });
+
+  it('leaves out tabs that are gone, and puts a new pane last and a new add-on after board and terminal', () => {
+    const saved = row({ order: ['p1', 'board', 'a1', 'p9', 'terminal', 'p2'] });
+    assert.deepEqual(strip(saved, tabs(['p1', 'p2', 'p3'], ['a1', 'a2'])), ['p1', 'board', 'a1', 'terminal', 'a2', 'p2', 'p3']);
+    assert.deepEqual(strip(saved, tabs(['p2'], [])), ['board', 'terminal', 'p2']);
+  });
+
+  it('shows a group at the place of its first tab, and a split in the group of either side', () => {
+    assert.deepEqual(strip(row({ groups: [group('g', ['p2', 'p4'])] })), ['terminal', 'board', 'p1', 'p2@g', 'p4@g', 'p3']);
+    const r = row({ groups: [group('g', ['p3', 'p1'])], splits: [{ l: 'p2', r: 'p3' }, { l: 'board', r: 'p1' }] });
+    assert.deepEqual(strip(r), ['terminal', 'board|p1', 'p2|p3@g', 'p4']);
+  });
+
+  it('has an add-on, and a split with one, in no group', () => {
+    const r = row({ groups: [group('g', ['a1', 'p1', 'p2'])], splits: [{ l: 'a2', r: 'p1' }] });
+    assert.deepEqual(strip(r, tabs(['p1', 'p2'], ['a1', 'a2'])), ['terminal', 'board', 'a1', 'a2|p1', 'p2@g']);
+  });
+
+  it('counts a group as one stop', () => {
+    const stops = rowStops(openRow(row({ groups: [group('g', ['p2', 'p3'])] }), P));
+    assert.deepEqual(stops.map((s) => `${s.group?.id ?? '-'}:${s.items.map((it) => it.ids.join('|'))}`), ['-:terminal', '-:board', '-:p1', 'g:p2,p3', '-:p4']);
+  });
+
+  it('drops an empty group, a tab in a second group or split, and a split without both sides', () => {
+    const r = row({
+      groups: [group('a', ['p9']), group('b', ['p1', 'p9']), group('c', ['p1', 'p2'])],
+      splits: [{ l: 'p1', r: 'p9' }, { l: 'p1', r: 'p2' }, { l: 'p2', r: 'p3' }, { l: 'p4', r: 'p4' }],
+    });
+    const open = openRow(r, P);
+    assert.deepEqual(open.groups.map((g) => [g.id, g.ids]), [['b', ['p1']], ['c', ['p2']]]);
+    assert.deepEqual(open.splits, [{ l: 'p1', r: 'p2' }]);
+  });
+
+  it('is cleaned of wrong types and of a color that is not in the palette', () => {
+    assert.deepEqual(cleanRow({ order: ['p1', 7], groups: [null, { id: 'g', color: 'red;x', ids: ['p1', {}] }], splits: [{ l: 'p1' }, { l: 'a', r: 'b', f: 'l' }] }), {
+      order: ['p1'], groups: [{ id: 'g', name: '', color: 'blue', ids: ['p1'] }], splits: [{ l: 'a', r: 'b' }],
+    });
+    for (const bad of [undefined, null, 'x', { order: 'p1', groups: {}, splits: 1 }]) assert.deepEqual(cleanRow(bad), row());
+  });
+});
+
+describe('a change of the tab row', () => {
+  it('moves any tab next to any other', () => {
+    assert.deepEqual(after(undefined, move('board', 'p2', true)), ['terminal', 'p1', 'p2', 'board', 'p3', 'p4']);
+    assert.deepEqual(after(undefined, move('p4', 'terminal', false)), ['p4', 'terminal', 'board', 'p1', 'p2', 'p3']);
+    assert.deepEqual(changeRow(undefined, P, move('p2', 'p1', true)), row(), 'a move that changes nothing saves no order');
+  });
+
+  it('moves a split as one, on either side of the move', () => {
+    const r = row({ splits: [{ l: 'p2', r: 'p3' }] });
+    assert.deepEqual(after(r, move('p2', 'p4', true)), ['terminal', 'board', 'p1', 'p4', 'p2|p3']);
+    assert.deepEqual(after(r, move('p4', 'p3', false)), ['terminal', 'board', 'p1', 'p4', 'p2|p3']);
+    assert.deepEqual(after(r, move('p2', 'p3', true)), strip(r));
+  });
+
+  it('puts a pane in the group it lands in, and takes it out of its own', () => {
+    const r = row({ groups: [group('g', ['p1', 'p2'])] });
+    assert.deepEqual(after(r, move('p4', 'p1', true)), ['terminal', 'board', 'p1@g', 'p4@g', 'p2@g', 'p3']);
+    const later = row({ order: ['p3', 'p1', 'p2', 'p4'], groups: [group('g', ['p2', 'p4'])] });
+    assert.deepEqual(after(later, move('p3', 'p2', true)).filter((t) => t.startsWith('p')), ['p1', 'p2@g', 'p3@g', 'p4@g']);
+    assert.deepEqual(after(r, move('p1', 'p3', true)), ['terminal', 'board', 'p2@g', 'p3', 'p1', 'p4']);
+    assert.deepEqual(after(row({ groups: [group('g', ['p1'])] }), move('p1', 'p2', true)), ['terminal', 'board', 'p2', 'p1', 'p3', 'p4']);
+  });
+
+  it('puts board, terminal and an add-on past the whole group', () => {
+    const r = row({ groups: [group('g', ['p1', 'p2'])] });
+    const t = tabs(['p1', 'p2', 'p3'], ['a1']);
+    assert.deepEqual(after(r, move('a1', 'p1', true), t), ['terminal', 'board', 'p1@g', 'p2@g', 'a1', 'p3']);
+    assert.deepEqual(after(r, move('board', 'p1', true), t), ['terminal', 'a1', 'p1@g', 'p2@g', 'board', 'p3']);
+    assert.deepEqual(after(r, move('p3', 'p2', false), t), ['terminal', 'board', 'a1', 'p1@g', 'p3@g', 'p2@g']);
+  });
+
+  it('splits, puts beside and unsplits', () => {
+    const r = row({ splits: [{ l: 'p1', r: 'p2' }] });
+    assert.deepEqual(changeRow(r, P, { kind: 'split', l: 'p3', r: 'p1' }).splits, [{ l: 'p3', r: 'p1' }]);
+    assert.deepEqual(changeRow(r, P, { kind: 'beside', id: 'p3', beside: 'p2' }).splits, [{ l: 'p3', r: 'p2' }]);
+    assert.deepEqual(changeRow(r, P, { kind: 'beside', id: 'p3', beside: 'p4' }).splits, [{ l: 'p1', r: 'p2' }, { l: 'p4', r: 'p3' }]);
+    assert.deepEqual(changeRow(r, P, { kind: 'beside', id: 'p1', beside: 'p2' }), r);
+    assert.deepEqual(changeRow(r, P, { kind: 'unsplit', id: 'p2' }), row());
+  });
+
+  it('keeps a split with a hidden terminal, until its other side takes another', () => {
+    const r = row({ splits: [{ l: 'terminal', r: 'p1' }] });
+    const quake = tabs(['p1', 'p2', 'p3'], [], ['terminal']);
+    assert.deepEqual(changeRow(r, quake, { kind: 'unsplit', id: 'p1' }), r);
+    assert.deepEqual(changeRow(r, quake, { kind: 'split', l: 'p2', r: 'p3' }).splits.length, 2);
+    assert.deepEqual(changeRow(r, quake, { kind: 'split', l: 'p1', r: 'p2' }).splits, [{ l: 'p1', r: 'p2' }]);
+    assert.deepEqual(changeRow(r, quake, move('p1', 'p3', true)).order, ['terminal', 'board', 'p2', 'p3', 'p1']);
+  });
+
+  it('groups by id, by name or in a new group, and takes tabs out', () => {
+    const r = row({ groups: [group('g', ['p1'], { name: 'Docs' })] });
+    assert.deepEqual(changeRow(r, P, { kind: 'group', ids: ['p2'], to: 'g' }).groups[0].ids, ['p1', 'p2']);
+    assert.deepEqual(changeRow(r, P, { kind: 'group', ids: ['p2'], to: 'x', name: 'docs', create: true }).groups[0].ids, ['p1', 'p2']);
+    assert.deepEqual(changeRow(r, P, { kind: 'group', ids: ['p2'], to: 'x', name: 'New', create: true }).groups[1], group('x', ['p2'], { name: 'New', color: 'purple' }));
+    assert.equal(changeRow(r, P, { kind: 'group', ids: ['p2'], to: 'gone' }), null);
+    assert.deepEqual(changeRow(r, P, { kind: 'group', ids: ['p1'], to: null }).groups, []);
+    assert.equal(changeRow(r, P, { kind: 'group', ids: ['board'], to: 'g' }), null);
+  });
+
+  it('labels and removes a group', () => {
+    const r = row({ groups: [group('g', ['p1'])] });
+    assert.deepEqual(changeRow(r, P, { kind: 'label', group: 'g', name: 'Two', color: 'red' }).groups, [group('g', ['p1'], { name: 'Two', color: 'red' })]);
+    assert.equal(changeRow(r, P, { kind: 'label', group: 'g', color: 'nope' }), null);
+    assert.equal(changeRow(r, P, { kind: 'label', group: 'x', name: 'Two' }), null);
+    assert.deepEqual(changeRow(r, P, { kind: 'ungroup', group: 'g' }), row());
+  });
+
+  it('is null when it names no tab, a hidden one, or an unknown kind', () => {
+    const quake = tabs(['p1', 'p2'], [], ['terminal']);
+    for (const c of [undefined, {}, { kind: 'constructor' }, move('p9', 'p1', true), move('p1', 'p1', true), move('p1', 'p2'), move('p1', 'terminal', true), { kind: 'split', l: 'p1', r: 'terminal' }, { kind: 'unsplit' }]) assert.equal(changeRow(undefined, quake, c), null);
+  });
+});

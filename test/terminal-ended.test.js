@@ -11,11 +11,10 @@ function board({ modes, open = null, focused = false }) {
   const calls = [];
   const ctx = {
     termState: { sessionId: open },
-    terminalModes: () => modes,
-    dropTerminalPair: () => {},
-    setTerminalMode: (id, on) => {
-      if (!on) modes.delete(id);
-      calls.push(`mode:${id}:${on}`);
+    terminalModeOn: (id) => modes.has(id),
+    leaveTerminalSplit: (id) => {
+      modes.delete(id);
+      calls.push(`mode:${id}:false`);
     },
     terminalPaneFocused: () => focused,
     leaveTerminalPane: () => calls.push('leave'),
@@ -42,7 +41,7 @@ describe('terminal:ended on the board', () => {
     assert.deepEqual(calls, ['leave', 'detach', 'mode:a:false', 'sync', 'drop:a']);
   });
 
-  it('detaches the open terminal when a same-origin tab already cleared its mode', () => {
+  it('detaches the open terminal when its mode is off already', () => {
     const { ctx, calls } = board({ modes: new Set(), open: 'a' });
     ctx.onTerminalEnded('a');
     assert.deepEqual(calls, ['detach', 'mode:a:false', 'sync', 'drop:a']);

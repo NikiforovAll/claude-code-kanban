@@ -26,6 +26,7 @@ function memoryStore() {
 }
 
 const url = (n) => ({ kind: 'url', target: `http://localhost:${8000 + n}/` });
+const NO_ROW = { order: [], groups: [], splits: [] };
 const ids = (layout) => layout.panes.map((p) => p.id);
 
 describe('pane store', () => {
@@ -46,9 +47,9 @@ describe('pane store', () => {
     assert.deepEqual(a.pane, { id: 'p1', kind: 'url', target: 'http://localhost:8001/', title: 'localhost:8001', addedAt: clock.t });
     assert.equal(b.pane.id, 'p2');
     assert.equal(b.pane.title, 'Report');
-    assert.deepEqual(b.layout, { rev: 2, panes: [a.pane, b.pane], updatedAt: clock.t });
+    assert.deepEqual(b.layout, { rev: 2, panes: [a.pane, b.pane], row: NO_ROW, updatedAt: clock.t });
     assert.deepEqual(open().get('s1'), b.layout);
-    assert.deepEqual(panes.get('s9'), { rev: 0, panes: [], updatedAt: null });
+    assert.deepEqual(panes.get('s9'), { rev: 0, panes: [], row: NO_ROW, updatedAt: null });
   });
 
   it('marks a show card pane and keeps the mark on disk', () => {
@@ -134,17 +135,47 @@ describe('pane store', () => {
     assert.equal(panes.rename('s9', 'p1', 'x'), null);
   });
 
-  it('reorders, and reports a no-op as unchanged', () => {
+  const others = { addonIds: ['a1'], hidden: [] };
+  const move = (id, near, after) => ({ kind: 'move', id, near, after });
+
+  it('keeps the tab row, returns the panes in its order, and does not write a no-op', () => {
+    const { open } = memoryStore();
+    const panes = open();
+    panes.add('s1', url(1));
+    panes.add('s1', url(2));
+    assert.deepEqual(panes.get('s1').row.order, []);
+    const moved = panes.changeRow('s1', others, move('p2', 'board', false));
+    assert.deepEqual([ids(moved), moved.rev, moved.row.order], [['p2', 'p1'], 3, ['terminal', 'p2', 'board', 'a1', 'p1']]);
+    assert.equal(panes.changeRow('s1', others, move('p2', 'board', false)).rev, 3);
+    assert.equal(panes.changeRow('s1', others, move('p9', 'board', false)), null);
+    assert.deepEqual(open().row('s1', { ...others, hidden: ['terminal'] }).order, ['p2', 'board', 'a1', 'p1']);
+  });
+
+  it('keeps the row of a session with no panes', () => {
+    const { open } = memoryStore();
+    assert.equal(open().changeRow('s1', others, { kind: 'split', l: 'board', r: 'a1' }).rev, 1);
+    assert.deepEqual(open().row('s1', others).splits, [{ l: 'board', r: 'a1' }]);
+    assert.deepEqual(open().row('s2', others).splits, []);
+  });
+
+  it('drops a closed pane from the row, and an empty row', () => {
     const panes = memoryStore().open();
     panes.add('s1', url(1));
     panes.add('s1', url(2));
-    const moved = panes.reorder('s1', ['p2', 'p1']);
-    assert.deepEqual([ids(moved), moved.rev], [['p2', 'p1'], 3]);
-    assert.equal(panes.reorder('s1', ['p2', 'p1']).rev, 3);
-    assert.equal(panes.reorder('s9', []).rev, 0);
-    for (const order of [['p1'], ['p1', 'p1'], ['p1', 'p9'], 'p1']) {
-      assert.throws(() => panes.reorder('s1', order), (e) => e.code === 'bad_order', String(order));
-    }
+    panes.changeRow('s1', others, { kind: 'split', l: 'a1', r: 'p1' });
+    panes.changeRow('s1', others, { kind: 'group', ids: ['p2'], to: 'g', create: true });
+    assert.deepEqual(panes.remove('s1', 'p1').row.splits, []);
+    assert.deepEqual(panes.remove('s1', 'p2').row.groups, []);
+  });
+
+  it('keeps the changes that two boards make at the same time', () => {
+    const { open } = memoryStore();
+    const [a, b] = [open(), open()];
+    a.add('s1', url(1));
+    a.add('s1', url(2));
+    a.changeRow('s1', others, move('board', 'p2', true));
+    b.changeRow('s1', others, { kind: 'split', l: 'p1', r: 'p2' });
+    assert.deepEqual(b.get('s1').row, { order: ['terminal', 'a1', 'p1', 'p2', 'board'], groups: [], splits: [{ l: 'p1', r: 'p2' }] });
   });
 
   it('keeps an emptied layout, so ids and rev keep counting up', () => {
@@ -155,7 +186,7 @@ describe('pane store', () => {
     assert.equal(panes.remove('s1', 'p9'), null);
     assert.equal(panes.remove('s9', 'p1'), null);
     panes.remove('s1', 'p2');
-    assert.deepEqual(panes.remove('s1', 'p1'), { rev: 4, panes: [], updatedAt: disk().sessions.s1.updatedAt });
+    assert.deepEqual(panes.remove('s1', 'p1'), { rev: 4, panes: [], row: NO_ROW, updatedAt: disk().sessions.s1.updatedAt });
     assert.equal(panes.add('s1', url(3)).pane.id, 'p3');
   });
 
@@ -183,7 +214,7 @@ describe('pane store', () => {
       },
     });
     const panes = open();
-    assert.deepEqual(panes.get('s1'), { rev: 1, panes: [{ id: 'p4', kind: 'url', target: 'http://a/' }], updatedAt: 1 });
+    assert.deepEqual(panes.get('s1'), { rev: 1, panes: [{ id: 'p4', kind: 'url', target: 'http://a/' }], row: NO_ROW, updatedAt: 1 });
     assert.equal(panes.get('s2').rev, 0);
     assert.equal(panes.add('s1', url(1)).pane.id, 'p5');
   });

@@ -1,19 +1,227 @@
-// Loaded by the page as a plain script and by cli.js through require, so `pane move` starts from the row the user sees.
+// The tab row of a session: `{order, groups, splits}`, saved with its panes (lib/panes.js). Loaded by the page as a
+// plain script and by the server through require, so a drag and `pane move` change the row by the same rules.
+//
+// `order` lists tab ids and is empty until a move. A group is `{id, name, color, ids}` and holds panes only; it shows at
+// the place of its first tab. A split is `{l, r}`, and a tab is in one at most.
+// `tabs` is what the session has now: `ids` in the default order, and in `hidden` the ids with no tab on screen,
+// which keep their place and their splits.
 
-// An add-on goes after the nearest tab before it in the saved order that is still open, so a closed pane
-// moves no add-on. One that is not in the order goes first. The panes keep the order of their layout.
-function orderTabs(addons, panes, order) {
-  const rest = new Map(addons.map((a) => [a.id, a]));
-  const tabs = [...panes];
-  let at = 0;
-  for (const id of order) {
-    const addon = rest.get(id);
-    if (addon) {
-      tabs.splice(at++, 0, addon);
-      rest.delete(id);
-    } else at = tabs.findIndex((t) => t.id === id) + 1 || at;
-  }
-  return [...rest.values(), ...tabs];
+const PANE_GROUP_COLORS = ['blue', 'purple', 'teal', 'orange', 'yellow', 'pink', 'green', 'red'];
+const PANE_GROUP_NAME_MAX = 40;
+
+const isAddonId = (id) => /^a\d+$/.test(id);
+const isPaneId = (id) => /^p\d+$/.test(id);
+const isFixedTab = (id) => id === 'board' || id === 'terminal';
+const joinsNoGroup = (id) => isFixedTab(id) || isAddonId(id);
+
+const defaultTabs = (ids) => ['terminal', 'board', ...ids];
+
+const splitSideOf = (split, id) => (split.l === id ? 'l' : split.r === id ? 'r' : null);
+const otherSide = (side) => (side === 'l' ? 'r' : 'l');
+const withoutTabs = (splits, ...ids) => splits.filter((p) => !ids.some((id) => splitSideOf(p, id)));
+
+// Keeps what has the right types. Ids of tabs that are gone stay until a change; liveRow leaves them out.
+function cleanRow(raw) {
+  const list = (value) => (Array.isArray(value) ? value : []);
+  const ids = (value) => list(value).filter((id) => typeof id === 'string');
+  return {
+    order: ids(raw?.order),
+    groups: list(raw?.groups)
+      .filter((g) => typeof g?.id === 'string')
+      .map((g) => ({
+        id: g.id,
+        name: typeof g.name === 'string' ? g.name : '',
+        color: PANE_GROUP_COLORS.includes(g.color) ? g.color : PANE_GROUP_COLORS[0],
+        ids: ids(g.ids),
+      })),
+    splits: list(raw?.splits)
+      .filter((p) => typeof p?.l === 'string' && typeof p.r === 'string')
+      .map(({ l, r }) => ({ l, r })),
+  };
 }
 
-if (typeof module === 'object' && module.exports) module.exports = { orderTabs };
+// A new pane goes last. A new add-on goes after Board and Terminal, so it never takes their place.
+function placeNewTabs(saved, ids) {
+  const isNew = (id) => !saved.includes(id);
+  const at = Math.max(saved.indexOf('board'), saved.indexOf('terminal')) + 1;
+  return [
+    ...saved.slice(0, at),
+    ...ids.filter((id) => isNew(id) && isAddonId(id)),
+    ...saved.slice(at),
+    ...ids.filter((id) => isNew(id) && !isAddonId(id)),
+  ];
+}
+
+// The row with only tabs that are open. An id counts once, in the first group or split that names it.
+function liveRow(row, ids) {
+  const saved = [...new Set(row?.order)].filter((id) => ids.includes(id));
+  const grouped = new Set();
+  const split = new Set();
+  const take = (id, taken) => ids.includes(id) && !taken.has(id) && !!taken.add(id);
+  return {
+    order: saved.length ? placeNewTabs(saved, ids) : ids,
+    groups: (row?.groups ?? [])
+      .map((g) => ({ ...g, ids: g.ids.filter((id) => !joinsNoGroup(id) && take(id, grouped)) }))
+      .filter((g) => g.ids.length),
+    splits: (row?.splits ?? []).filter(({ l, r }) => {
+      const ok = l !== r && [l, r].every((id) => ids.includes(id) && !split.has(id));
+      if (ok) split.add(l).add(r);
+      return ok;
+    }),
+  };
+}
+
+// The row as the board shows it.
+function openRow(row, { ids, hidden = [] }) {
+  const live = liveRow(row, ids);
+  return {
+    ...live,
+    order: live.order.filter((id) => !hidden.includes(id)),
+    splits: withoutTabs(live.splits, ...hidden),
+  };
+}
+
+// A split is in the group of either side, and a split with a tab that joins no group is in none.
+function groupOfTabs(groups, ids) {
+  return ids.some(joinsNoGroup) ? null : groups.find((g) => ids.some((t) => g.ids.includes(t))) || null;
+}
+
+// The row as the number keys count it, {group, items}: a group is one stop, open or collapsed. An item is
+// {ids, pair, group}: a lone tab, or a split at the place of its first tab. A group's items follow its first one.
+function rowStops({ order, groups, splits }) {
+  const stops = [];
+  const groupStops = new Map();
+  const seen = new Set();
+  for (const id of order) {
+    const pair = splits.find((p) => splitSideOf(p, id)) || null;
+    if (pair && seen.has(pair)) continue;
+    if (pair) seen.add(pair);
+    const ids = pair ? [pair.l, pair.r] : [id];
+    const group = groupOfTabs(groups, ids);
+    const item = { ids, pair, group };
+    const stop = group && groupStops.get(group.id);
+    if (stop) stop.items.push(item);
+    else {
+      stops.push({ group, items: [item] });
+      if (group) groupStops.set(group.id, stops.at(-1));
+    }
+  }
+  return stops;
+}
+
+const itemWith = (stops, id) => stops.flatMap((s) => s.items).find((it) => it.ids.includes(id));
+
+const regroup = (groups, ids, to) =>
+  groups.map((g) => {
+    const rest = g.ids.filter((id) => !ids.includes(id));
+    return { ...g, ids: g.id === to ? [...rest, ...ids] : rest };
+  });
+
+// Each takes the live row and the change, and returns the fields that change, or null for a change that
+// cannot be made. `shown` is the live row without the splits of a hidden tab.
+const ROW_CHANGES = {
+  // A split moves as one. A pane joins the group it lands in or leaves its own; a tab that joins no group
+  // goes past the whole group.
+  move({ shown, isTab }, { id, near, after }) {
+    if (!isTab(id) || !isTab(near) || id === near || typeof after !== 'boolean') return null;
+    const before = rowStops(shown);
+    const from = itemWith(before, id);
+    const target = itemWith(before, near);
+    if (from === target) return {};
+    const group = from.ids.some(joinsNoGroup) ? null : (target.group?.id ?? null);
+    const regrouped = (from.group?.id ?? null) !== group;
+    const groups = regrouped ? regroup(shown.groups, from.ids, group) : shown.groups;
+    // Without the moved tab, because a group shows at its first one.
+    const stops = rowStops({ ...shown, groups, order: shown.order.filter((t) => !from.ids.includes(t)) });
+    const others = stops.flatMap((s) => s.items);
+    const nextTo =
+      target.group && !group ? stops.find((s) => s.group?.id === target.group.id).items : [itemWith(stops, near)];
+    others.splice(others.indexOf(nextTo.at(after ? -1 : 0)) + (after ? 1 : 0), 0, from);
+    const order = others.flatMap((it) => it.ids);
+    if (regrouped) return { order, groups };
+    return order.join() === shown.order.join() ? {} : { order };
+  },
+
+  split({ live, isTab }, { l, r }) {
+    if (!isTab(l) || !isTab(r) || l === r) return null;
+    return { splits: [...withoutTabs(live.splits, l, r), { l, r }] };
+  },
+
+  // `beside` keeps its side when it is in a split, and else goes left.
+  beside({ live, shown, isTab }, { id, beside }) {
+    if (!isTab(id) || !isTab(beside) || id === beside) return null;
+    const pair = shown.splits.find((p) => splitSideOf(p, beside));
+    if (pair && splitSideOf(pair, id)) return {};
+    const side = pair ? splitSideOf(pair, beside) : 'l';
+    return {
+      splits: [...withoutTabs(live.splits, id, beside), { [side]: beside, [otherSide(side)]: id }],
+    };
+  },
+
+  unsplit({ live, shown, isTab }, { id }) {
+    if (!isTab(id)) return null;
+    const pair = shown.splits.find((p) => splitSideOf(p, id));
+    return pair ? { splits: withoutTabs(live.splits, id) } : {};
+  },
+
+  // To the group `to`, else to the one with this name, else to a new one with the id `to` when `create` is set.
+  // With no `to` the tabs leave their group. A split goes as one.
+  group({ shown }, { ids, to, name, create }) {
+    if (!Array.isArray(ids)) return null;
+    const stops = rowStops(shown);
+    const panes = ids
+      .map((id) => itemWith(stops, id)?.ids)
+      .filter((tabs) => tabs && !tabs.some(joinsNoGroup))
+      .flat();
+    if (!panes.length) return null;
+    const { groups } = shown;
+    if (!to) return { groups: regroup(groups, panes, null) };
+    const same = (g) => !!name && g.name.toLowerCase() === name.toLowerCase();
+    const target = groups.find((g) => g.id === to) ?? groups.find(same);
+    if (target) return { groups: regroup(groups, panes, target.id) };
+    if (!create) return null;
+    const rest = regroup(groups, panes, null);
+    const used = new Set(rest.filter((g) => g.ids.length).map((g) => g.color));
+    const color =
+      PANE_GROUP_COLORS.find((c) => !used.has(c)) ?? PANE_GROUP_COLORS[groups.length % PANE_GROUP_COLORS.length];
+    return { groups: [...rest, { id: to, name: name || '', color, ids: [...new Set(panes)] }] };
+  },
+
+  label({ shown }, { group, name, color }) {
+    if (!shown.groups.some((g) => g.id === group)) return null;
+    if (color !== undefined && !PANE_GROUP_COLORS.includes(color)) return null;
+    const change = { ...(name !== undefined && { name }), ...(color !== undefined && { color }) };
+    return { groups: shown.groups.map((g) => (g.id === group ? { ...g, ...change } : g)) };
+  },
+
+  ungroup({ shown }, { group }) {
+    return { groups: shown.groups.filter((g) => g.id !== group) };
+  },
+};
+
+// The row after a change, without tabs that are gone, or null when the change cannot be made.
+function changeRow(row, tabs, change) {
+  if (!Object.hasOwn(ROW_CHANGES, change?.kind)) return null;
+  const { hidden = [] } = tabs;
+  const live = liveRow(row, tabs.ids);
+  const shown = { ...live, splits: withoutTabs(live.splits, ...hidden) };
+  const isTab = (id) => tabs.ids.includes(id) && !hidden.includes(id);
+  const next = ROW_CHANGES[change.kind]({ live, shown, isTab }, change);
+  if (!next) return null;
+  const { order = row?.order?.length ? live.order : [], groups = live.groups, splits = live.splits } = next;
+  return { order, groups: groups.filter((g) => g.ids.length), splits };
+}
+
+if (typeof module === 'object' && module.exports) {
+  module.exports = {
+    PANE_GROUP_NAME_MAX,
+    isAddonId,
+    isPaneId,
+    isFixedTab,
+    defaultTabs,
+    cleanRow,
+    openRow,
+    rowStops,
+    changeRow,
+  };
+}

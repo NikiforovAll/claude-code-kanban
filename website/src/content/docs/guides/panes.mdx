@@ -27,7 +27,7 @@ The Scratchpads app runs one scratch browser viewer per pad, and the pane frames
 ## Work with tabs
 
 - Press <kbd>[</kbd> or <kbd>]</kbd> to go to the previous or next tab, or <kbd>Ctrl+Alt+1</kbd> to <kbd>Ctrl+Alt+9</kbd> to go to tab 1 to 9. The board is tab 1, and a [tab group](#tab-groups) counts as one tab. The number keys also work from the terminal. A number without a tab is left to the terminal.
-- Drag a tab onto another tab to move it. A line on that tab shows the side it lands on. The new order is stored with the panes, so every browser shows it. An add-on tab moves the same way, and its place is saved for this session only. Claude can move a tab too, with `pane move`.
+- Drag a tab onto another tab to move it. A line on that tab shows the side it lands on. The server stores the order of all tabs for this session, so every browser shows it. Claude can move a tab too, with [`pane move`](/claude-code-kanban/reference/cli/#pane-move).
 - To close a pane, click × on its tab, middle-click the tab, or press <kbd>Alt+W</kbd>. The tab you used before it opens, and it can be the terminal.
 - Right-click a tab, or press <kbd>Shift+F10</kbd> or the <kbd>Menu</kbd> key for the tab that has focus, to copy its URL or path, open it in a new browser tab, rename it, reload it or close it. To rename, type the new title and press <kbd>Enter</kbd>, or press <kbd>Esc</kbd> to cancel. An empty title gives the pane its default title back. A file opens in the Preview dialog instead of a browser tab. The buttons at the right of the strip reload or open the pane on screen.
 - The menu of the Board tab has **Delete completed tasks** and **Delete all tasks**. Each asks you to confirm, and the delete cannot be undone.
@@ -43,7 +43,7 @@ To change the style, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, type `
 
 With the Tab style:
 
-- **Terminal** starts as the first tab, so <kbd>Ctrl+Alt+1</kbd> goes to the terminal, <kbd>Ctrl+Alt+2</kbd> to the board and the next numbers to the panes. Drag the tab to change its place, and the numbers follow. The browser keeps the place for all sessions.
+- **Terminal** starts as the first tab, so <kbd>Ctrl+Alt+1</kbd> goes to the terminal, <kbd>Ctrl+Alt+2</kbd> to the board and the next numbers to the panes. Drag the tab to change its place in this session, and the numbers follow.
 - You can show the terminal beside the board or a pane, see [Split view](#split-view).
 - <kbd>Ctrl+`</kbd> goes to the terminal and back to the tab you came from. When that tab is beside the terminal, only the focus moves.
 - <kbd>[</kbd> and <kbd>]</kbd> stop at the terminal while it runs. In the terminal they type the character.
@@ -82,9 +82,9 @@ Show two tabs side by side, for example the board next to a report Claude is wri
 - <kbd>&#123;</kbd> and <kbd>&#125;</kbd> move focus to the left or right side.
 - <kbd>[</kbd> and <kbd>]</kbd> treat a split as one tab.
 - With <kbd>Alt</kbd>, these keys also work while you type in a shell pane or in the terminal in the Tab style.
-- With the terminal in the **Tab** [style](#terminal-tab), it can be a side of a split too. When the terminal ends, the other side stays.
+- With the terminal in the **Tab** [style](#terminal-tab), it can be a side of a split too. When the terminal ends, the other side shows alone, and the split comes back when the terminal runs again.
 
-You can keep several splits. Click a tab outside a split to show it alone. The split comes back when you go to one of its tabs. Splits last until you close the browser tab, and the divider position is the same for all of them.
+You can keep several splits. Click a tab outside a split to show it alone. The split comes back when you go to one of its tabs. The server stores the splits of each session, so every browser shows them. The divider position is the same for all splits and stays in your browser.
 
 With the board in a split, the session log opens inside the board's side, and the agent log starts collapsed. A narrow board side packs its three columns tighter. Below about 476 px, it scrolls sideways.
 
@@ -102,7 +102,7 @@ Put related tabs under a colored label, and collapse the group to make room in t
 - A split is in the group of its tabs.
 - Ask Claude to open files in a named group, and it adds them with `pane add --show --group <name>`.
 
-Groups are kept in the browser, so they are still there after you close the window or restart the board.
+The server stores the groups of each session, so every browser shows them. Your browser keeps which groups are collapsed.
 
 ## Comment on a file pane
 

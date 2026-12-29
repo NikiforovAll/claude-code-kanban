@@ -12368,14 +12368,6 @@ function setupEventSource() {
         applyPaneLayout(data.sessionId, data.layout);
       }
 
-      if (data.type === 'pane:group') {
-        handlePaneGroupEvent(data);
-      }
-
-      if (data.type === 'pane:move') {
-        handlePaneMoveEvent(data);
-      }
-
       if (data.type === 'pane:show') {
         handlePaneShowEvent(data);
       }
@@ -14226,9 +14218,12 @@ async function toggleTopBar() {
 }
 
 function setTerminalTab(on) {
-  if (!on) dropTerminalPairs();
   if (sessionView.classList.contains('terminal-tab') === on) return;
+  // Quake style shows the side of a split that was selected.
+  const sids = [...paneLayouts.keys()];
+  if (!on) sids.filter((sid) => wantsTerminalFor(sid) && activeTabId(sid) !== 'terminal').forEach(leaveTerminalSplit);
   sessionView.classList.toggle('terminal-tab', on);
+  if (on) sids.forEach(showTerminalSplit);
   syncTerminal();
 }
 
@@ -16494,23 +16489,81 @@ function paneLayout(sid) {
   return paneLayouts.get(sid) || PANE_EMPTY_LAYOUT;
 }
 
-const isAddonId = (id) => /^a\d+$/.test(id);
-
-// The tabs after Board and Terminal: the session's add-ons in a tab, then its panes. The two lists
-// load apart. An add-on that is selected or split stands in as `loading` until its list is here,
-// so a late list drops neither the selection nor the split.
-function tabPanes(sid) {
-  const { panes } = paneLayout(sid);
+// The session's add-ons in a tab, then its panes, in the default order. The two lists load apart. An
+// add-on that is selected or split stands in as `loading` until its list is here, so a late list drops
+// neither the selection nor the split.
+function tabList(sid) {
+  const { panes, row } = paneLayout(sid);
   const addons = addonItems(sid, 'pane');
   if (!addonsLoaded(sid)) {
-    const wanted = [lastPaneId(sid), ...(panePairs[sid] || []).flatMap((p) => [p.l, p.r])];
+    const wanted = [lastPaneId(sid), ...(row?.splits || []).flatMap((p) => [p.l, p.r])];
     for (const id of new Set(wanted.filter(isAddonId))) {
       if (!addons.some((a) => a.id === id)) {
         addons.push({ id, kind: 'url', title: 'Loading…', target: '', addon: true, loading: true });
       }
     }
   }
-  return addons.length ? orderTabs(addons, panes, addonsOf(sid).tabs || []) : panes;
+  return [...addons, ...panes];
+}
+
+// Session id -> the changes of its tab row that the server has not confirmed yet. The page shows the saved row
+// with these on top, and keeps no other copy of it.
+const rowChanges = new Map();
+const rowSends = new Map();
+
+function tabRow(sid, list = tabList(sid)) {
+  const tabs = {
+    ids: defaultTabs(list.map((p) => p.id)),
+    hidden: hasTerminalTab() ? [] : ['terminal'],
+  };
+  const row = (rowChanges.get(sid) || []).reduce((r, c) => changeRow(r, tabs, c) ?? r, paneLayout(sid).row);
+  return openRow(row, tabs);
+}
+
+// The tabs without Board and Terminal, in the order of the row.
+function tabPanes(sid) {
+  const list = tabList(sid);
+  const byId = new Map(list.map((p) => [p.id, p]));
+  return tabRow(sid, list).order.flatMap((id) => byId.get(id) || []);
+}
+
+// Shows the change at once and drops it when `send` has answered. `send` starts in the same tick.
+async function withRowChange(sid, change, send) {
+  rowChanges.set(sid, [...(rowChanges.get(sid) || []), change]);
+  const res = await send();
+  if (res.layout) applyPaneLayout(sid, res.layout);
+  holdTab(sid, () => {
+    const rest = rowChanges.get(sid).filter((c) => c !== change);
+    if (rest.length) rowChanges.set(sid, rest);
+    else rowChanges.delete(sid);
+  });
+  if (res.error && sid === paneSessionId()) syncTabs();
+  return res;
+}
+
+// A kind of change in tab-order.js. The changes of a session go out one after another, in the order they were made.
+async function changeTabRow(sid, change) {
+  const sent = Promise.resolve(rowSends.get(sid)).then(() =>
+    paneRequest('POST', apiPath`/api/panes/${sid}/row`, change),
+  );
+  rowSends.set(sid, sent);
+  const { error } = await withRowChange(sid, change, () => sent);
+  if (rowSends.get(sid) === sent) rowSends.delete(sid);
+  if (error) showToast(error, 'error');
+}
+
+// Keeps the selected tab while `change` puts it in a split with the terminal or takes it out of one. Before the first
+// layout, a terminal on screen can be a split that is not known yet, so nothing is held then.
+function holdTab(sid, change) {
+  const known = paneLayouts.has(sid) || !wantsTerminalFor(sid);
+  const selected = activeTabId(sid);
+  const beside = () => {
+    const pair = pairOf(sid, 'terminal');
+    return pair && partnerIn(pair, 'terminal');
+  };
+  const was = beside();
+  change();
+  if (known && beside() !== was && paneTabIds(sid).includes(selected)) setActiveTab(sid, selected);
 }
 
 function leaveGoneTab(sid) {
@@ -16522,12 +16575,16 @@ function leaveGoneTab(sid) {
 function applyPaneLayout(sid, layout) {
   const held = paneLayouts.get(sid);
   if (!layout || (held && layout.rev <= held.rev)) return;
-  paneLayouts.set(sid, layout);
+  const groups = held ? getPaneGroups(sid) : [];
+  holdTab(sid, () => {
+    paneLayouts.set(sid, layout);
+    leaveGoneTab(sid);
+  });
+  openGrownGroups(sid, groups);
   const targets = new Map(layout.panes.map((p) => [p.id, p.target]));
   for (const p of held?.panes || []) {
     if (targets.get(p.id) !== p.target) unmountPane(sid, p.id);
   }
-  leaveGoneTab(sid);
   if (sid === dockSid) renderDockRail();
   if (sid === previewSessionId) syncPreviewPaneBtn();
   if (sid === _planSessionId) syncPlanPaneBtn();
@@ -16577,20 +16634,21 @@ function savePaneState(key, map, sid, value, area = tabStore) {
 const PANE_ACTIVE_KEY = 'pane-active';
 let paneActive = loadPaneState(PANE_ACTIVE_KEY);
 
-const focusedTabOf = (pair) => pair[pair.f || 'l'];
 const lastPaneId = (sid) => paneActive[sid] || 'board';
 
 // The board or a pane, also while the terminal is selected: then the tab beside it, else the tab it covers.
 function getActivePaneId(sid) {
   const pair = pairOf(sid, 'terminal');
-  return pair && wantsTerminalFor(sid) ? pair[otherSide(splitSideOf(pair, 'terminal'))] : lastPaneId(sid);
+  return pair && wantsTerminalFor(sid) ? partnerIn(pair, 'terminal') : lastPaneId(sid);
 }
 
 // The selected tab, which can be the Terminal tab.
 function activeTabId(sid) {
   if (!hasTerminalTab() || !wantsTerminalFor(sid)) return getActivePaneId(sid);
+  // The row tells whether a split is on screen, and until it is here the last tab on screen is the best answer.
+  if (!paneLayouts.has(sid)) return tabHistory[sid]?.at(-1) ?? 'terminal';
   const pair = pairOf(sid, 'terminal');
-  return pair ? focusedTabOf(pair) : 'terminal';
+  return pair ? focusedTabOf(sid, pair) : 'terminal';
 }
 
 const terminalSelected = () => wantsTerminal() && (!hasTerminalTab() || activeTabId(currentSessionId) === 'terminal');
@@ -16599,32 +16657,38 @@ const terminalCovers = () => wantsTerminal() && !pairOf(currentSessionId, 'termi
 // With the Terminal tab, the terminal is on screen exactly when the selected tab is it or is split with it.
 function setActiveTab(sid, id) {
   if (id !== 'terminal') setActivePaneId(sid, id);
-  if (!hasTerminalTab()) return;
-  const pair = id === 'terminal' ? null : pairOf(sid, id);
-  const beside = !!pair && !!splitSideOf(pair, 'terminal');
-  // Showing the terminal of a session that has none starts Claude, which only a pick of Terminal may do.
-  const dead = beside && !wantsTerminalFor(sid) && !runningTerminals.has(sid);
-  if (dead) dropTerminalPair(sid);
-  setTerminalMode(sid, id === 'terminal' || (beside && !dead));
-  notePairFocus(sid, id);
+  if (hasTerminalTab()) {
+    const pair = id === 'terminal' ? null : pairOf(sid, id);
+    const beside = !!pair && !!splitSideOf(pair, 'terminal');
+    // Showing the terminal of a session that has none starts Claude, which only a pick of Terminal may do.
+    setTerminalMode(sid, id === 'terminal' || (beside && (wantsTerminalFor(sid) || runningTerminals.has(sid))));
+  }
+  noteTab(sid, id);
 }
 
-// Session id -> its tabs in the order they were last on screen, the newest last.
-const tabHistory = new Map();
+// {[sessionId]: tab ids in the order they were last selected, the newest last}. It tells the focused side of a
+// split and the tab a group goes back to.
+const TAB_HISTORY_KEY = 'tab-history';
+const TAB_HISTORY_CAP = 20;
+let tabHistory = loadPaneState(TAB_HISTORY_KEY);
 
-function noteTabShown(sid) {
-  const id = terminalSelected() ? 'terminal' : getActivePaneId(sid);
-  const seen = tabHistory.get(sid) || [];
-  if (seen.at(-1) !== id) tabHistory.set(sid, [...seen.filter((t) => t !== id), id]);
+function noteTab(sid, id) {
+  const seen = tabHistory[sid] || [];
+  if (seen.at(-1) === id) return;
+  const next = [...seen.filter((t) => t !== id), id].slice(-TAB_HISTORY_CAP);
+  tabHistory = savePaneState(TAB_HISTORY_KEY, tabHistory, sid, next);
 }
+
+const lastSeenTab = (sid, ids) => tabHistory[sid]?.findLast((t) => ids.includes(t));
+const focusedTabOf = (sid, { l, r }) => lastSeenTab(sid, [l, r]) ?? l;
 
 // Selects the tab that was on screen before `id`, which closes. A terminal on screen stays there.
 function leaveTab(sid, id) {
   const panes = tabPanes(sid);
   const isOpen = (t) =>
     t !== id && (t === 'terminal' ? runningTerminals.has(sid) : t === 'board' || panes.some((p) => p.id === t));
-  const seen = (tabHistory.get(sid) || []).filter(isOpen);
-  tabHistory.set(sid, seen);
+  const seen = (tabHistory[sid] || []).filter(isOpen);
+  tabHistory = savePaneState(TAB_HISTORY_KEY, tabHistory, sid, seen);
   const tabs = paneTabIds(sid).filter((t) => t !== 'terminal');
   const i = tabs.indexOf(id);
   const beside = i < 0 ? 'board' : tabs[i + 1] || tabs[i - 1];
@@ -16636,22 +16700,19 @@ function leaveTab(sid, id) {
   else setTerminalMode(sid, true);
 }
 
-function dropTerminalPair(sid) {
-  const pair = pairOf(sid, 'terminal');
-  if (!pair) return;
-  const beside = getActivePaneId(sid);
-  unsplitTab(sid, 'terminal');
-  setActivePaneId(sid, beside);
+// A split with the terminal stays saved when the terminal ends or the style changes to Quake. It only hides here:
+// the view goes to the other side, and showTerminalSplit brings the split back.
+function leaveTerminalSplit(sid) {
+  const beside = pairOf(sid, 'terminal') && getActivePaneId(sid);
+  setTerminalMode(sid, false);
+  if (beside) setActivePaneId(sid, beside);
 }
 
-// Quake style has no split with the terminal: it shows the side that was selected.
-function dropTerminalPairs() {
-  for (const [sid, pairs] of Object.entries(panePairs)) {
-    const pair = pairs.find((p) => splitSideOf(p, 'terminal'));
-    if (!pair) continue;
-    if (focusedTabOf(pair) !== 'terminal') setTerminalMode(sid, false);
-    setPanePairs(sid, withoutTabs(pairs, 'terminal'));
-  }
+function showTerminalSplit(sid) {
+  const pair = hasTerminalTab() && !wantsTerminalFor(sid) && pairOf(sid, 'terminal');
+  if (!pair || !splitSideOf(pair, lastPaneId(sid))) return;
+  setActiveTab(sid, lastPaneId(sid));
+  if (sid === paneSessionId()) syncTerminal();
 }
 
 function syncTabs() {
@@ -16662,77 +16723,18 @@ function syncTabs() {
 function setActivePaneId(sid, id) {
   if (lastPaneId(sid) === id) return;
   paneActive = savePaneState(PANE_ACTIVE_KEY, paneActive, sid, id === 'board' ? null : id);
-  notePairFocus(sid, id);
-  noteGroupFocus(sid, id);
+  openGroupOf(sid, id);
 }
 
-// {[sessionId]: [{l, r, f}]}; sides are tab ids, `f` the side focused
-// last. A tab is in one pair at most, and the pair that holds the active tab is the split on
-// screen. Clicks never change a pair; only the split keys and drags do.
-const PANE_PAIRS_KEY = 'pane-pairs';
+// The split on screen is the one that holds the active tab. Clicks never change a split; only the split keys, drags
+// and `pane show` do.
 const PANE_SPLIT_RATIO_KEY = 'pane-split-ratio';
-let panePairs = loadPaneState(PANE_PAIRS_KEY);
 const clampSplitRatio = (r) => Math.min(0.85, Math.max(0.15, r));
 let paneSplitRatio = clampSplitRatio(Number.parseFloat(store.getItem(PANE_SPLIT_RATIO_KEY)) || 0.5);
 
-const isFixedTab = (id) => id === 'board' || id === 'terminal';
-const joinsNoGroup = (id) => isFixedTab(id) || isAddonId(id);
-
-// How many tabs come before Board and Terminal, in every session. A session with fewer tabs has them last.
-// Board's place does not count Terminal, so it is the same in Quake style.
-const BOARD_TAB_PLACE_KEY = 'board-tab-place';
-const TERMINAL_TAB_PLACE_KEY = 'terminal-tab-place';
-const readTabPlace = (key) => Math.max(0, Number.parseInt(store.getItem(key), 10) || 0);
-let boardTabPlace = readTabPlace(BOARD_TAB_PLACE_KEY);
-let terminalTabPlace = readTabPlace(TERMINAL_TAB_PLACE_KEY);
-
-const boardPlaceIn = (ids) => ids.filter((id) => id !== 'terminal').indexOf('board');
-
-// Saves only a place that the move changed: in a session with few tabs, a place on screen can be less than the saved one.
-function saveFixedTabPlaces(was, ids) {
-  const board = boardPlaceIn(ids);
-  if (board !== boardPlaceIn(was)) {
-    boardTabPlace = board;
-    store.setItem(BOARD_TAB_PLACE_KEY, String(boardTabPlace));
-  }
-  const terminal = ids.indexOf('terminal');
-  if (terminal !== was.indexOf('terminal')) {
-    terminalTabPlace = terminal;
-    store.setItem(TERMINAL_TAB_PLACE_KEY, String(terminalTabPlace));
-  }
-}
-
-function paneTabIds(sid) {
-  const ids = tabPanes(sid).map((p) => p.id);
-  ids.splice(boardTabPlace, 0, 'board');
-  if (hasTerminalTab()) ids.splice(terminalTabPlace, 0, 'terminal');
-  return ids;
-}
-const splitSideOf = (split, id) => (split.l === id ? 'l' : split.r === id ? 'r' : null);
-const otherSide = (side) => (side === 'l' ? 'r' : 'l');
-
-// Pairs whose tabs are gone, or taken by an earlier pair, drop out.
-function getPanePairs(sid) {
-  if (!panePairs[sid]) return [];
-  const ids = new Set(paneTabIds(sid));
-  const taken = new Set();
-  return panePairs[sid].filter((p) => {
-    const ok = p.l !== p.r && ids.has(p.l) && ids.has(p.r) && !taken.has(p.l) && !taken.has(p.r);
-    if (ok) taken.add(p.l).add(p.r);
-    return ok;
-  });
-}
-
-// Until both lists are in, a saved pair whose tab is still to come is kept.
-function setPanePairs(sid, pairs) {
-  const ids = paneTabIds(sid);
-  const loaded = paneLayouts.has(sid) && addonsLoaded(sid);
-  const coming = loaded ? [] : (panePairs[sid] || []).filter((p) => !(ids.includes(p.l) && ids.includes(p.r)));
-  const next = [...pairs, ...withoutTabs(coming, ...pairs.flatMap((p) => [p.l, p.r]))];
-  panePairs = savePaneState(PANE_PAIRS_KEY, panePairs, sid, next.length ? next : null);
-}
-
-const withoutTabs = (pairs, ...ids) => pairs.filter((p) => !ids.some((id) => splitSideOf(p, id)));
+const paneTabIds = (sid) => tabRow(sid).order;
+const getPanePairs = (sid) => tabRow(sid).splits;
+const partnerIn = (pair, id) => pair[otherSide(splitSideOf(pair, id))];
 const pairOf = (sid, id) => getPanePairs(sid).find((p) => splitSideOf(p, id)) || null;
 
 function getPaneSplit(sid) {
@@ -16740,26 +16742,18 @@ function getPaneSplit(sid) {
   return pair && splitSideOf(pair, 'terminal') && !wantsTerminalFor(sid) ? null : pair;
 }
 
-function notePairFocus(sid, id) {
-  const pairs = getPanePairs(sid);
-  const pair = pairs.find((p) => splitSideOf(p, id));
-  const side = pair && splitSideOf(pair, id);
-  if (!side || pair.f === side) return;
-  pair.f = side;
-  setPanePairs(sid, pairs);
-}
-
 // Terminal is a step for the keys only while a terminal runs, because its tab else starts Claude.
 const isIdleTerminal = (sid, id) => id === 'terminal' && !runningTerminals.has(sid);
 
-// Tabs that are not in a pair, plus `id`.
-function freePaneTabs(sid, id, pairs) {
+// Tabs that are not in a split, plus `id`. A split with a terminal that does not run is not on screen.
+function freePaneTabs(sid, id) {
+  const pairs = getPanePairs(sid).filter((p) => !splitSideOf(p, 'terminal') || !isIdleTerminal(sid, 'terminal'));
   return paneTabIds(sid).filter((t) => t === id || !(isIdleTerminal(sid, t) || pairs.some((p) => splitSideOf(p, t))));
 }
 
 // The free tab before it, else the one after it. The terminal takes the tab it covers.
-function neighborPair(sid, id, pairs) {
-  let free = freePaneTabs(sid, id, pairs);
+function neighborPair(sid, id) {
+  let free = freePaneTabs(sid, id);
   const covered = getActivePaneId(sid);
   if (id === 'terminal' && free.includes(covered)) free = free.filter((t) => t === id || t === covered);
   const i = free.indexOf(id);
@@ -16767,69 +16761,42 @@ function neighborPair(sid, id, pairs) {
   return i > 0 ? { l: free[i - 1], r: id } : { l: id, r: free[1] };
 }
 
-// {[sessionId]: [{id, name, color, ids, closed, last}]}; `ids` are pane ids, `last` the one shown
-// last. Like pairs, groups live in this browser tab only. A group shows at the place of its first
-// tab, so grouping leaves the server's order alone; a drag saves the order on screen.
-const PANE_GROUPS_KEY = 'pane-groups';
-const PANE_GROUP_COLORS = ['blue', 'purple', 'teal', 'orange', 'yellow', 'pink', 'green', 'red'];
-// Groups outlive the window; a save re-reads the map, so other windows' groups stay.
-let paneGroups = loadPaneState(PANE_GROUPS_KEY, store);
+// {[sessionId]: ids of the groups that are collapsed}, in every window of this browser. The groups are in the tab row.
+const CLOSED_GROUPS_KEY = 'pane-closed-groups';
+let closedGroups = loadPaneState(CLOSED_GROUPS_KEY, store);
 
-// Tabs that are gone, or in an earlier group, drop out, and so do groups left empty.
-function getPaneGroups(sid) {
-  if (!paneGroups[sid]) return [];
-  const live = new Set(paneLayout(sid).panes.map((p) => p.id));
-  const taken = new Set();
-  const groups = [];
-  for (const g of paneGroups[sid]) {
-    const ids = g.ids.filter((id) => live.has(id) && !taken.has(id));
-    for (const id of ids) taken.add(id);
-    const color = PANE_GROUP_COLORS.includes(g.color) ? g.color : PANE_GROUP_COLORS[0];
-    if (ids.length) groups.push({ id: g.id, name: g.name || '', color, ids, closed: !!g.closed, last: g.last });
-  }
-  return groups;
+const withClosed = (sid, groups) => groups.map((g) => ({ ...g, closed: !!closedGroups[sid]?.includes(g.id) }));
+const getPaneGroups = (sid) => withClosed(sid, tabRow(sid).groups);
+
+function setGroupClosed(sid, groupId, closed) {
+  if (!!closedGroups[sid]?.includes(groupId) === closed) return;
+  // Another window can have saved the map since.
+  const map = loadPaneState(CLOSED_GROUPS_KEY, store);
+  const live = getPaneGroups(sid).map((g) => g.id);
+  const ids = (map[sid] || []).filter((id) => id !== groupId && live.includes(id));
+  if (closed) ids.push(groupId);
+  closedGroups = savePaneState(CLOSED_GROUPS_KEY, map, sid, ids.length ? ids : null, store);
 }
 
-function setPaneGroups(sid, groups) {
-  const map = loadPaneState(PANE_GROUPS_KEY, store);
-  paneGroups = savePaneState(PANE_GROUPS_KEY, map, sid, groups.length ? groups : null, store);
-}
-
-// A pair is in the group of either side, and the board, the terminal and add-ons are in none.
-function groupOfTabs(groups, ids) {
-  return ids.some(joinsNoGroup) ? null : groups.find((g) => ids.some((t) => g.ids.includes(t))) || null;
-}
-
-function noteGroupFocus(sid, id) {
+// A selected tab shows, so its group expands.
+function openGroupOf(sid, id) {
+  if (!closedGroups[sid]) return;
   const pair = pairOf(sid, id);
   const group = groupOfTabs(getPaneGroups(sid), pair ? [pair.l, pair.r] : [id]);
-  if (group && (group.closed || group.last !== id)) updatePaneGroup(sid, group.id, { closed: false, last: id });
+  if (group) setGroupClosed(sid, group.id, false);
 }
 
-// The strip as the number keys count it, {group, items}: a group is one stop, open or collapsed.
-// An item is {ids, pair, group}: a lone tab, or a pair at the place of its first tab. A group's
-// items follow its first one.
-function paneStripStops(sid) {
-  const pairs = getPanePairs(sid);
-  const groups = getPaneGroups(sid);
-  const stops = [];
-  const groupStops = new Map();
-  const seen = new Set();
-  for (const id of paneTabIds(sid)) {
-    const pair = pairs.find((p) => splitSideOf(p, id)) || null;
-    if (pair && seen.has(pair)) continue;
-    if (pair) seen.add(pair);
-    const ids = pair ? [pair.l, pair.r] : [id];
-    const group = groupOfTabs(groups, ids);
-    const item = { ids, pair, group };
-    const stop = group && groupStops.get(group);
-    if (stop) stop.items.push(item);
-    else {
-      stops.push({ group, items: [item] });
-      if (group) groupStops.set(group, stops.at(-1));
-    }
+// A group that got a tab, such as from `pane add --group` or another window, expands to show it.
+function openGrownGroups(sid, was) {
+  for (const { id, ids } of was) {
+    const now = getPaneGroups(sid).find((g) => g.id === id);
+    if (now?.closed && now.ids.some((t) => !ids.includes(t))) setGroupClosed(sid, id, false);
   }
-  return stops;
+}
+
+function paneStripStops(sid) {
+  const row = tabRow(sid);
+  return rowStops({ ...row, groups: withClosed(sid, row.groups) });
 }
 
 const paneStripItems = (sid) => paneStripStops(sid).flatMap((s) => s.items);
@@ -16856,13 +16823,12 @@ function togglePaneSplit() {
     unpairPanes(sid, split, active);
     return true;
   }
-  const pairs = getPanePairs(sid);
-  const pair = neighborPair(sid, active, pairs);
+  const pair = neighborPair(sid, active);
   if (!pair) {
     showToast(tabPanes(sid).length ? 'No free tab to split with' : 'Add a pane to split the board with');
     return true;
   }
-  setPanePairs(sid, [...withoutTabs(pairs, active), { ...pair, f: splitSideOf(pair, active) }]);
+  changeTabRow(sid, { kind: 'split', ...pair });
   setActiveTab(sid, active);
   syncTabs();
   if (splitPaneFrameFocused()) focusFrame(document.activeElement);
@@ -16890,44 +16856,32 @@ function dropPaneOnSide(id, side) {
   if (!sid) return;
   const split = shownPaneSplit();
   const other = otherSide(side);
-  const pairs = getPanePairs(sid);
   const shownId = activeTabId(sid);
   let partner;
   if (split) partner = split[other] === id ? split[side] : split[other];
   else if (shownId !== id) partner = shownId;
   else {
-    const pair = neighborPair(sid, id, pairs);
-    partner = pair && (pair.l === id ? pair.r : pair.l);
+    const pair = neighborPair(sid, id);
+    partner = pair && partnerIn(pair, id);
   }
   if (!partner) return;
-  setPanePairs(sid, [...withoutTabs(pairs, id, partner), { [side]: id, [other]: partner, f: side }]);
+  changeTabRow(sid, { kind: 'split', [side]: id, [other]: partner });
   setActiveTab(sid, id);
   syncTabs();
 }
 
-// Pairs the tab with `partner`, which keeps its side and the selection when it is the selected tab.
-function pairBeside(sid, id, partner) {
-  const selected = activeTabId(sid);
-  if (id !== partner) {
-    const pairs = getPanePairs(sid);
-    const pair = pairOf(sid, partner);
-    const side = pair ? splitSideOf(pair, partner) : 'l';
-    setPanePairs(sid, [...withoutTabs(pairs, id, partner), { [side]: partner, [otherSide(side)]: id, f: side }]);
-  }
+// Shows the split of the tab and `partner`, which stays selected when it was.
+function selectBeside(sid, id, partner, selected) {
   setActivePaneId(sid, id);
   setActiveTab(sid, selected === partner ? partner : id);
 }
 
-const unsplitTab = (sid, id) => setPanePairs(sid, withoutTabs(getPanePairs(sid), id));
+const unsplitTab = (sid, id) => pairOf(sid, id) && changeTabRow(sid, { kind: 'unsplit', id });
 
-// Quake style has no split with the terminal, so there the tab shows alone. True when the tab is in a split.
-function placeTab(sid, id, { beside, alone }) {
-  if (beside && (beside !== 'terminal' || hasTerminalTab())) {
-    pairBeside(sid, id, beside);
-    return true;
-  }
-  if (beside || alone) unsplitTab(sid, id);
-  return false;
+// Quake style has no split with the terminal, so there the tab shows alone.
+function placeTab(sid, id, beside) {
+  if (beside && (beside !== 'terminal' || hasTerminalTab())) changeTabRow(sid, { kind: 'beside', id, beside });
+  else unsplitTab(sid, id);
 }
 
 const PANE_FRAME_LIMIT = 3;
@@ -16992,15 +16946,19 @@ function syncPanes() {
   const sid = paneSessionId();
   if (sid !== paneLayoutSid) {
     paneLayoutSid = sid;
+    // The row comes with the layout, so no tab shows in a place that it leaves a moment later.
+    paneStrip.classList.toggle('waiting', !!sid && !paneLayouts.has(sid));
     if (sid) {
-      fetchPaneLayout(sid);
+      fetchPaneLayout(sid).then(() => {
+        if (sid === paneLayoutSid) paneStrip.classList.remove('waiting');
+      });
       loadAddons(sid);
     }
   }
   const layout = sid ? paneLayout(sid) : null;
   const pane = sid ? activePane(sid) : null;
   const split = sid ? getPaneSplit(sid) : null;
-  if (sid) noteTabShown(sid);
+  if (sid) noteTab(sid, terminalSelected() ? 'terminal' : getActivePaneId(sid));
   sessionView.classList.toggle('has-panes', !!layout);
   const boardSide = split ? splitSideOf(split, 'board') : null;
   const terminalSide = split ? splitSideOf(split, 'terminal') : null;
@@ -17102,7 +17060,7 @@ function renderPaneTabs(sid) {
   const shown = shownPaneSplit();
   const state = (id) => (active === id ? ' on' : shown && splitSideOf(shown, id) ? ' shown' : '');
   const tab = (id, cls, inner, tip) =>
-    `<div class="pane-tab ${escapeHtml(cls)}${state(id)}" role="tab" draggable="${isAddonId(id) && !savesTabOrder(sid) ? 'false' : 'true'}" data-pane="${escapeHtml(id)}" title="${escapeHtml(tip)}">${inner}</div>`;
+    `<div class="pane-tab ${escapeHtml(cls)}${state(id)}" role="tab" draggable="true" data-pane="${escapeHtml(id)}" title="${escapeHtml(tip)}">${inner}</div>`;
   const byId = new Map(tabPanes(sid).map((p) => [p.id, p]));
   const tabHtml = (id) => {
     if (id === 'board') {
@@ -17143,7 +17101,7 @@ function renderPaneTabs(sid) {
   };
   const itemHtml = ({ ids, pair }) =>
     pair
-      ? `<div class="pane-pair${pair === shown ? ' on' : ''}">${ids.map(tabHtml).join('<span class="pane-pair-sep"></span>')}</div>`
+      ? `<div class="pane-pair${shown && splitSideOf(shown, pair.l) ? ' on' : ''}">${ids.map(tabHtml).join('<span class="pane-pair-sep"></span>')}</div>`
       : tabHtml(ids[0]);
   const groupHtml = (g, items) => {
     const n = items.flatMap((it) => it.ids).length;
@@ -17751,8 +17709,8 @@ function selectTab(id) {
 }
 
 function selectStripItem({ ids, pair }) {
-  const id = pair ? focusedTabOf(pair) : ids[0];
-  selectTab(pair && isIdleTerminal(paneSessionId(), id) ? pair[otherSide(splitSideOf(pair, id))] : id);
+  const id = pair ? focusedTabOf(paneSessionId(), pair) : ids[0];
+  selectTab(pair && isIdleTerminal(paneSessionId(), id) ? partnerIn(pair, id) : id);
 }
 
 // 0 for any other key. The hub binds Ctrl+Alt+digit on macOS for its app keys.
@@ -17769,7 +17727,11 @@ function paneStop(n) {
 function selectPaneByNumber(n) {
   const stop = paneStop(n);
   if (!stop) return false;
-  selectStripItem(stop.items.find((it) => it.ids.includes(stop.group?.last)) || stop.items[0]);
+  const last = lastSeenTab(
+    paneSessionId(),
+    stop.items.flatMap((it) => it.ids),
+  );
+  selectStripItem(stop.items.find((it) => it.ids.includes(last)) || stop.items[0]);
   focusActivePane();
   return true;
 }
@@ -17786,50 +17748,22 @@ function cyclePaneStrip(step) {
   return true;
 }
 
-function updatePaneGroup(sid, groupId, change) {
-  const groups = getPaneGroups(sid);
-  const group = groups.find((g) => g.id === groupId);
-  if (!group) return;
-  Object.assign(group, change);
-  setPaneGroups(sid, groups);
-}
-
 // `to` is a group id, 'new', or null to take the tab out of its group. A split moves as one.
 function groupPaneTab(id, to) {
   const sid = paneSessionId();
   const item = sid && paneStripItems(sid).find((it) => it.ids.includes(id));
   if (!item || item.ids.some(joinsNoGroup)) return;
-  const target = movePanesToGroup(sid, item.ids, to);
-  if (to === 'new') beginPaneGroupRename(target.id);
-}
-
-function movePanesToGroup(sid, ids, to, name = '') {
-  const groups = getPaneGroups(sid);
-  for (const g of groups) g.ids = g.ids.filter((t) => !ids.includes(t));
-  let target = groups.find((g) => g.id === to);
-  if (to === 'new') {
-    const used = new Set(groups.filter((g) => g.ids.length).map((g) => g.color));
-    const color =
-      PANE_GROUP_COLORS.find((c) => !used.has(c)) || PANE_GROUP_COLORS[groups.length % PANE_GROUP_COLORS.length];
-    target = { id: `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name, color, ids: [] };
-    groups.push(target);
-  }
-  if (target) Object.assign(target, { ids: [...target.ids, ...ids], closed: false });
-  setPaneGroups(sid, groups);
+  const create = to === 'new';
+  const target = create ? sgNewId() : to;
+  changeTabRow(sid, { kind: 'group', ids: [id], to: target, create });
+  if (target) setGroupClosed(sid, target, false);
   syncPanes();
-  return target;
+  if (create) beginPaneGroupRename(target);
 }
 
-// `pane add --group`. Every open window gets the event; the re-read finds the group another one made.
-async function handlePaneGroupEvent({ sessionId: sid, ids: paneIds, name }) {
-  if (!paneLayouts.has(sid)) await fetchPaneLayout(sid);
-  paneGroups = loadPaneState(PANE_GROUPS_KEY, store);
-  const ids = paneStripItems(sid)
-    .filter((it) => !it.ids.some(joinsNoGroup) && it.ids.some((id) => paneIds.includes(id)))
-    .flatMap((it) => it.ids);
-  if (!ids.length) return;
-  const same = getPaneGroups(sid).find((g) => g.name.toLowerCase() === name.toLowerCase());
-  movePanesToGroup(sid, ids, same?.id ?? 'new', name);
+function labelPaneGroup(sid, group, label) {
+  changeTabRow(sid, { kind: 'label', group, ...label });
+  syncPanes();
 }
 
 // A collapsed group cannot hold the tab on screen, so collapsing it moves to the next open item.
@@ -17838,7 +17772,7 @@ function togglePaneGroup(groupId) {
   const group = sid && getPaneGroups(sid).find((g) => g.id === groupId);
   if (!group) return;
   const closing = !group.closed;
-  updatePaneGroup(sid, groupId, { closed: closing });
+  setGroupClosed(sid, groupId, closing);
   const items = paneStripItems(sid);
   const i = items.findIndex((it) => it.ids.includes(getActivePaneId(sid)));
   if (!closing || items[i]?.group?.id !== groupId) {
@@ -17856,18 +17790,13 @@ function togglePaneGroup(groupId) {
 function ungroupPanes(groupId) {
   const sid = paneSessionId();
   if (!sid) return;
-  setPaneGroups(
-    sid,
-    getPaneGroups(sid).filter((g) => g.id !== groupId),
-  );
+  changeTabRow(sid, { kind: 'ungroup', group: groupId });
   syncPanes();
 }
 
 function colorPaneGroup(groupId, color) {
   const sid = paneSessionId();
-  if (!sid) return;
-  updatePaneGroup(sid, groupId, { color });
-  syncPanes();
+  if (sid) labelPaneGroup(sid, groupId, { color });
 }
 
 function isMenuKey(e) {
@@ -17904,8 +17833,10 @@ async function closePane(paneId, sid = paneSessionId()) {
   const split = getPaneSplit(sid);
   const side = split && splitSideOf(split, paneId);
   const selected = sid === paneSessionId() && activeTabId(sid) === paneId && !terminalSelected();
-  // The layout keeps the pane until the server answers, so its pair goes now.
-  unsplitTab(sid, paneId);
+  // The layout keeps the pane until the server answers, so its split goes now. The server drops it with the pane.
+  const closing = withRowChange(sid, { kind: 'unsplit', id: paneId }, () =>
+    paneRequest('DELETE', apiPath`/api/panes/${sid}/${paneId}`),
+  );
   if (side && split[otherSide(side)] !== 'terminal') {
     setActivePaneId(sid, split[otherSide(side)]);
   } else if (getActivePaneId(sid) === paneId) {
@@ -17916,10 +17847,9 @@ async function closePane(paneId, sid = paneSessionId()) {
   if (focus && terminalSelected()) termState.focusNext = true;
   syncTerminal();
   if (focus) focusActivePane();
-  const res = await paneRequest('DELETE', apiPath`/api/panes/${sid}/${paneId}`);
-  if (res.layout) applyPaneLayout(sid, res.layout);
-  else if (res.code === 'no_pane') fetchPaneLayout(sid);
-  else showToast(res.error, 'error');
+  const { error, code } = await closing;
+  if (code === 'no_pane') fetchPaneLayout(sid);
+  else if (error) showToast(error, 'error');
 }
 
 // With no id, the active pane.
@@ -18069,8 +17999,6 @@ function beginPaneRename(id) {
   });
 }
 
-const PANE_GROUP_NAME_MAX = 40;
-
 function beginPaneGroupRename(groupId) {
   const sid = paneSessionId();
   const group = sid && getPaneGroups(sid).find((g) => g.id === groupId);
@@ -18081,7 +18009,7 @@ function beginPaneGroupRename(groupId) {
     value: group.name,
     label: 'Group name',
     maxLength: PANE_GROUP_NAME_MAX,
-    save: (name) => updatePaneGroup(sid, groupId, { name: name.slice(0, PANE_GROUP_NAME_MAX) }),
+    save: (name) => labelPaneGroup(sid, groupId, { name: name.slice(0, PANE_GROUP_NAME_MAX) }),
   });
 }
 
@@ -18323,7 +18251,7 @@ async function openLinkPane(sid, target, place) {
   applyPaneLayout(sid, res.layout);
   if (sid !== paneSessionId()) return;
   const shown = terminalSelected() ? 'terminal' : activeTabId(sid);
-  placeTab(sid, res.pane.id, place === 'beside' ? { beside: shown } : { alone: true });
+  placeTab(sid, res.pane.id, place === 'beside' ? shown : null);
   selectTab(res.pane.id);
   focusActivePane();
 }
@@ -18660,45 +18588,24 @@ function paneDropAction(e) {
   if (!sid || !paneDragId) return null;
   if (e.target.closest?.('.pane-group, .pane-pair, .pane-tab')) {
     const stops = paneStripStops(sid);
-    const items = stops.flatMap((s) => s.items);
-    const itemOf = (id) => items.find((it) => it.ids.includes(id));
-    const from = itemOf(paneDragId);
+    const from = itemWith(stops, paneDragId);
     if (!from) return null;
-    if (from.ids.some(isAddonId) && !from.ids.some(isFixedTab) && !savesTabOrder(sid)) return null;
     const fixed = from.ids.some(joinsNoGroup);
     if (chip && !fixed) return { kind: 'group', sid, el: chip, group: chip.dataset.group };
     // A tab that joins no group moves past the whole group.
     const groupEl = fixed && e.target.closest('.pane-group');
     const to = groupEl
       ? stops.find((s) => s.group?.id === groupEl.querySelector('[data-group]').dataset.group)?.items
-      : tab && [itemOf(tab.dataset.pane)];
+      : tab && [itemWith(stops, tab.dataset.pane)];
     if (!to?.[0] || to[0] === from) return null;
     const el = groupEl || tab.closest('.pane-pair') || tab;
     const box = el.getBoundingClientRect();
     const after = e.clientX > box.left + box.width / 2;
-    return {
-      kind: 'move',
-      sid,
-      el,
-      items,
-      order: stripOrder(items, from, to, after),
-      from,
-      group: groupAfterMove(from, to[0]),
-      after,
-    };
+    return { kind: 'move', sid, el, near: tab?.dataset.pane ?? to[0].ids[0], after };
   }
   const pair = pairOf(sid, paneDragId);
   return pair ? { kind: 'unpair', sid, pair } : null;
 }
-
-// `to` is the item the moved one goes next to, or all items of a group that it cannot join.
-function stripOrder(items, from, to, after) {
-  const near = to.at(after ? -1 : 0);
-  const others = items.filter((it) => it !== from);
-  return insertNear(others, (it) => it === near, from, after);
-}
-
-const groupAfterMove = (from, to) => (from.ids.some(joinsNoGroup) ? null : (to.group?.id ?? null));
 
 function markPaneDrop(action) {
   paneStrip.classList.toggle('drop-hot', action?.kind === 'unpair');
@@ -18708,50 +18615,6 @@ function markPaneDrop(action) {
     el.classList.toggle('drop-before', on && action.kind === 'move' && !action.after);
     el.classList.toggle('drop-after', on && action.kind === 'move' && action.after);
   }
-}
-
-async function movePaneItem({ sid, items, order, savePlaces = true }) {
-  const was = items.flatMap((it) => it.ids);
-  const ids = order.flatMap((it) => it.ids);
-  const tabIds = ids.filter((id) => !isFixedTab(id));
-  const paneIds = tabIds.filter((id) => !isAddonId(id));
-  const differs = (list, tabs) => list.join() !== tabs.map((p) => p.id).join();
-  const panesMoved = differs(paneIds, paneLayout(sid).panes);
-  const addonsMoved = savesTabOrder(sid) && tabIds.some(isAddonId) && differs(tabIds, tabPanes(sid));
-  const res = panesMoved && (await paneRequest('PATCH', apiPath`/api/panes/${sid}`, { order: paneIds }));
-  if (res?.error) {
-    showToast(res.error, 'error');
-    return;
-  }
-  if (savePlaces) saveFixedTabPlaces(was, ids);
-  if (addonsMoved) saveAddonOrder(sid, 'tabs', tabIds);
-  if (res) applyPaneLayout(sid, res.layout);
-  syncPanes();
-}
-
-// `pane move`. The server has saved the order of the two tabs. It does not know the splits and groups of this
-// browser, so a move that touches one is done again here, as a drop does it.
-async function handlePaneMoveEvent({ sessionId: sid, paneId, near, after }) {
-  paneGroups = loadPaneState(PANE_GROUPS_KEY, store);
-  const placed = [
-    ...(panePairs[sid] || []).flatMap((p) => [p.l, p.r]),
-    ...(paneGroups[sid] || []).flatMap((g) => g.ids),
-  ];
-  if (!placed.includes(paneId) && !placed.includes(near)) return;
-  await Promise.all([paneLayouts.has(sid) || fetchPaneLayout(sid), addonsLoaded(sid) || fetchAddons(sid)]);
-  if (!paneLayouts.has(sid) || !addonsLoaded(sid)) return;
-  const itemsIn = (list) => [paneId, near].map((id) => list.find((it) => it.ids.includes(id)));
-  let [from, to] = itemsIn(paneStripItems(sid));
-  if (!from || !to || from.ids.includes(near) || ![from, to].some((it) => it.pair || it.group)) return;
-  const group = groupAfterMove(from, to);
-  // First, because a group shows at its first tab, and that can be the moved one.
-  if ((from.group?.id ?? null) !== group) movePanesToGroup(sid, from.ids, group);
-  const stops = paneStripStops(sid);
-  const items = stops.flatMap((s) => s.items);
-  [from, to] = itemsIn(items);
-  const nextTo = to.group && !group ? stops.find((s) => s.group === to.group).items : [to];
-  const savePlaces = [...from.ids, ...to.ids].some(isFixedTab);
-  await movePaneItem({ sid, items, order: stripOrder(items, from, nextTo, after), savePlaces });
 }
 
 function focusAfterDrag() {
@@ -18777,12 +18640,12 @@ paneStrip.addEventListener('drop', (e) => {
   e.preventDefault();
   const { sid, pair } = action;
   const id = paneDragId;
-  const keep = pair && pair === shownPaneSplit() ? pair[otherSide(splitSideOf(pair, id))] : null;
+  const keep = pair && splitSideOf(shownPaneSplit() || {}, id) ? partnerIn(pair, id) : null;
   endPaneDrag();
   if (action.kind === 'group') groupPaneTab(id, action.group);
   else if (action.kind === 'move') {
-    if ((action.from.group?.id ?? null) !== action.group) groupPaneTab(id, action.group);
-    movePaneItem(action);
+    changeTabRow(sid, { kind: 'move', id, near: action.near, after: action.after });
+    syncPanes();
   } else unpairPanes(sid, pair, keep);
   focusAfterDrag();
 });
@@ -18997,12 +18860,16 @@ function terminalAvailable() {
   return !!appConfig.terminal?.available && !!terminalToken;
 }
 
-function terminalModes() {
-  return new Set(readStoredList(TERMINAL_MODES_KEY));
-}
+// {[sessionId]: whether this window shows its terminal}. A window that has not chosen yet takes the choice that
+// another one saved last, so a change in one window moves no tab in the others.
+const TERMINAL_SHOWN_KEY = 'terminal-shown';
+let terminalShown = loadPaneState(TERMINAL_SHOWN_KEY);
+const terminalModeOn = (sid) => terminalShown[sid] ?? readStoredList(TERMINAL_MODES_KEY).includes(sid);
 
 function setTerminalMode(sessionId, on) {
-  const modes = terminalModes();
+  if (terminalShown[sessionId] === on) return;
+  terminalShown = savePaneState(TERMINAL_SHOWN_KEY, terminalShown, sessionId, on);
+  const modes = new Set(readStoredList(TERMINAL_MODES_KEY));
   if (on) modes.add(sessionId);
   else modes.delete(sessionId);
   store.writeJson(TERMINAL_MODES_KEY, [...modes].slice(-50));
@@ -19023,7 +18890,7 @@ function wantsTerminal() {
 }
 
 function wantsTerminalFor(sessionId) {
-  return terminalAvailable() && !!sessionId && terminalModes().has(sessionId);
+  return terminalAvailable() && !!sessionId && terminalModeOn(sessionId);
 }
 
 // The tab the user came from, which can be outside the terminal's split. The tab beside it when that one is closed.
@@ -19039,7 +18906,7 @@ function toggleTerminal() {
     if (!terminalSelected()) focusActivePane();
     return;
   }
-  setTerminalMode(currentSessionId, !terminalModes().has(currentSessionId));
+  setTerminalMode(currentSessionId, !terminalModeOn(currentSessionId));
   termState.focusNext = true;
   syncTerminal();
   if (!wantsTerminal()) focusActivePane();
@@ -20154,8 +20021,7 @@ function exitTerminalMode(id) {
     if (terminalPaneFocused()) leaveTerminalPane();
     detachTerminal();
   }
-  dropTerminalPair(id);
-  setTerminalMode(id, false);
+  leaveTerminalSplit(id);
   syncTerminal();
 }
 
@@ -20163,7 +20029,7 @@ function exitTerminalMode(id) {
 // session reconnects in 'auto' and resumes claude. The mode set is shared by same-origin tabs, so the
 // tab that ended it may have cleared it already while this tab still shows its pane.
 function onTerminalEnded(id) {
-  if (id === termState.sessionId || terminalModes().has(id)) exitTerminalMode(id);
+  if (id === termState.sessionId || terminalModeOn(id)) exitTerminalMode(id);
   dropPlaceholder(id);
 }
 
@@ -21700,16 +21566,15 @@ function addonValues(sid) {
 }
 
 const addonsOf = (sid) => addonLists.get(sid) || { global: lastGlobalAddons, session: [], params: {} };
-// An older server sends no `tabs` and cannot save an add-on's place in the tab row.
-const savesTabOrder = (sid) => !!addonsOf(sid).tabs;
 const addonsLoaded = (sid) => addonLists.has(sid) && !addonRequests.has(sid);
 const addonGlyph = (p) => p.icon || [...p.title][0]?.toUpperCase() || '?';
 
-// The add-ons in one place with their URLs filled, the global ones first. An older server sends no place.
+// The add-ons in one place with their URLs filled, the global ones first.
 function addonItems(sid, place) {
   const { global, session, params } = addonsOf(sid);
-  const inPlace = (a) => (a.place === 'pane' ? 'pane' : 'rail') === place;
-  const entries = [...global.map((a) => [a, true]), ...session.map((a) => [a, false])].filter(([a]) => inPlace(a));
+  const entries = [...global.map((a) => [a, true]), ...session.map((a) => [a, false])].filter(
+    ([a]) => a.place === place,
+  );
   if (!entries.length) return [];
   const values = addonValues(sid);
   return entries.map(([a, isGlobal]) => ({
@@ -21743,12 +21608,12 @@ function dockItems(sid = dockSid) {
   return items.sort((a, b) => at(a) - at(b));
 }
 
-// Saves the session's rail order (`order`) or tab order (`tabs`) at once on this page, then on the server,
-// whose `addon:changed` refetch brings the other boards along.
-async function saveAddonOrder(sid, field, ids) {
+// Saves the session's rail order at once on this page, then on the server, whose `addon:changed` refetch brings
+// the other boards along.
+async function saveAddonOrder(sid, order) {
   const list = addonLists.get(sid);
-  if (list) addonLists.set(sid, { ...list, [field]: ids });
-  const r = await paneRequest('PUT', apiPath`/api/addons/order`, { session: sid, [field]: ids });
+  if (list) addonLists.set(sid, { ...list, order });
+  const r = await paneRequest('PUT', apiPath`/api/addons/order`, { session: sid, order });
   if (r.error) {
     showToast(r.error, 'error');
     fetchAddons(sid);
@@ -21762,7 +21627,7 @@ function setDockOrder(order) {
     showToast('Order not saved: the add-ons are still loading');
     return;
   }
-  saveAddonOrder(sid, 'order', order);
+  saveAddonOrder(sid, order);
   renderDockRail();
 }
 
@@ -22328,10 +22193,10 @@ async function revealPane(sid, onScreen, { focus = true } = {}) {
 // `pane show terminal`. The server has checked that it runs, so nothing here starts one.
 function handleTerminalShowEvent(sid, { beside, alone }) {
   const show = () => {
-    if (beside && hasTerminalTab()) return pairBeside(sid, beside, 'terminal');
-    if (alone) unsplitTab(sid, 'terminal');
+    const selected = activeTabId(sid);
     setTerminalMode(sid, true);
-    notePairFocus(sid, 'terminal');
+    if (beside && inSplit(sid, beside, 'terminal')) selectBeside(sid, beside, 'terminal', selected);
+    else noteTab(sid, 'terminal');
   };
   if (sid === paneSessionId()) {
     show();
@@ -22339,27 +22204,25 @@ function handleTerminalShowEvent(sid, { beside, alone }) {
     return;
   }
   if (!beside && !alone) show();
-  offerTab(sid, `The terminal of ${sessionCardOf(sid).name}`, beside || alone, () => {
+  offerTab(`The terminal of ${sessionCardOf(sid).name}`, () => {
     show();
     openSession(sid);
   });
 }
 
-function offerTab(sid, name, needsLayout, open) {
-  showToast(`${name} is ready to view`, 'success', {
-    label: 'Open',
-    onClick: async () => {
-      if (needsLayout) await fetchPaneLayout(sid);
-      open();
-    },
-  });
+function offerTab(name, open) {
+  showToast(`${name} is ready to view`, 'success', { label: 'Open', onClick: open });
 }
 
-// `pane show` and `pane add --show`. Another session on screen stays there and gets a toast.
+const inSplit = (sid, id, other) => !!splitSideOf(pairOf(sid, id) || {}, other);
+
+// `pane show` and `pane add --show`. The server has saved the split, and the page has its row by now. Another
+// session on screen stays there and gets a toast.
 function handlePaneShowEvent({ sessionId: sid, paneId, title, beside, alone }) {
   if (paneId === 'terminal') return handleTerminalShowEvent(sid, { beside, alone });
   const typing = terminalPaneFocused();
-  if (sid === paneSessionId() && placeTab(sid, paneId, { beside, alone })) {
+  if (sid === paneSessionId() && beside && inSplit(sid, paneId, beside)) {
+    selectBeside(sid, paneId, beside, activeTabId(sid));
     if (terminalCovers()) hideTerminal();
     else syncTabs();
     if (typing && !terminalSelected()) focusActivePane();
@@ -22372,10 +22235,7 @@ function handlePaneShowEvent({ sessionId: sid, paneId, title, beside, alone }) {
   // An agent's pane takes no focus, except from the terminal that it covers.
   if (sid === paneSessionId()) revealPane(sid, true, { focus: typing });
   else if (paneId !== 'board') {
-    offerTab(sid, title, beside || alone, () => {
-      placeTab(sid, paneId, { beside, alone });
-      revealPane(sid, false);
-    });
+    offerTab(title, () => revealPane(sid, false));
   }
 }
 
@@ -22776,7 +22636,7 @@ async function loadTerminals() {
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   const list = data.sessions || [];
-  runningTerminals = new Set(list.map((t) => t.id));
+  noteRunningTerminals(list.map((t) => t.id));
   setTrustWaiting(list.filter((t) => t.awaitingTrust).map((t) => t.id));
   reportedStatus = new Map(list.filter((t) => t.programStatus).map((t) => [t.id, t.programStatus]));
   markOpenSessionRead();
@@ -22808,8 +22668,14 @@ function setTrustWaiting(ids) {
   }
 }
 
-function setRunningTerminals(ids, awaitingTrust = [], programStatus = {}) {
+function noteRunningTerminals(ids) {
+  const started = ids.filter((id) => !runningTerminals.has(id));
   runningTerminals = new Set(ids);
+  for (const id of started) showTerminalSplit(id);
+}
+
+function setRunningTerminals(ids, awaitingTrust = [], programStatus = {}) {
+  noteRunningTerminals(ids);
   reportedStatus = new Map(Object.entries(programStatus));
   markOpenSessionRead();
   setTrustWaiting(awaitingTrust);

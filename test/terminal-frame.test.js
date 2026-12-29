@@ -590,8 +590,7 @@ describe('ending a terminal from the board', () => {
       terminalPaneFocused: () => false,
       leaveTerminalPane: () => {},
       detachTerminal: () => calls.push('detach'),
-      dropTerminalPair: () => {},
-      setTerminalMode: (id, on) => calls.push(`mode ${id} ${on}`),
+      leaveTerminalSplit: (id) => calls.push(`mode ${id} false`),
       syncTerminal: () => calls.push('sync'),
     });
     const close = appFunction('closeTerminalSession', {

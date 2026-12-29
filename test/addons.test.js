@@ -32,7 +32,7 @@ describe('add-on store', () => {
     });
     assert.equal(g.addon.id, 'a2');
     assert.equal(g.addon.title, 'localhost:4200');
-    assert.deepEqual(open().list('s1'), { global: [g.addon], session: [s.addon], params: {}, order: [], tabs: [] });
+    assert.deepEqual(open().list('s1'), { global: [g.addon], session: [s.addon], params: {}, order: [] });
     assert.deepEqual(open().list('s2').session, []);
     assert.deepEqual(addons.find('a2'), { addon: g.addon, scope: 'global' });
     assert.deepEqual(addons.find('a1'), { addon: s.addon, scope: 's1' });
@@ -81,7 +81,7 @@ describe('add-on store', () => {
     assert.equal(addons.remove(null, g.id).scope, 'global');
     assert.deepEqual(addons.list('s1').params, {});
     assert.equal(addons.remove('s1', s.id).scope, 's1');
-    assert.deepEqual(open().list('s1'), { global: [], session: [], params: {}, order: [], tabs: [] });
+    assert.deepEqual(open().list('s1'), { global: [], session: [], params: {}, order: [] });
   });
 
   it('sets per-session params, and an empty value drops the override', () => {
@@ -258,26 +258,14 @@ describe('add-on store', () => {
     const g = addons.add('global', { url: 'http://localhost:4200/' }).addon;
     const s = addons.add('s1', { url: 'http://localhost:4100/' }).addon;
     writes = 0;
-    assert.deepEqual(addons.setOrder('s1', { order: ['p2', s.id, g.id, s.id, 7, ''] }).order, ['p2', s.id, g.id]);
+    assert.deepEqual(addons.setOrder('s1', ['p2', s.id, g.id, s.id, 7, '']).order, ['p2', s.id, g.id]);
     assert.equal(writes, 1);
-    addons.setOrder('s1', { order: ['p2', s.id, g.id] });
+    addons.setOrder('s1', ['p2', s.id, g.id]);
     assert.equal(writes, 1);
     assert.deepEqual(open().list('s1').order, ['p2', s.id, g.id]);
     assert.deepEqual(open().list('s2').order, []);
-    assert.throws(() => addons.setOrder('s1', { order: 'a1' }), code('bad_order'));
-    addons.setOrder('s1', { order: [] });
+    assert.throws(() => addons.setOrder('s1', 'a1'), code('bad_order'));
+    addons.setOrder('s1', []);
     assert.deepEqual(open().list('s1').order, []);
-  });
-
-  it('keeps the tab order of a session apart from its rail order', () => {
-    const { open, disk } = memoryStore();
-    const addons = open();
-    const g = addons.add('global', { url: 'http://localhost:4200/', place: 'pane' }).addon;
-    addons.setOrder('s1', { order: ['p2', g.id] });
-    assert.deepEqual(addons.setOrder('s1', { tabs: ['p1', g.id, 'p2', g.id] }).tabs, ['p1', g.id, 'p2']);
-    assert.deepEqual([open().list('s1').order, open().list('s1').tabs], [['p2', g.id], ['p1', g.id, 'p2']]);
-    assert.deepEqual(open().list('s2').tabs, []);
-    assert.deepEqual(disk().sessions.s1.tabs, ['p1', g.id, 'p2']);
-    assert.throws(() => addons.setOrder('s1', {}), code('bad_order'));
   });
 });

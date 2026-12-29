@@ -5240,6 +5240,10 @@ body.show-resizing iframe {
   display: flex;
 }
 
+.pane-strip.waiting > * {
+  visibility: hidden;
+}
+
 .session-view.terminal-mode:not(.terminal-tab) .pane-strip {
   display: none;
 }

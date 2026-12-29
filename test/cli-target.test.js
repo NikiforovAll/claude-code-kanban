@@ -500,6 +500,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
         if (req.method === 'PATCH') return res.end(JSON.stringify({ layout: { panes: [{ ...pane, title: JSON.parse(raw).title }] } }));
         if (req.url.endsWith('/framing')) return res.end('{"frameable":false}');
         if (req.url.startsWith('/api/addons')) return res.end('{"global":[],"session":[],"params":{}}');
+        if (req.url.endsWith('/row')) return res.end('{"order":["board","p1"],"groups":[],"splits":[]}');
         res.end(JSON.stringify({ rev: 1, panes: [pane], updatedAt: 1 }));
       });
     });
@@ -518,12 +519,13 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       assert.equal(add.code, 0, add.stderr);
       assert.match(add.stdout, /^p1 {2}Sideshow\nnote: localhost:8228 refuses framing/);
       assert.equal(rm.code, 0, rm.stderr);
-      assert.match(list.stdout, /ID +KIND +TITLE +TARGET\np1 +url +Sideshow +http:\/\/localhost:8228\//);
+      assert.match(list.stdout, /ID +KIND +TITLE +TARGET\nboard .*\np1 +url +Sideshow +http:\/\/localhost:8228\//);
       assert.deepEqual(seen.filter((s) => !s.includes('/resolve')).sort(), [
         'DELETE /api/panes/abcdef12-full/p1',
         'GET /api/addons?session=abcdef12-full',
         'GET /api/panes/abcdef12-full',
         'GET /api/panes/abcdef12-full/p1/framing',
+        'GET /api/panes/abcdef12-full/row',
         'PATCH /api/panes/abcdef12-full/p1 {"title":"Release plan"}',
         'POST /api/panes/abcdef12-full {"target":"http://localhost:8228/","title":"Sideshow"}',
       ]);
@@ -586,8 +588,8 @@ describe('CLI argument parsing', { concurrency: true }, () => {
 
   it('addon verbs call the add-on routes, with the session or the global scope', async () => {
     const seen = [];
-    const global = { id: 'a1', url: 'http://localhost:4200/{sessionId}', title: 'Notes', params: {} };
-    const own = { id: 'a2', url: 'http://localhost:4100/?cwd={cwd}&r={repo}', title: 'Changes', params: { repo: 'cck' } };
+    const global = { id: 'a1', url: 'http://localhost:4200/{sessionId}', title: 'Notes', params: {}, place: 'rail' };
+    const own = { id: 'a2', url: 'http://localhost:4100/?cwd={cwd}&r={repo}', title: 'Changes', params: { repo: 'cck' }, place: 'rail' };
     const srv = http.createServer((req, res) => {
       let raw = '';
       req.on('data', (c) => { raw += c; });
@@ -657,6 +659,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
           if (req.url === '/api/terminals?show=1') return json({ sessions: o.terminals });
           if (req.url.endsWith('/show')) return json({ sessionId: S1, posts: o.posts });
           if (req.url.startsWith('/api/addons')) return json(o.addons);
+          if (req.url.endsWith('/row')) return json({ order: ['board', ...[...o.addons.global, ...o.addons.session].filter((a) => a.place === 'pane').map((a) => a.id), ...(o.panes ?? []).map((p) => p.id)], groups: [], splits: [] });
           return json({ panes: o.panes ?? [] });
         });
       });

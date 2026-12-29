@@ -5,7 +5,7 @@ const { linkUrl } = require('./public/link-url');
 const { NO_ANSWER, formatScreen, formatClosed } = require('./lib/screen');
 const { contextUse } = require('./public/context-window');
 const groupTree = require('./public/group-tree');
-const { orderTabs } = require('./public/tab-order');
+const { isAddonId, isPaneId, isFixedTab, rowStops } = require('./public/tab-order');
 const { buildSessionMap, findGroupNode, findRows, flatRows, projectCounts, sessionStatus, sessionTitle } = require('./lib/session-map');
 const { MODELS, UUID_RE } = require('./lib/terminal');
 
@@ -135,7 +135,7 @@ const COMMANDS = {
           '<url|file>': 'An http(s) URL, a local HTML, markdown, text or image file, or a scratchpad (its folder or scratchpad.json; needs the scratch CLI). Relative paths resolve against the current dir. Several give one pane each',
           '--show': 'Switch the board to the pane, the first of several. Use when the user asks to open something. Without it the pane waits in the background',
           '--beside <tab>': 'Show the pane in a split with <tab>: `terminal`, `board` or another pane. Use when the user asks for "side by side" or "next to the terminal". Implies --show',
-          '--group <name>': 'Put the panes in the tab group with this name, made when missing. Use when the user asks for a group. Works on the board pages open now',
+          '--group <name>': 'Put the panes in the tab group with this name, made when missing. Use when the user asks for a group',
           '--shell [<folder>]': 'A plain shell (the terminal shell, no claude) in <folder> (default: the current dir). Needs the board\'s terminal. Each add opens a new shell; closing the pane ends it',
           '--run <cmd>': 'With --shell: a one-line command the shell runs when it starts, and again on each restart',
           '--title <text>': 'Tab title, for a single pane (default: the host or file name)',
@@ -161,21 +161,21 @@ const COMMANDS = {
           '--alone': 'End the split the tab is in and show only that tab',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
         },
-        notes: '`screen` prints the tabs in the user\'s order with their numbers and ids. Leaves the terminal view when it covers the pane. `terminal` fails when the session has no running terminal: this command starts none. When another session is on screen, the user gets a toast with an Open button instead. The terminal can be in a split only when the user\'s Terminal style is "Tab"; else the tab shows alone and a warning says so.',
+        notes: '`screen` prints the tabs in the user\'s order with their numbers and ids. Leaves the terminal view when it covers the pane. `terminal` fails when the session has no running terminal: this command starts none. When another session is on screen, the user gets a toast with an Open button instead. The terminal can be in a split only when the user\'s Terminal style is "Tab"; else the tab shows alone and a warning says so. A split is saved for the session, also with no board page open.',
         examples: ['claude-code-kanban pane show p3', 'claude-code-kanban pane show terminal', 'claude-code-kanban pane show p3 --beside terminal'],
         run: runPaneShowCli,
       },
       move: {
-        summary: 'Move a pane or an add-on tab before or after another one in the tab row',
+        summary: 'Move a tab before or after another one in the tab row',
         usage: 'claude-code-kanban pane move <tab> --before <tab> | --after <tab> [--session <id>]',
         flags: {
-          '<tab>': 'A pane or an add-on tab: its id, title or file name, as `pane list` prints them',
+          '<tab>': '`board`, `terminal`, or a pane or an add-on tab: its id, title or file name, as `pane list` prints them',
           '--before <tab>': 'The tab it goes in front of',
           '--after <tab>': 'The tab it goes behind',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
         },
-        notes: 'The order is saved for the session, and open boards show it at once. The tab on screen and the focus stay. `board` and `terminal` work on neither side: the browser keeps their places, the same for all sessions, and only the user can drag them. To put a tab first, use --before with the first pane or add-on tab. On an open board, splits and groups act as in a drag: a split counts as one tab, and a pane joins or leaves a group by where it goes.',
-        examples: ['claude-code-kanban pane move p3 --before p1', 'claude-code-kanban pane move Changes --after notes.md'],
+        notes: 'The order is saved for the session, and open boards show it at once. The tab on screen and the focus stay. Splits and groups act as in a drag: a split moves as one tab, a pane joins or leaves a group by where it goes, and any other tab goes past the whole group. `terminal` works only when the board shows a Terminal tab.',
+        examples: ['claude-code-kanban pane move p3 --before board', 'claude-code-kanban pane move Changes --after notes.md'],
         run: runPaneMoveCli,
       },
       rename: {
@@ -202,12 +202,13 @@ const COMMANDS = {
         run: runPaneRmCli,
       },
       list: {
-        summary: 'List the panes and add-on tabs of a session, in tab order',
+        summary: 'List the tabs of a session in their order, with groups and splits',
         usage: 'claude-code-kanban pane list [--session <id>] [--json]',
         flags: {
           [SESSION_FLAG]: SESSION_FLAG_HELP,
-          '--json': 'Output JSON ({rev, panes: [{id, kind, target, title, addedAt}], updatedAt, addons: [{id, kind, title, target}], tabs: [id]}); tabs is the tab order of both',
+          '--json': 'Output JSON ({rev, panes: [{id, kind, target, title, addedAt}], updatedAt, addons: [{id, kind, title, target}], tabs: [id], groups: [{id, name, color, ids}], splits: [{l, r}]}); tabs is the order of all tabs, with board and terminal',
         },
+        notes: 'Works with no board page open. `terminal` is in the list only when the board shows a Terminal tab.',
         run: runPaneListCli,
       },
     },
@@ -1138,8 +1139,7 @@ async function runPaneAddCli(args, entry) {
   } catch (e) { reportCliError(e); return 1; }
 }
 
-// The board keeps neither the pane on screen nor the groups, so with no page open nothing happens.
-const NO_TAB_NOTE = 'note: no board page is open, so --show, --beside, --group and `pane show` changed nothing';
+const NO_TAB_NOTE = 'note: no board page is open, so no tab came on screen. A split or a group is saved';
 async function showPane(sessionId, paneId, place = {}) {
   const out = await cliPostJson(`${panesPath(sessionId, paneId)}/show`, place, 'Pane show');
   if (out?.noSplit) console.error(`warning: not split. The Terminal style is "Quake style", so ${paneId === 'terminal' ? 'the terminal shows alone and covers the tabs' : 'the pane shows alone and covers the terminal'}. Tell the user: for a split with the terminal, run "Toggle terminal style" in the command palette, then ask again.`);
@@ -1154,15 +1154,13 @@ async function showTab(sessionId, id, label, place) {
   return 0;
 }
 
-const isFixedTab = (id) => id === 'board' || id === 'terminal';
-
 function tabLabel(id) {
   if (isAddonId(id)) return `add-on ${id}`;
   return isFixedTab(id) ? `the ${id}` : `pane ${id}`;
 }
 
 async function resolveTabArg(sessionId, arg) {
-  if (isFixedTab(arg) || /^p\d+$/.test(arg) || isAddonId(arg)) return arg;
+  if (isFixedTab(arg) || isPaneId(arg) || isAddonId(arg)) return arg;
   const [addons, { panes }] = await Promise.all([addonTabs(sessionId), cliGetJson(panesPath(sessionId), 'Pane list')]);
   return pickNamed([...addons, ...panes], arg, cliTarget(arg), 'pane', sessionId)?.id ?? null;
 }
@@ -1396,16 +1394,13 @@ function pickNamed(items, word, target, noun, sessionId) {
   return null;
 }
 
-const isAddonId = (arg) => /^a\d+$/.test(arg);
-
 // The add-ons in the session's tab row, with the fields of a pane.
-const addonTabRows = (addons) => addons.filter((a) => a.place === 'pane').map(({ id, title, target }) => ({ id, kind: 'add-on', title, target }));
-
-const addonTabs = async (sessionId) => addonTabRows(await sessionAddons(sessionId));
+const addonTabs = async (sessionId) =>
+  (await sessionAddons(sessionId)).filter((a) => a.place === 'pane').map(({ id, title, target }) => ({ id, kind: 'add-on', title, target }));
 
 // An id goes to the server as it is, so only a name costs a second request. Returns null after printing why.
 async function resolvePaneArg(sessionId, arg) {
-  if (arg === 'board' || /^p\d+$/.test(arg)) return arg;
+  if (arg === 'board' || isPaneId(arg)) return arg;
   if (isAddonId(arg)) {
     console.error(`${arg} is an add-on. Remove it with: claude-code-kanban addon rm ${arg}`);
     return null;
@@ -1449,11 +1444,6 @@ async function runPaneMoveCli(args, entry) {
   if (after === hasFlag(args, 'before')) return usageError(entry, after ? 'use --before or --after, not both' : 'say where it goes with --before <tab> or --after <tab>');
   const nearArg = getArgValue(args, after ? 'after' : 'before');
   if (!nearArg) return usageError(entry, `${after ? '--after' : '--before'} needs a tab`);
-  const fixed = [tabArg, nearArg].find(isFixedTab);
-  if (fixed) {
-    console.error(`The browser keeps the place of the ${fixed} tab, so \`pane move\` cannot use it. Name a pane or an add-on tab; only the user can drag the ${fixed} tab.`);
-    return 1;
-  }
   const resolved = await resolveSessionArg(entry, args, PANES_WHY);
   if (!resolved) return 1;
   try {
@@ -1461,50 +1451,15 @@ async function runPaneMoveCli(args, entry) {
   } catch (e) { reportCliError(e); return 1; }
 }
 
-// The order is saved by now, so a failure here is only a note.
-async function tellMove(sessionId, id, move) {
-  const res = await cliFetch(`${panesPath(sessionId, id)}/move`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(move),
-  });
-  if (res.ok) return;
-  const why = res.status === 404 ? 'this board server is older than `pane move`' : `the open boards were not told (${res.status})`;
-  console.error(`note: the order is saved, but ${why}, so a split or a group may show the tab in another place. Restart the board to update it.`);
-}
-
 async function movePaneTab(sessionId, tabArg, nearArg, after) {
-  const [list, { panes }] = await Promise.all([
-    cliGetJson(`/api/addons${sessionQuery({ id: sessionId })}`, 'Add-on list'),
-    cliGetJson(panesPath(sessionId), 'Pane list'),
-  ]);
-  const addons = addonRows(list);
-  const row = orderTabs(addons.filter((a) => a.place === 'pane'), panes, list.tabs ?? []);
-  const pick = (arg) => {
-    if (row.some((t) => t.id === arg)) return arg;
-    const onRail = addons.some((a) => a.id === arg);
-    if (!onRail) return pickNamed(row, arg, cliTarget(arg), 'tab', sessionId)?.id;
-    console.error(`${arg} is an add-on on the rail, not a tab. Make it a tab with: claude-code-kanban addon move ${arg} --place pane`);
-  };
-  const id = pick(tabArg);
-  const near = id && pick(nearArg);
+  const id = await resolveTabArg(sessionId, tabArg);
+  const near = id && await resolveTabArg(sessionId, nearArg);
   if (!near) return 1;
   if (id === near) {
     console.error(`Both names are ${tabLabel(id)}. Name another tab to put it next to.`);
     return 1;
   }
-  if (!list.tabs && [id, near].some(isAddonId)) {
-    console.error('This board server is too old to save the place of an add-on tab. Restart the board to update it.');
-    return 1;
-  }
-  const was = row.map((t) => t.id);
-  const ids = was.filter((t) => t !== id);
-  ids.splice(ids.indexOf(near) + (after ? 1 : 0), 0, id);
-  const order = ids.filter((t) => !isAddonId(t));
-  if (order.join() !== panes.map((p) => p.id).join() && !await cliSendJson('PATCH', panesPath(sessionId), { order }, 'Pane move')) return 1;
-  if (list.tabs && ids.some(isAddonId) && ids.join() !== was.join()
-    && !await cliSendJson('PUT', '/api/addons/order', { session: sessionId, tabs: ids }, 'Pane move')) return 1;
-  await tellMove(sessionId, id, { near, after });
+  if (!await cliPostJson(`${panesPath(sessionId, id)}/move`, { near, after }, 'Pane move')) return 1;
   console.log(`Moved ${tabLabel(id)} ${after ? 'after' : 'before'} ${tabLabel(near)} in session ${sessionId.slice(0, 8)}`);
   return 0;
 }
@@ -1531,22 +1486,43 @@ async function runPaneRmCli(args, entry) {
   });
 }
 
+const FIXED_TABS = [
+  { id: 'board', kind: 'board', title: 'Board', target: '' },
+  { id: 'terminal', kind: 'terminal', title: 'Terminal', target: '' },
+];
+
+function printTabRow({ groups, splits }, items, tabs) {
+  const byId = new Map(tabs.map((t) => [t.id, t]));
+  const rows = items.flatMap(({ ids, group }) => ids.map((id, i) => {
+    const t = byId.get(id);
+    // Closed between the requests.
+    if (!t) return null;
+    return [
+      id,
+      t.dock ? `${t.kind} (dock)` : t.kind,
+      ...(groups.length ? [group ? group.name || group.id : ''] : []),
+      ...(splits.length ? [ids.length > 1 ? `${i ? 'right' : 'left'} of ${ids[1 - i]}` : ''] : []),
+      t.title,
+      isAddonId(id) ? t.target.split(/[?#]/)[0] : t.target,
+    ];
+  }).filter(Boolean));
+  printTable(['ID', 'KIND', ...(groups.length ? ['GROUP'] : []), ...(splits.length ? ['SPLIT'] : []), 'TITLE', 'TARGET'], rows);
+}
+
 async function runPaneListCli(args, entry) {
   const resolved = await resolveSessionArg(entry, args, PANES_WHY);
   if (!resolved) return 1;
   try {
-    const [layout, list] = await Promise.all([
+    const [{ row: _, ...layout }, addons, row] = await Promise.all([
       cliGetJson(panesPath(resolved.id), 'Pane list'),
-      cliGetJson(`/api/addons${sessionQuery({ id: resolved.id })}`, 'Add-on list'),
+      addonTabs(resolved.id),
+      cliGetJson(`${panesPath(resolved.id)}/row`, 'Tab row'),
     ]);
-    const addons = addonTabRows(addonRows(list));
-    const tabs = orderTabs(addons, layout.panes, list.tabs ?? []);
-    const rows = tabs.map((t) => (isAddonId(t.id)
-      ? [t.id, t.kind, t.title, t.target.split(/[?#]/)[0]]
-      : [t.id, t.dock ? `${t.kind} (dock)` : t.kind, t.title, t.target]));
-    if (args.includes('--json')) console.log(JSON.stringify({ ...layout, addons, tabs: tabs.map((t) => t.id) }, null, 2));
-    else if (!rows.length) console.log(`No panes for session ${resolved.id.slice(0, 8)}.`);
-    else printTable(['ID', 'KIND', 'TITLE', 'TARGET'], rows);
+    const items = rowStops(row).flatMap((s) => s.items);
+    if (args.includes('--json')) {
+      const tabs = items.flatMap((it) => it.ids);
+      console.log(JSON.stringify({ ...layout, addons, tabs, groups: row.groups, splits: row.splits }, null, 2));
+    } else printTabRow(row, items, [...FIXED_TABS, ...addons, ...layout.panes]);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }
@@ -1740,7 +1716,7 @@ async function runAddonListCli(args, entry) {
     }
     const rows = [...list.global.map((a) => ['global', a]), ...list.session.map((a) => ['session', a])].map(([scope, a]) => {
       const params = Object.entries({ ...a.params, ...list.params[a.id] }).map(([k, v]) => `${k}=${v}`).join(' ');
-      return [a.id, scope, a.place || 'rail', a.title, a.url, params];
+      return [a.id, scope, a.place, a.title, a.url, params];
     });
     if (!rows.length) console.log('No add-ons.');
     else printTable(['ID', 'SCOPE', 'PLACE', 'TITLE', 'URL', 'PARAMS'], rows, all.map(agentLine));

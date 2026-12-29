@@ -2,7 +2,6 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
-const http = require('node:http');
 const path = require('node:path');
 const { scratchConfigDir, startServer } = require('./helpers/server');
 
@@ -33,88 +32,114 @@ async function startBoard(t) {
     api, dir,
     move: (...args) => cli(base, dir, ['move', ...args]),
     list: (...args) => cli(base, dir, ['list', ...args]),
-    panes: async () => (await api('GET', `/api/panes/${S1}`)).panes.map((p) => p.id),
-    tabs: async () => (await api('GET', `/api/addons?session=${S1}`)).tabs,
+    row: async () => {
+      const { tabs, groups, splits } = JSON.parse((await cli(base, dir, ['list', '--json'])).out);
+      return { tabs, groups: groups.map((g) => [g.name, g.ids.join()]), splits: splits.map((p) => `${p.l}|${p.r}`) };
+    },
+    tabs: async () => (await api('GET', `/api/panes/${S1}/row`)).order,
+    config: (patch) => fs.writeFileSync(path.join(dir, '.cck', 'config.json'), JSON.stringify(patch)),
   };
 }
 
 describe('pane move', { concurrency: true }, () => {
-  it('saves the pane order alone when the row has no add-on tab', async (t) => {
+  it('places a pane, the board and the terminal, with no page open', async (t) => {
     const b = await startBoard(t);
+    const row = await b.tabs();
+    const fixed = row.filter((id) => !id.startsWith('p'));
     const r = await b.move('three.md', '--before', 'one');
     assert.deepEqual(r, { code: 0, out: 'Moved pane p3 before pane p1 in session 11111111\n', err: '' });
-    assert.deepEqual([await b.panes(), await b.tabs()], [['p3', 'p1', 'p2'], []]);
-    assert.equal((await b.move('p3', '--after=p2')).code, 0);
-    assert.deepEqual(await b.panes(), ['p1', 'p2', 'p3']);
+    assert.deepEqual(await b.tabs(), [...fixed, 'p3', 'p1', 'p2']);
+    assert.equal((await b.move('board', '--after=p1')).out, 'Moved the board after pane p1 in session 11111111\n');
+    assert.deepEqual((await b.tabs()).filter((id) => id !== 'terminal'), ['p3', 'p1', 'board', 'p2']);
+    assert.deepEqual((await b.api('GET', `/api/panes/${S1}`)).panes.map((p) => p.id), ['p3', 'p1', 'p2']);
+    if (!fixed.includes('terminal')) return;
+    assert.equal((await b.move('terminal', '--after', 'p2')).code, 0);
+    assert.deepEqual(await b.tabs(), ['p3', 'p1', 'board', 'p2', 'terminal']);
   });
 
-  it('saves the row of a session with add-on tabs, and the pane order only when a pane moved', async (t) => {
+  it('refuses the terminal where the board shows no Terminal tab, and keeps its place', async (t) => {
     const b = await startBoard(t);
-    const tab = async (scope, n) => (await b.api('POST', '/api/addons', { scope, url: `http://localhost:430${n}/`, title: `Tool ${n}`, place: 'pane' })).addon.id;
-    const [a1, a2] = [await tab('global', 1), await tab(S1, 2)];
-    assert.equal((await b.move('Tool 1', '--after', 'p1')).out, `Moved add-on ${a1} after pane p1 in session 11111111\n`);
-    assert.deepEqual([await b.panes(), await b.tabs()], [['p1', 'p2', 'p3'], [a2, 'p1', a1, 'p2', 'p3']]);
-    assert.deepEqual((await b.list()).out.trim().split('\n').slice(1).map((l) => l.split(' ')[0]), [a2, 'p1', a1, 'p2', 'p3']);
-    assert.deepEqual(JSON.parse((await b.list('--json')).out).tabs, [a2, 'p1', a1, 'p2', 'p3']);
-    await b.move('p3', '--before', a2);
-    assert.deepEqual([await b.panes(), await b.tabs()], [['p3', 'p1', 'p2'], ['p3', a2, 'p1', a1, 'p2']]);
+    if (!(await b.tabs()).includes('terminal')) return t.skip('no terminal here');
+    await b.move('terminal', '--after', 'p1');
+    b.config({ terminalTab: { enabled: false } });
+    assert.deepEqual(await b.tabs(), ['board', 'p1', 'p2', 'p3']);
+    assert.match((await b.move('terminal', '--after', 'p2')).err, /no Terminal tab/);
+    assert.equal((await b.move('p3', '--before', 'board')).code, 0);
+    b.config({});
+    assert.deepEqual(await b.tabs(), ['p3', 'board', 'p1', 'terminal', 'p2']);
+  });
+
+  it('saves a split and a group, which list shows and a move takes along', async (t) => {
+    const b = await startBoard(t);
+    await b.api('POST', `/api/panes/${S1}/p2/show`, { beside: 'p1' });
+    await b.api('POST', `/api/panes/${S1}/group`, { ids: ['p3'], name: 'Docs' });
+    const fixed = (await b.tabs()).filter((id) => !id.startsWith('p'));
+    assert.deepEqual(await b.row(), { tabs: [...fixed, 'p1', 'p2', 'p3'], groups: [['Docs', 'p3']], splits: ['p1|p2'] });
+    const out = (await b.list()).out;
+    assert.match(out, /^ID +KIND +GROUP +SPLIT +TITLE +TARGET/);
+    assert.match(out, /p1 +markdown +left of p2 +one/);
+    assert.match(out, /p3 +markdown +Docs +three/);
+    await b.move('p1', '--after', 'p3');
+    assert.deepEqual(await b.row(), { tabs: [...fixed, 'p3', 'p1', 'p2'], groups: [['Docs', 'p3,p1,p2']], splits: ['p1|p2'] });
+    await b.api('POST', `/api/panes/${S1}/p1/show`, { alone: true });
+    assert.deepEqual((await b.row()).splits, []);
+  });
+
+  it('places add-on tabs in one session only', async (t) => {
+    const b = await startBoard(t);
+    const { addon } = await b.api('POST', '/api/addons', { scope: 'global', url: 'http://localhost:4301/', title: 'Tool 1', place: 'pane' });
+    const fixed = (await b.tabs()).filter((id) => !/\d/.test(id));
+    assert.deepEqual(await b.tabs(), [...fixed, addon.id, 'p1', 'p2', 'p3']);
+    assert.equal((await b.move('Tool 1', '--after', 'p1')).out, `Moved add-on ${addon.id} after pane p1 in session 11111111\n`);
+    assert.deepEqual(await b.tabs(), [...fixed, 'p1', addon.id, 'p2', 'p3']);
+    assert.deepEqual((await b.api('GET', '/api/panes/other/row')).order, [...fixed, addon.id]);
+  });
+
+  it('keeps the place of an add-on that goes to the rail and back', async (t) => {
+    const b = await startBoard(t);
+    const { addon } = await b.api('POST', '/api/addons', { scope: 'global', url: 'http://localhost:4301/', title: 'Tool 1', place: 'pane' });
+    await b.move(addon.id, '--after', 'p1');
+    const place = (to) => b.api('PUT', `/api/addons/${addon.id}/place`, { place: to, session: S1 });
+    await place('rail');
+    await b.move('p2', '--before', 'p1');
+    assert.deepEqual((await b.tabs()).slice(-3), ['p2', 'p1', 'p3']);
+    await place('pane');
+    assert.deepEqual((await b.tabs()).slice(-4), ['p2', 'p1', addon.id, 'p3']);
+  });
+
+  it('keeps two changes sent at the same time', async (t) => {
+    const b = await startBoard(t);
+    const row = (change) => b.api('POST', `/api/panes/${S1}/row`, change);
+    const got = await Promise.all([row({ kind: 'move', id: 'p3', near: 'p1', after: false }), row({ kind: 'split', l: 'p1', r: 'p2' }), row({ kind: 'move', id: 'p9', near: 'p1', after: false }), row({ kind: 'nope' })]);
+    assert.deepEqual(got.map((r) => [r.status, r.code]), [[200, undefined], [200, undefined], [409, 'bad_change'], [409, 'bad_change']]);
+    const { tabs, splits } = await b.row();
+    assert.deepEqual([tabs.slice(-3), splits], [['p3', 'p1', 'p2'], ['p1|p2']]);
   });
 
   it('refuses what it cannot place, and changes nothing', async (t) => {
     const b = await startBoard(t);
     const { addon: rail } = await b.api('POST', '/api/addons', { scope: S1, url: 'http://localhost:4309/', title: 'Rail' });
+    const was = await b.tabs();
     const cases = [
-      [['p9', '--before', 'p1'], /^No tab matches "p9" in session 11111111\. It has: p1 one/],
-      [['p1', '--after', 'nope'], /^No tab matches "nope"/],
+      [['p9', '--before', 'p1'], /No pane p9 in session/],
+      [['p1', '--after', 'nope'], /^No (tab|pane) matches "nope"/],
       [['p1', '--after', 'one.md'], /^Both names are pane p1\./],
       [['p1', '--before', 'p2', '--after', 'p3'], /--before or --after, not both/],
       [['p1'], /--before <tab> or --after <tab>/],
       [['p1', '--after'], /--after needs a tab/],
-      [['p1', '--after', 'terminal'], /keeps the place of the terminal tab/],
-      [['board', '--after', 'p1'], /keeps the place of the board tab/],
-      [[rail.id, '--after', 'p1'], /is an add-on on the rail, not a tab\..*addon move a\d+ --place pane/],
+      [[rail.id, '--after', 'p1'], /is an add-on on the rail\..*addon move a\d+ --place pane/],
     ];
     const got = await Promise.all(cases.map(([args]) => b.move(...args)));
     got.forEach((r, i) => {
       assert.equal(r.code, 1, cases[i][0].join(' '));
       assert.match(r.err, cases[i][1]);
     });
-    assert.deepEqual([await b.panes(), await b.tabs()], [['p1', 'p2', 'p3'], []]);
+    assert.deepEqual(await b.tabs(), was);
     const post = (id, body) => b.api('POST', `/api/panes/${S1}/${id}/move`, body);
     const statuses = await Promise.all([
       post('p9', { near: 'p1', after: true }), post(rail.id, { near: 'p1', after: true }),
-      post('p1', { near: 'p1', after: true }), post('p1', { near: 'board', after: true }), post('p1', { near: 'p2' }), post('p1', { near: 'p2', after: false }),
+      post('p1', { near: 'p1', after: true }), post('p1', { near: 'p9', after: true }), post('p1', { near: 'p2' }), post('p1', { near: 'p2', after: false }),
     ]);
-    assert.deepEqual(statuses.map((r) => [r.status, r.code]), [[404, 'no_pane'], [404, 'no_pane'], [400, 'bad_move'], [400, 'bad_move'], [400, 'bad_move'], [200, undefined]]);
-  });
-
-  it('says when the board server is too old for the place of an add-on, and still moves panes there', async () => {
-    const sent = [];
-    const pane = (id) => ({ id, kind: 'url', title: id, target: `http://localhost/${id}` });
-    const srv = http.createServer((req, res) => {
-      req.resume();
-      if (req.method !== 'GET') sent.push(`${req.method} ${req.url}`);
-      res.setHeader('Content-Type', 'application/json');
-      if (req.url.startsWith('/api/session/resolve')) return res.end(JSON.stringify({ id: S1 }));
-      if (req.url.startsWith('/api/addons')) return res.end(JSON.stringify({ global: [{ id: 'a1', title: 'Tool', url: 'http://localhost:1/', place: 'pane' }], session: [], params: {} }));
-      if (req.url.endsWith('/move')) res.statusCode = 404;
-      res.end(JSON.stringify({ panes: [pane('p1'), pane('p2')] }));
-    });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-    const base = `http://127.0.0.1:${srv.address().port}`;
-    const dir = scratchConfigDir();
-    try {
-      const old = await cli(base, dir, ['move', 'a1', '--after', 'p1']);
-      assert.equal(old.code, 1);
-      assert.match(old.err, /too old to save the place of an add-on tab\. Restart the board/);
-      assert.deepEqual(sent, []);
-      const r = await cli(base, dir, ['move', 'p1', '--after', 'p2']);
-      assert.equal(r.code, 0, r.err);
-      assert.match(r.err, /^note: the order is saved, but this board server is older than `pane move`/);
-      assert.deepEqual(sent, [`PATCH /api/panes/${S1}`, `POST /api/panes/${S1}/p1/move`]);
-    } finally {
-      srv.close();
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    assert.deepEqual(statuses.map((r) => [r.status, r.code]), [[404, 'no_pane'], [404, 'no_pane'], [400, 'bad_move'], [404, 'no_pane'], [400, 'bad_move'], [200, undefined]]);
   });
 });

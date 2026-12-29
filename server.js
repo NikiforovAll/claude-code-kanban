@@ -102,6 +102,7 @@ const { readTaskDir } = require('./lib/task-dir');
 const { foldAgentLines } = require('./lib/agent-log');
 const { readLastExchange } = require('./lib/inbox');
 const { projectMatcher, normalizeProjectPath, sessionProjectKey } = require('./public/project-match');
+const { PANE_GROUP_NAME_MAX, isFixedTab } = require('./public/tab-order');
 const { getParentVerdict, setParentVerdict, peekParentVerdict } = require('./lib/parent-cache');
 
 const app = express();
@@ -4640,11 +4641,22 @@ const sessionAddons = (sessionId) => {
   return [...global, ...session];
 };
 
-const sessionTabs = (sessionId) => [...panes.get(sessionId).panes, ...sessionAddons(sessionId).filter((a) => a.place === 'pane')];
+const addonTabs = (sessionId) => sessionAddons(sessionId).filter((a) => a.place === 'pane');
+const sessionTabs = (sessionId) => [...panes.get(sessionId).panes, ...addonTabs(sessionId)];
+
+const hasTerminalTab = () => !terminal.unavailableReason() && terminalTabEnabled(openCckConfig().load());
+// An add-on on the rail is hidden too, so it keeps its place in the row for when it is a tab again.
+function otherTabs(sessionId) {
+  const all = sessionAddons(sessionId);
+  const onRail = all.filter((a) => a.place !== 'pane').map((a) => a.id);
+  return { addonIds: all.map((a) => a.id), hidden: hasTerminalTab() ? onRail : ['terminal', ...onRail] };
+}
+const changeTabRow = (sessionId, change, others = otherTabs(sessionId)) => panes.changeRow(sessionId, others, change);
+const newGroupId = () => `g${crypto.randomUUID().slice(0, 8)}`;
 
 function noTabError(sessionId, id) {
   const error = sessionAddons(sessionId).some((a) => a.id === id)
-    ? `${id} is an add-on on the rail. Open it with: claude-code-kanban addon show ${id}`
+    ? `${id} is an add-on on the rail. Open it with: claude-code-kanban addon show ${id}, or make it a tab with: claude-code-kanban addon move ${id} --place pane`
     : `No pane ${id} in session ${sessionId}`;
   return { error, code: 'no_pane' };
 }
@@ -4674,12 +4686,20 @@ app.post('/api/panes/:sessionId', async (req, res) => {
   }
 });
 
-app.patch('/api/panes/:sessionId', (req, res) => {
-  try {
-    res.json({ layout: panes.reorder(req.params.sessionId, req.body?.order) });
-  } catch (error) {
-    paneRouteError(res, error, 'PATCH /api/panes');
-  }
+app.get('/api/panes/:sessionId/row', (req, res) => {
+  const { sessionId } = req.params;
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(panes.row(sessionId, otherTabs(sessionId)));
+});
+
+// One change of the tab row, by its kind in public/tab-order.js. A page sends the change and not its whole row,
+// so two windows that save at the same time keep both changes.
+app.post('/api/panes/:sessionId/row', (req, res) => {
+  const { name, ...change } = req.body || {};
+  if (name !== undefined) change.name = oneLine(name, PANE_GROUP_NAME_MAX);
+  const layout = changeTabRow(req.params.sessionId, change);
+  if (!layout) return res.status(409).json({ error: 'The tab row does not allow this change: a tab or a group is gone', code: 'bad_change' });
+  res.json({ layout });
 });
 
 // Probes only a pane's own target, so the route cannot fetch an arbitrary URL. `ancestors` is
@@ -4721,39 +4741,41 @@ app.post('/api/panes/:sessionId/:paneId/task', async (req, res) => {
   }
 });
 
-// The groups live in the browser, so this only tells the open pages.
 app.post('/api/panes/:sessionId/group', (req, res) => {
   const { sessionId } = req.params;
-  const name = oneLine(req.body?.name, 40);
+  const name = oneLine(req.body?.name, PANE_GROUP_NAME_MAX);
   const ids = req.body?.ids;
   if (!name) return res.status(400).json({ error: 'name is required', code: 'bad_name' });
   const known = new Set(panes.get(sessionId).panes.map((p) => p.id));
   if (!Array.isArray(ids) || !ids.length || !ids.every((id) => known.has(id))) {
     return res.status(400).json({ error: 'ids must list panes of the session', code: 'bad_ids' });
   }
-  broadcast({ type: 'pane:group', sessionId, ids, name });
-  res.json({ success: true, tabs: clients.size });
+  if (!changeTabRow(sessionId, { kind: 'group', ids, to: newGroupId(), name, create: true })) {
+    return res.status(409).json({ error: 'The pane is split with a tab that joins no group', code: 'no_group' });
+  }
+  res.json({ success: true });
 });
 
-// The splits and groups live in the browser too. `pane move` saves the order, then tells the open pages which tab
-// went where, so one with a split or group there can move it whole.
 app.post('/api/panes/:sessionId/:paneId/move', (req, res) => {
   const { sessionId, paneId } = req.params;
   const { near, after } = req.body || {};
-  const tabs = sessionTabs(sessionId);
-  const isTab = (id) => tabs.some((t) => t.id === id);
-  if (!isTab(paneId)) return res.status(404).json(noTabError(sessionId, paneId));
-  if (!isTab(near) || near === paneId || typeof after !== 'boolean') {
-    return res.status(400).json({ error: 'near must be another pane or add-on tab of the session, and after a boolean', code: 'bad_move' });
+  const others = otherTabs(sessionId);
+  const { order } = panes.row(sessionId, others);
+  if ([paneId, near].includes('terminal') && !order.includes('terminal')) {
+    return res.status(409).json({ error: 'The board shows no Terminal tab now: the terminal is off or in Quake style', code: 'no_terminal_tab' });
   }
-  broadcast({ type: 'pane:move', sessionId, paneId, near, after });
-  res.json({ success: true, tabs: clients.size });
+  const missing = [paneId, near].find((id) => typeof id === 'string' && !order.includes(id));
+  if (missing) return res.status(404).json(noTabError(sessionId, missing));
+  if (!changeTabRow(sessionId, { kind: 'move', id: paneId, near, after }, others)) {
+    return res.status(400).json({ error: 'near must be another tab of the session, and after a boolean', code: 'bad_move' });
+  }
+  res.json({ success: true });
 });
 
 app.post('/api/panes/:sessionId/:paneId/show', (req, res) => {
   const { sessionId, paneId } = req.params;
   const tabs = sessionTabs(sessionId);
-  const isTab = (id) => id === 'board' || id === 'terminal' || tabs.some((t) => t.id === id);
+  const isTab = (id) => isFixedTab(id) || tabs.some((t) => t.id === id);
   if (!isTab(paneId)) return res.status(404).json(noTabError(sessionId, paneId));
   if (paneId === 'terminal' && !terminal.isRunning(sessionId)) {
     return res.status(404).json({ error: `Session ${sessionId} has no running terminal on this board`, code: 'no_terminal' });
@@ -4762,8 +4784,12 @@ app.post('/api/panes/:sessionId/:paneId/show', (req, res) => {
   if (beside !== undefined && (!isTab(beside) || beside === paneId)) {
     return res.status(400).json({ error: 'beside must be another pane of the session, board or terminal', code: 'bad_beside' });
   }
+  const noSplit = !!beside && [beside, paneId].includes('terminal') && !hasTerminalTab();
+  // The terminal keeps its side, and the other tab comes to it.
+  const split = paneId === 'terminal' ? { id: beside, beside: 'terminal' } : { id: paneId, beside };
+  if (beside && !noSplit) changeTabRow(sessionId, { kind: 'beside', ...split });
+  else if (beside || alone === true) changeTabRow(sessionId, { kind: 'unsplit', id: paneId });
   broadcast({ type: 'pane:show', sessionId, paneId, title: tabs.find((t) => t.id === paneId)?.title, beside, alone: alone === true });
-  const noSplit = !!beside && [beside, paneId].includes('terminal') && !terminalTabEnabled(openCckConfig().load());
   res.json({ success: true, tabs: clients.size, noSplit });
 });
 
@@ -4836,9 +4862,9 @@ app.post('/api/addons', (req, res) => {
 
 app.put('/api/addons/order', (req, res) => {
   try {
-    const { session, order, tabs } = req.body || {};
+    const { session, order } = req.body || {};
     if (typeof session !== 'string' || !session) throw previewError(400, 'session is required', 'bad_scope');
-    res.json(addons.setOrder(session, { order, tabs }));
+    res.json(addons.setOrder(session, order));
   } catch (error) {
     paneRouteError(res, error, 'PUT /api/addons/order');
   }

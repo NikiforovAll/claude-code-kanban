@@ -214,7 +214,7 @@ Adds live panes to a session's view: a web URL or a local file, each a tab next 
 claude-code-kanban pane add <url|file>... [--show] [--beside <tab>] [--group <name>] [--title <text>] [--session <id>] [--json]
 ```
 
-Adds a pane for each target and prints its id and title. The board does not switch to it, unless you add `--show`, which does what [`pane show`](#pane-show) does with the first pane. `--beside` also shows the first pane, in a split with another tab. `--group` puts the panes in the [tab group](/claude-code-kanban/guides/panes/#tab-groups) with that name and makes the group when there is none. Groups are kept in the browser, so it works only on board pages that are open at that moment. `--title` needs a single target. The same target added again prints the pane it already has, marked `(already there)`. A URL on the board's or the hub's own origin is refused. A file must be one the board can preview: HTML, markdown, text or an image. A relative path resolves against the current directory.
+Adds a pane for each target and prints its id and title. The board does not switch to it, unless you add `--show`, which does what [`pane show`](#pane-show) does with the first pane. `--beside` also shows the first pane, in a split with another tab. `--group` puts the panes in the [tab group](/claude-code-kanban/guides/panes/#tab-groups) with that name and makes the group when there is none. The group is saved for the session, also with no board page open. `--title` needs a single target. The same target added again prints the pane it already has, marked `(already there)`. A URL on the board's or the hub's own origin is refused. A file must be one the board can preview: HTML, markdown, text or an image. A relative path resolves against the current directory.
 
 A site whose headers refuse framing (`X-Frame-Options` or CSP `frame-ancestors`) is still added, and a note line says that its pane shows an "Open in new tab" card. `--json` prints the new pane with `frameable`: `true`, `false`, or `null` when the check could not tell. With several targets it prints an array.
 
@@ -230,17 +230,19 @@ Switches the board to a pane of the session, back to the board with `board`, or 
 
 The terminal can be in a split only in the **Tab** [style](/claude-code-kanban/guides/panes/#terminal-tab). In Quake style the pane or the terminal shows alone, and the command prints a warning that says how to change the style.
 
+The split is saved for the session, so every browser shows it, also one that opens later.
+
 ### pane move
 
 ```bash
 claude-code-kanban pane move <tab> --before <tab> | --after <tab> [--session <id>]
 ```
 
-Moves a pane or an add-on tab next to another one in the tab row, and saves the order for the session as a [drag](/claude-code-kanban/guides/panes/#work-with-tabs) does. Open boards show the new order at once. The tab on screen and the focus stay.
+Moves a tab next to another one in the tab row, and saves the order for the session as a [drag](/claude-code-kanban/guides/panes/#work-with-tabs) does. Open boards show the new order at once. The tab on screen and the focus stay. No board has to be open.
 
-`board` and `terminal` work on neither side, because the browser keeps their places, the same for all sessions. To put a tab first, use `--before` with the first pane or add-on tab.
+Each side is `board`, `terminal`, a pane or an add-on tab. `terminal` works only when the board shows a [Terminal tab](/claude-code-kanban/guides/panes/#terminal-tab).
 
-On an open board, a [split](/claude-code-kanban/guides/panes/#split-view) moves as one tab. A pane that goes next to a tab in a [group](/claude-code-kanban/guides/panes/#tab-groups) joins the group, and one that goes next to a tab outside it leaves the group. An add-on tab goes past the whole group. With no board open, splits and groups stay as they are.
+A [split](/claude-code-kanban/guides/panes/#split-view) moves as one tab. A pane that goes next to a tab in a [group](/claude-code-kanban/guides/panes/#tab-groups) joins the group, and one that goes next to a tab outside it leaves the group. The board, the terminal and an add-on tab go past the whole group.
 
 ### pane rename
 
@@ -264,7 +266,9 @@ Removes the pane. The shell of a shell pane ends.
 claude-code-kanban pane list [--session <id>] [--json]
 ```
 
-Lists the session's panes and add-on tabs in tab order as a table of id, kind, title and target. `--json` prints `{rev, panes: [{id, kind, target, title, addedAt}], updatedAt, addons: [{id, kind, title, target}], tabs: [id]}`; `tabs` is the tab order of both.
+Lists the session's tabs in their order as a table of id, kind, title and target. The table has a column for groups and one for splits when the session has some. `terminal` is in the list only when the board shows a [Terminal tab](/claude-code-kanban/guides/panes/#terminal-tab). No board has to be open.
+
+`--json` prints `{rev, panes: [{id, kind, target, title, addedAt}], updatedAt, addons: [{id, kind, title, target}], tabs: [id], groups: [{id, name, color, ids}], splits: [{l, r}]}`. `tabs` is the order of all tabs, and `l` and `r` are the left and right side of a split.
 
 ## card
 

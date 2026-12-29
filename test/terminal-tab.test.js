@@ -4,11 +4,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { terminalTabEnabled } = require('../lib/terminal-tab');
-const { orderTabs } = require('../public/tab-order');
+const { changeRow, defaultTabs } = require('../public/tab-order');
 const { scratchConfigDir, startServer } = require('./helpers/server');
 
 const src = fs.readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
-const fn = (name) => new RegExp(`^(?:async )?function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(src)[0];
+const TAB_ORDER = fs.readFileSync(path.join(__dirname, '..', 'public/tab-order.js'), 'utf8').replace(/^if \(typeof module[\s\S]*/m, '');
+const fn = (name) => new RegExp(`^(?:async )?function ${name}\\(.*\\) \\{$[\\s\\S]*?^\\}`, 'm').exec(src)[0];
 const line = (name) => new RegExp(`^const ${name} = [\\s\\S]*?;$`, 'm').exec(src)[0];
 
 describe('terminal style config', () => {
@@ -38,58 +39,81 @@ describe('terminal style config', () => {
   });
 });
 
-const CONSTS = ['splitSideOf', 'otherSide', 'pairOf', 'withoutTabs', 'isAddonId', 'isFixedTab', 'joinsNoGroup', 'addonsOf', 'savesTabOrder', 'addonsLoaded', 'paneViewKey', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems', 'unsplitTab', 'boardPlaceIn', 'groupAfterMove'];
-const FNS = ['tabPanes', 'movePaneItem', 'stripOrder', 'handlePaneMoveEvent', 'movePanesToGroup', 'saveAddonOrder', 'leaveGoneTab', 'applyPaneLayout', 'applyAddons', 'addonItems', 'fillAddonUrl', 'closeFocusedPane', 'focusedPaneId', 'activePane', 'paneById', 'paneTabIds', 'getPanePairs', 'setPanePairs', 'getPaneGroups', 'groupOfTabs', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'dropTerminalPair', 'dropTerminalPairs', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'notePairFocus', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'pairBeside', 'placeTab', 'noteTabShown', 'leaveTab', 'handlePaneShowEvent', 'handleTerminalShowEvent', 'offerTab', 'revealPane', 'updatePaneGroup', 'togglePaneGroup', 'insertNear', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'paneDropAction', 'saveFixedTabPlaces', 'wantsTerminal', 'wantsTerminalFor'];
+const CONSTS = ['pairOf', 'partnerIn', 'paneTabIds', 'getPanePairs', 'getPaneGroups', 'withClosed', 'addonsOf', 'addonsLoaded', 'paneViewKey', 'lastSeenTab', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems', 'unsplitTab', 'inSplit', 'terminalModeOn', 'TAB_HISTORY_CAP'];
+const FNS = ['tabList', 'tabRow', 'tabPanes', 'withRowChange', 'changeTabRow', 'holdTab', 'leaveGoneTab', 'applyPaneLayout', 'applyAddons', 'addonItems', 'fillAddonUrl', 'closeFocusedPane', 'closePane', 'focusedPaneId', 'activePane', 'paneById', 'paneLayout', 'setGroupClosed', 'openGroupOf', 'openGrownGroups', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'noteTab', 'leaveTerminalSplit', 'showTerminalSplit', 'setTerminalTab', 'noteRunningTerminals', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'selectBeside', 'leaveTab', 'handlePaneShowEvent', 'handleTerminalShowEvent', 'offerTab', 'revealPane', 'togglePaneGroup', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'paneDropAction', 'wantsTerminal', 'wantsTerminalFor', 'setTerminalMode'];
 
-function board({ tab = true, panes = ['p1', 'p2'], place = 0, boardPlace = 0, running = true, available = true, mode = false, active, pairs = [], groups = [], forwards = false, addons, loadedPanes = true } = {}) {
-  const modes = new Set(mode ? ['s'] : []);
+// A page with one session, 's', and a stand-in for the server, which keeps the row in `served`. `mode` is whether the
+// terminal is on screen, and `f: 'r'` in a split says that its right side was selected last.
+function board({ tab = true, panes = ['p1', 'p2'], order = [], running = true, available = true, mode = false, active, pairs = [], groups = [], closed = [], forwards = false, addons, loadedPanes = true } = {}) {
   const plain = (v) => JSON.parse(JSON.stringify(v ?? null));
   const log = [];
+  const classes = new Set(tab ? ['terminal-tab'] : []);
+  const list = (ids) => ids.map((id) => ({ id }));
+  const row = { order, groups: groups.map((g) => ({ name: g.id, color: 'blue', ...g })), splits: pairs.map(({ l, r }) => ({ l, r })) };
+  const served = { rev: 1, panes: list(panes), ...((order.length || groups.length || pairs.length) && { row }) };
+  const seen = [...(active ? [active] : []), ...pairs.filter((p) => p.f === 'r').map((p) => p.r)];
+  const kept = {};
+  const area = { readJson: (k) => kept[k] ?? null, writeJson: (k, v) => { kept[k] = v; } };
   const ctx = {
-    tabHistory: new Map(), log, modes, tab, viewMode: 'session', currentSessionId: 's', panes,
-    panePairs: { s: pairs }, paneGroups: { s: groups }, paneActive: active ? { s: active } : {}, PANE_GROUP_COLORS: ['blue'],
-    terminalTabPlace: place, boardTabPlace: boardPlace, store: { setItem() {} }, termState: {}, paneStopCount: 9,
+    log, served, area, viewMode: 'session', currentSessionId: 's',
+    paneActive: active ? { s: active } : {}, tabHistory: seen.length ? { s: seen } : {}, closedGroups: closed.length ? { s: closed } : {},
+    terminalShown: mode ? { s: true } : {}, rowChanges: new Map(), rowSends: new Map(),
+    store: area, tabStore: area, readStoredList: () => [], termState: {}, paneStopCount: 9,
     runningTerminals: new Set(running ? ['s'] : []),
     hub: { forwards: () => forwards },
-    hasTerminalTab: () => ctx.tab && available,
+    sessionView: { classList: { contains: (c) => classes.has(c), toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) } },
+    hasTerminalTab: () => classes.has('terminal-tab') && available,
     terminalAvailable: () => available,
-    terminalModes: () => modes,
-    setTerminalMode: (sid, on) => (on ? modes.add(sid) : modes.delete(sid)),
-    paneLayout: () => ({ panes: ctx.panes.map((id) => ({ id })) }),
-    paneLayouts: new Map(loadedPanes ? [['s', { rev: 0, panes: panes.map((id) => ({ id })) }]] : []),
+    PANE_EMPTY_LAYOUT: { rev: 0, panes: [] },
+    paneLayouts: new Map(loadedPanes ? [['s', structuredClone(served)]] : []),
     addonLists: new Map(addons === null ? [] : [['s', { global: [], session: [], params: {}, ...addons }]]), addonRequests: new Map(), lastGlobalAddons: [], ADDON_VIEW: 'addon',
     addonValues: (sid) => ({ sessionId: sid }), dockSid: null, previewSessionId: null, _planSessionId: null,
-    unmountPane: (_sid, id) => log.push(`unmount ${id}`), closePane: (id) => log.push(`close ${id}`), showToast: (text) => log.push(text), syncMsgDetailPaneBtn() {},
+    unmountPane: (_sid, id) => log.push(`unmount ${id}`), showToast: (text) => log.push(text), syncMsgDetailPaneBtn() {},
     paneSessionId: () => 's', apiPath: String.raw, fetchAddons: () => log.push('fetch add-ons'),
     paneRequest: async (method, _path, body) => {
-      log.push(plain({ [method]: body.order || body.tabs }));
-      if (ctx.refuse === method) return { error: `${method} refused` };
-      if (method === 'PATCH') ctx.panes = body.order;
-      return {};
+      log.push(method === 'DELETE' ? 'DELETE' : body.kind);
+      if (ctx.refuse) return ctx.refuse;
+      const ids = served.panes.map((p) => p.id);
+      if (method === 'DELETE') served.panes = served.panes.filter((p) => !_path.endsWith(p.id));
+      else served.row = changeRow(served.row, { ids: defaultTabs([...ctx.addonIds(), ...ids]), hidden: ctx.hasTerminalTab() ? [] : ['terminal'] }, plain(body));
+      served.rev++;
+      return { layout: structuredClone(served) };
     },
+    addonIds: () => { const l = ctx.addonLists.get('s'); return l ? [...l.global, ...l.session].filter((a) => a.place === 'pane').map((a) => a.id) : []; },
     savePaneState: (_k, map, sid, value) => {
       const { [sid]: _, ...rest } = map;
       return value == null ? rest : { ...rest, [sid]: value };
     },
-    setPaneGroups: (sid, g) => {
-      ctx.paneGroups = { [sid]: g };
-    },
-    orderTabs, PANE_GROUPS_KEY: '', loadPaneState: () => ctx.paneGroups, fetchPaneLayout: () => log.push('fetch panes'),
-    noteGroupFocus() {}, splitPaneFrameFocused: () => false, syncTabs() {}, syncPanes() {}, syncTerminal() {}, closePanePop() {},
+    loadPaneState: () => ctx.closedGroups, fetchPaneLayout: () => log.push('fetch panes'),
+    splitPaneFrameFocused: () => false, syncTabs() {}, syncPanes() {}, syncTerminal() {}, closePanePop() {},
     focusActivePane: () => log.push('focus pane'),
     focusTerminalPane: () => log.push('focus terminal'),
-    terminalPaneFocused: () => modes.has('s'), zoomDelta: () => undefined, matchKey: () => false, inPageField: () => false, isAnyModalOpen: () => false,
-    PANE_ACTIVE_KEY: '', PANE_PAIRS_KEY: '', BOARD_TAB_PLACE_KEY: '', TERMINAL_TAB_PLACE_KEY: '',
+    terminalPaneFocused: () => ctx.wantsTerminalFor('s'), zoomDelta: () => undefined, matchKey: () => false, inPageField: () => false, isAnyModalOpen: () => false,
+    PANE_ACTIVE_KEY: '', CLOSED_GROUPS_KEY: '', TAB_HISTORY_KEY: '', TERMINAL_SHOWN_KEY: '', TERMINAL_MODES_KEY: '',
   };
   vm.createContext(ctx);
-  vm.runInContext([...CONSTS.map(line), ...FNS.map(fn), `Object.assign(this, { ${CONSTS.join(', ')} });`].join('\n'), ctx);
+  vm.runInContext([TAB_ORDER, ...CONSTS.map(line), ...FNS.map(fn), `Object.assign(this, { ${CONSTS.join(', ')} });`].join('\n'), ctx);
   ctx.now = () => {
     const split = ctx.shownPaneSplit();
     return plain({ tab: ctx.activeTabId('s'), shown: split ? [split.l, split.r] : [ctx.terminalCovers() ? 'terminal' : ctx.getActivePaneId('s')] });
   };
   ctx.items = () => plain(ctx.paneStripItems('s').map((it) => it.ids.join('|')));
+  ctx.setPanes = (ids) => { served.panes = list(ids); ctx.arrive(); };
+  // A layout from the server, as `pane:changed` brings it. With a change, another window or the CLI made it.
+  ctx.arrive = (change) => {
+    if (change) served.row = changeRow(served.row, { ids: defaultTabs([...ctx.addonIds(), ...served.panes.map((p) => p.id)]) }, change);
+    served.rev++;
+    ctx.applyPaneLayout('s', structuredClone(served));
+  };
+  // `pane show`: the server saves the split, sends the layout, then asks the page to show the tab.
+  ctx.agentShows = (paneId, { beside, alone } = {}) => {
+    if (beside && (beside !== 'terminal' && paneId !== 'terminal' || ctx.hasTerminalTab())) ctx.arrive(paneId === 'terminal' ? { kind: 'beside', id: beside, beside: 'terminal' } : { kind: 'beside', id: paneId, beside });
+    else if (beside || alone) ctx.arrive({ kind: 'unsplit', id: paneId });
+    ctx.handlePaneShowEvent({ sessionId: 's', paneId, beside, alone });
+  };
   return ctx;
 }
+const settled = () => new Promise(setImmediate);
 const digit = (n) => ({ ctrlKey: true, altKey: true, key: String(n), code: `Digit${n}`, target: null });
 const TB = { l: 'terminal', r: 'board', f: 'l' };
 
@@ -97,10 +121,10 @@ const addon = (id, over) => ({ id, title: `T${id}`, url: `http://localhost:1/${i
 
 describe('add-on tabs', () => {
   it('come after Terminal and Board and before the panes, the global ones first, and leave rail add-ons out', () => {
-    const b = board({ addons: { global: [addon('a4'), addon('a5', { place: 'rail' }), addon('a6', { place: undefined })], session: [addon('a2')] } });
+    const b = board({ addons: { global: [addon('a4'), addon('a5', { place: 'rail' })], session: [addon('a2')] } });
     assert.deepEqual(b.items(), ['terminal', 'board', 'a4', 'a2', 'p1', 'p2']);
     assert.equal(b.tabPanes('s')[1].target, 'http://localhost:1/a2?s=s');
-    assert.deepEqual(board({ boardPlace: 1, addons: { session: [addon('a2')] } }).items(), ['terminal', 'a2', 'board', 'p1', 'p2']);
+    assert.deepEqual(board({ order: ['terminal', 'p1', 'board', 'p2'], addons: { session: [addon('a2')] } }).items(), ['terminal', 'p1', 'board', 'a2', 'p2']);
   });
 
   it('close with no key', () => {
@@ -109,47 +133,36 @@ describe('add-on tabs', () => {
     assert.deepEqual(b.log, ['Ta2 is an add-on. Remove it from its tab menu.']);
     b.setActiveTab('s', 'p1');
     b.closeFocusedPane();
-    assert.deepEqual(b.log.slice(1), ['close p1', 'focus pane']);
+    assert.deepEqual(b.log.slice(1), ['DELETE', 'unmount p1', 'focus pane', 'focus pane']);
   });
 
   const list = { global: [], session: [addon('a2')], params: {} };
-  const pairs = [{ l: 'a2', r: 'p1', f: 'l' }];
+
+
+  const row = { order: [], groups: [], splits: [{ l: 'a2', r: 'p1' }, { l: 'board', r: 'a3' }] };
+  const layout = { rev: 1, panes: [{ id: 'p1' }, { id: 'p2' }], row };
+  const both = { ...list, session: [addon('a2'), addon('a3')] };
 
   it('keep the selection and a split until a late list is here', () => {
-    const b = board({ active: 'a2', pairs, panes: [], loadedPanes: false, addons: null });
+    const b = board({ active: 'a2', loadedPanes: false, addons: null });
     b.addonRequests.set('s', {});
     assert.deepEqual([b.items(), b.tabPanes('s')[0].loading], [['terminal', 'board', 'a2'], true]);
-    b.setActiveTab('s', 'a2');
-    b.panes = ['p1', 'p2'];
-    b.applyPaneLayout('s', { rev: 1, panes: [{ id: 'p1' }, { id: 'p2' }] });
-    assert.deepEqual(b.now(), { tab: 'a2', shown: ['a2', 'p1'] });
+    b.applyPaneLayout('s', layout);
+    assert.deepEqual([b.now(), b.items()], [{ tab: 'a2', shown: ['a2', 'p1'] }, ['terminal', 'board|a3', 'a2|p1', 'p2']]);
     b.addonRequests.clear();
-    b.applyAddons('s', list);
+    b.applyAddons('s', both);
     assert.deepEqual([b.now(), b.tabPanes('s')[0].title], [{ tab: 'a2', shown: ['a2', 'p1'] }, 'Ta2']);
   });
 
-  it('keep them too when the panes come last, also when another split takes the focus', () => {
-    const b = board({ active: 'a2', pairs: [...pairs, { l: 'board', r: 'a3', f: 'l' }], panes: [], loadedPanes: false, addons: null });
-    b.applyAddons('s', { ...list, session: [addon('a2'), addon('a3')] });
-    b.setActiveTab('s', 'a3');
-    b.setActiveTab('s', 'a2');
-    b.panes = ['p1'];
-    b.applyPaneLayout('s', { rev: 1, panes: [{ id: 'p1' }] });
+  it('keep them too when the panes come last', () => {
+    const b = board({ active: 'a2', loadedPanes: false, addons: null });
+    b.applyAddons('s', both);
+    b.applyPaneLayout('s', layout);
     assert.deepEqual(b.now(), { tab: 'a2', shown: ['a2', 'p1'] });
   });
 
-  it('keep a saved split through a change to another one while the panes load', () => {
-    const b = board({ active: 'board', pairs: [...pairs, { l: 'board', r: 'a3', f: 'l' }], panes: [], loadedPanes: false, addons: null });
-    b.applyAddons('s', { ...list, session: [addon('a2'), addon('a3')] });
-    b.unsplitTab('s', 'a3');
-    assert.equal(b.panePairs.s.map((p) => `${p.l}|${p.r}`).join(), 'a2|p1');
-    b.applyPaneLayout('s', { rev: 1, panes: [] });
-    b.unsplitTab('s', 'a3');
-    assert.equal(b.panePairs.s, undefined);
-  });
-
-  it('go when the loaded list lacks them, as with an older server that sends no place', () => {
-    for (const session of [[], [addon('a2', { place: undefined })]]) {
+  it('go when the loaded list lacks them, or has them on the rail', () => {
+    for (const session of [[], [addon('a2', { place: 'rail' })]]) {
       const b = board({ active: 'a2', addons: { session: [addon('a2')] } });
       b.applyAddons('s', { ...list, session });
       assert.deepEqual([b.now().tab, b.log], ['board', ['unmount a2']]);
@@ -158,12 +171,12 @@ describe('add-on tabs', () => {
 });
 
 describe('the place of the Board and Terminal tabs', () => {
-  it('is first, then where the user put it, and last when there are fewer tabs', () => {
+  it('is first, then where the user put it', () => {
+    const order = ['board', 'p1', 'terminal', 'p2'];
     assert.deepEqual(board().items(), ['terminal', 'board', 'p1', 'p2']);
-    assert.deepEqual(board({ place: 2 }).items(), ['board', 'p1', 'terminal', 'p2']);
-    assert.deepEqual(board({ place: 7 }).items(), ['board', 'p1', 'p2', 'terminal']);
-    assert.deepEqual(board({ tab: false, place: 2 }).items(), ['board', 'p1', 'p2']);
-    assert.deepEqual(board({ available: false }).items(), ['board', 'p1', 'p2']);
+    assert.deepEqual(board({ order }).items(), order);
+    assert.deepEqual(board({ order, tab: false }).items(), ['board', 'p1', 'p2']);
+    assert.deepEqual(board({ order, available: false }).items(), ['board', 'p1', 'p2']);
   });
 
   // The drop of `from` on the left or right half of the tab `to`.
@@ -181,8 +194,12 @@ describe('the place of the Board and Terminal tabs', () => {
   // Drops it, saves the move and reads the strip again.
   async function move(b, ...drop) {
     b.log.length = 0;
-    await b.movePaneItem(dropOn(b, ...drop));
-    return b.items();
+    const { near, after } = dropOn(b, ...drop);
+    const saved = b.changeTabRow('s', { kind: 'move', id: b.paneDragId, near, after });
+    const shown = b.items();
+    await saved;
+    assert.deepEqual(b.items(), shown, 'the saved row is the one that was on screen');
+    return shown;
   }
 
   it('is anywhere in the row, for each tab', async () => {
@@ -199,122 +216,31 @@ describe('the place of the Board and Terminal tabs', () => {
     assert.deepEqual(await move(board({ pairs }), 'board', 'p2', true), ['terminal', 'p2', 'p1|board']);
   });
 
-  it('counts add-ons as tabs, and with a server that saves no tab order the add-ons stay first', async () => {
-    const b = board({ addons: { session: [addon('a2')] } });
-    assert.deepEqual(await move(b, 'p2', 'a2', false), ['terminal', 'board', 'a2', 'p2', 'p1']);
-    assert.deepEqual(b.log, [{ PATCH: ['p2', 'p1'] }]);
-    assert.deepEqual(await move(b, 'board', 'a2', true), ['terminal', 'a2', 'board', 'p2', 'p1']);
-    const split = board({ pairs: [{ l: 'a2', r: 'p1', f: 'l' }], addons: { session: [addon('a2')] } });
-    split.paneDragId = 'p1';
-    assert.equal(split.paneDropAction({ target: { closest: (sel) => (sel.includes(',') ? {} : null) } }), null);
+  it('takes an add-on before, between and after the panes, with one request a move', async () => {
+    const b = board({ addons: { global: [addon('a1')], session: [addon('a2')] } });
+    assert.deepEqual(await move(b, 'a1', 'p1', true), ['terminal', 'board', 'a2', 'p1', 'a1', 'p2']);
+    assert.deepEqual(await move(b, 'a1', 'terminal', false), ['a1', 'terminal', 'board', 'a2', 'p1', 'p2']);
+    assert.deepEqual(await move(b, 'p2', 'a2', false), ['a1', 'terminal', 'board', 'p2', 'a2', 'p1']);
+    assert.deepEqual(b.log, ['move']);
   });
 
-  describe('an add-on dragged', () => {
-    const tabs = (ids, over) => ({ addons: { global: [addon('a1')], session: [addon('a2')], tabs: ids }, ...over });
-
-    it('goes before, between and after the panes, past Board and Terminal, with one write that is no pane order', async () => {
-      const b = board(tabs([]));
-      assert.deepEqual(b.items(), ['terminal', 'board', 'a1', 'a2', 'p1', 'p2']);
-      assert.deepEqual(await move(b, 'a1', 'p1', true), ['terminal', 'board', 'a2', 'p1', 'a1', 'p2']);
-      assert.deepEqual(b.log, [{ PUT: ['a2', 'p1', 'a1', 'p2'] }]);
-      assert.deepEqual(await move(b, 'a2', 'p2', true), ['terminal', 'board', 'p1', 'a1', 'p2', 'a2']);
-      assert.deepEqual(await move(b, 'a1', 'terminal', false), ['a1', 'terminal', 'board', 'p1', 'p2', 'a2']);
-      assert.deepEqual(await move(b, 'p2', 'p1', false), ['a1', 'terminal', 'board', 'p2', 'p1', 'a2']);
-      assert.deepEqual(b.log, [{ PATCH: ['p2', 'p1'] }, { PUT: ['a1', 'p2', 'p1', 'a2'] }]);
-      await move(b, 'board', 'terminal', false);
-      assert.deepEqual(b.log, []);
-    });
-
-    it('keeps its place through a closed pane, a new pane and a removed add-on; a new add-on goes first', () => {
-      const saved = ['p1', 'a1', 'p2', 'a2', 'p3'];
-      const items = (over, more) => board(tabs(saved, { place: 9, boardPlace: 9, ...over, ...more })).items().slice(0, -2);
-      assert.deepEqual(items({ panes: ['p1', 'p2', 'p3', 'p4'] }), ['p1', 'a1', 'p2', 'a2', 'p3', 'p4']);
-      assert.deepEqual(items({ panes: ['p1', 'p3'] }), ['p1', 'a1', 'a2', 'p3']);
-      assert.deepEqual(items({ panes: ['p3'] }), ['a1', 'a2', 'p3']);
-      assert.deepEqual(items({ panes: ['p3', 'p2', 'p1'] }), ['p3', 'p2', 'a2', 'p1', 'a1']);
-      assert.deepEqual(items({ panes: ['p1', 'p2', 'p3'], addons: { global: [], session: [addon('a2'), addon('a7')], tabs: saved } }), ['a7', 'p1', 'p2', 'a2', 'p3']);
-    });
-
-    it('goes past a group and joins none, and a split with one moves as one item', async () => {
-      const groups = [{ id: 'g', color: 'blue', ids: ['p1', 'p2'] }];
-      const b = board(tabs([], { panes: ['p1', 'p2', 'p3'], groups }));
-      assert.deepEqual(await move(b, 'a1', 'p1', true, 'g'), ['terminal', 'board', 'a2', 'p1', 'p2', 'a1', 'p3']);
-      assert.equal(dropOn(b, 'a2', 'p1', true, 'g').group, null);
-      const split = board(tabs([], { pairs: [{ l: 'a2', r: 'p1', f: 'l' }] }));
-      assert.deepEqual(await move(split, 'p1', 'p2', true), ['terminal', 'board', 'a1', 'p2', 'a2|p1']);
-      assert.deepEqual(split.log, [{ PATCH: ['p2', 'p1'] }, { PUT: ['a1', 'p2', 'a2', 'p1'] }]);
-    });
-
-    it('saves nothing when the pane order is refused, and loads the list again when its own order is', async () => {
-      const b = board(tabs([]));
-      b.refuse = 'PATCH';
-      const was = b.items();
-      assert.deepEqual(await move(b, 'p2', 'a1', false), was);
-      assert.deepEqual(b.log, [{ PATCH: ['p2', 'p1'] }, 'PATCH refused']);
-      b.refuse = 'PUT';
-      await move(b, 'a1', 'p2', true);
-      await new Promise(setImmediate);
-      assert.deepEqual(b.log.slice(1), ['PUT refused', 'fetch add-ons']);
-    });
+  it('goes back when the server refuses the move, and says so', async () => {
+    const b = board();
+    b.refuse = { error: 'No', code: 'bad_change' };
+    b.changeTabRow('s', { kind: 'move', id: 'p1', near: 'p2', after: true });
+    assert.deepEqual(b.items(), ['terminal', 'board', 'p2', 'p1']);
+    await settled();
+    assert.deepEqual([b.items(), b.log], [['terminal', 'board', 'p1', 'p2'], ['move', 'No']]);
   });
 
-  describe('moved by the CLI, with the plain order saved before the page hears of it', () => {
-    const P = ['p1', 'p2', 'p3', 'p4'];
-    const group = [{ id: 'g', name: 'G', color: 'blue', ids: ['p1', 'p2'] }];
-    async function told(over, paneId, near, after) {
-      const moved = (ids) => {
-        const rest = ids.filter((id) => id !== paneId);
-        rest.splice(rest.indexOf(near) + (after ? 1 : 0), 0, paneId);
-        return rest;
-      };
-      const saved = { panes: P, ...over };
-      if (saved.addons?.tabs) {
-        const tabs = moved(saved.addons.tabs);
-        Object.assign(saved, { addons: { ...saved.addons, tabs }, panes: tabs.filter((id) => id.startsWith('p')) });
-      } else saved.panes = moved(saved.panes);
-      const b = board(saved);
-      await b.handlePaneMoveEvent({ sessionId: 's', paneId, near, after });
-      return { items: b.items(), log: b.log, groups: Array.from(b.getPaneGroups('s'), (g) => Array.from(g.ids).join()), active: b.getActivePaneId('s') };
-    }
-
-    it('writes nothing when neither tab is in a split or a group', async () => {
-      assert.deepEqual((await told({}, 'p1', 'p3', true)).log, []);
-      assert.deepEqual((await told({ pairs: [{ l: 'p1', r: 'p2', f: 'l' }] }, 'p4', 'p3', false)).log, []);
-    });
-
-    it('takes a split as one tab, on either side of the move', async () => {
-      const pairs = [{ l: 'p2', r: 'p3', f: 'l' }];
-      assert.deepEqual((await told({ pairs, active: 'p4' }, 'p2', 'p4', true)).items, ['terminal', 'board', 'p1', 'p4', 'p2|p3']);
-      const before = await told({ panes: ['p2', 'p1', 'p3', 'p4'], pairs, active: 'p4' }, 'p1', 'p3', false);
-      assert.deepEqual([before.items, before.active], [['terminal', 'board', 'p1', 'p2|p3', 'p4'], 'p4']);
-      assert.deepEqual((await told({ pairs }, 'p2', 'p3', true)).log, []);
-    });
-
-    it('takes a split with the board along, and keeps Board and Terminal in place otherwise', async () => {
-      assert.deepEqual((await told({ pairs: [{ l: 'p1', r: 'board', f: 'l' }] }, 'p1', 'p3', true)).items, ['terminal', 'p2', 'p3', 'p1|board', 'p4']);
-      assert.deepEqual((await told({ boardPlace: 1, pairs: [{ l: 'p3', r: 'p4', f: 'l' }] }, 'p3', 'p1', false)).items, ['terminal', 'p3|p4', 'board', 'p1', 'p2']);
-    });
-
-    it('joins the group it lands in, and leaves its own', async () => {
-      const join = await told({ groups: group }, 'p4', 'p1', true);
-      assert.deepEqual([join.items, join.groups], [['terminal', 'board', 'p1', 'p4', 'p2', 'p3'], ['p1,p2,p4']]);
-      const leave = await told({ groups: group }, 'p1', 'p3', true);
-      assert.deepEqual([leave.items, leave.groups], [['terminal', 'board', 'p2', 'p3', 'p1', 'p4'], ['p2']]);
-      const first = await told({ groups: [{ ...group[0], ids: ['p2', 'p3'] }] }, 'p3', 'p1', false);
-      assert.deepEqual([first.items, first.groups, first.log], [['terminal', 'board', 'p3', 'p1', 'p2', 'p4'], ['p2'], []]);
-    });
-
-    it('puts an add-on past the whole group', async () => {
-      const addons = { global: [], session: [addon('a2')], tabs: ['p1', 'a2', 'p2', 'p3', 'p4'] };
-      const r = await told({ groups: group, addons }, 'a2', 'p1', true);
-      assert.deepEqual([r.items, r.groups, r.log], [['terminal', 'board', 'p1', 'p2', 'a2', 'p3', 'p4'], ['p1,p2'], [{ PUT: ['p1', 'p2', 'a2', 'p3', 'p4'] }]]);
-    });
-
-    it('saves nothing while the lists are not here', async () => {
-      const r = await told({ groups: group, addons: null }, 'p1', 'p3', true);
-      assert.deepEqual(r.log, ['fetch add-ons']);
-      assert.deepEqual((await told({ groups: group, addons: null }, 'p4', 'p3', true)).log, []);
-    });
+  it('keeps moves made one after another, and one from another window between them', async () => {
+    const b = board({ panes: ['p1', 'p2', 'p3'] });
+    b.changeTabRow('s', { kind: 'move', id: 'p1', near: 'p3', after: true });
+    b.changeTabRow('s', { kind: 'move', id: 'board', near: 'p1', after: true });
+    b.arrive({ kind: 'split', l: 'p2', r: 'p3' });
+    assert.deepEqual(b.items(), ['terminal', 'p2|p3', 'p1', 'board']);
+    await settled();
+    assert.deepEqual([b.items(), b.rowChanges.size, b.rowSends.size], [['terminal', 'p2|p3', 'p1', 'board'], 0, 0]);
   });
 
   it('is beside a group, never in it', async () => {
@@ -324,15 +250,8 @@ describe('the place of the Board and Terminal tabs', () => {
     assert.deepEqual(await move(b(), 'terminal', 'p2', false, 'g'), ['board', 'terminal', 'p1', 'p2', 'p3']);
   });
 
-  it('is kept when a session with few tabs moves other tabs', async () => {
-    const b = board({ place: 7, boardPlace: 5 });
-    assert.deepEqual(await move(b, 'p1', 'p2', true), ['p2', 'p1', 'board', 'terminal']);
-    assert.deepEqual([b.boardTabPlace, b.terminalTabPlace], [5, 7]);
-  });
-
   it('gives the number keys the order in the row', () => {
-    const b = board({ boardPlace: 1 });
-    assert.deepEqual(b.items(), ['terminal', 'p1', 'board', 'p2']);
+    const b = board({ order: ['terminal', 'p1', 'board', 'p2'] });
     b.selectPaneByNumber(3);
     assert.equal(b.now().tab, 'board');
   });
@@ -341,7 +260,6 @@ describe('the place of the Board and Terminal tabs', () => {
 describe('closing the selected tab', () => {
   const visit = (b, ...ids) => ids.forEach((id) => {
     b.setActiveTab('s', id);
-    b.noteTabShown('s');
   });
 
   it('goes back through the tabs that were on screen', () => {
@@ -349,7 +267,7 @@ describe('closing the selected tab', () => {
     visit(b, 'p3', 'terminal', 'p1', 'p2');
     for (const [id, next] of [['p2', 'p1'], ['p1', 'terminal']]) {
       b.leaveTab('s', id);
-      b.panes = b.panes.filter((p) => p !== id);
+      b.setPanes(b.paneLayout('s').panes.map((p) => p.id).filter((p) => p !== id));
       assert.equal(b.now().tab, next);
     }
     assert.equal(b.getActivePaneId('s'), 'p3');
@@ -359,7 +277,7 @@ describe('closing the selected tab', () => {
     const b = board({ panes: ['p1', 'p2', 'p3'] });
     visit(b, 'p1', 'p3', 'terminal', 'p2');
     b.runningTerminals.clear();
-    b.panes = ['p1', 'p2'];
+    b.setPanes(['p1', 'p2']);
     b.leaveTab('s', 'p2');
     assert.deepEqual(b.now(), { tab: 'p1', shown: ['p1'] });
   });
@@ -373,8 +291,8 @@ describe('closing the selected tab', () => {
 
   it('goes back to the terminal in Quake style, and leaves a terminal on screen there', () => {
     const b = board({ tab: false, mode: true });
-    b.noteTabShown('s');
-    b.modes.clear();
+    b.noteTab('s', 'terminal');
+    b.setTerminalMode('s', false);
     visit(b, 'p1');
     b.leaveTab('s', 'p1');
     assert.equal(b.terminalCovers(), true);
@@ -386,7 +304,7 @@ describe('closing the selected tab', () => {
     const b = board({ active: 'p1' });
     b.leaveTab('s', 'p1');
     assert.equal(b.now().tab, 'p2');
-    const c = board({ active: 'p1', boardPlace: 1 });
+    const c = board({ active: 'p1', order: ['terminal', 'p1', 'board', 'p2'] });
     c.leaveTab('s', 'p1');
     assert.equal(c.now().tab, 'board');
   });
@@ -441,9 +359,9 @@ describe('a split with the terminal', () => {
 
   it('opens with a pane an agent puts beside the terminal, which stays selected', () => {
     const b = board({ mode: true });
-    b.handlePaneShowEvent({ sessionId: 's', paneId: 'p1', beside: 'terminal' });
+    b.agentShows('p1', { beside: 'terminal' });
     assert.deepEqual([b.now(), b.wantsTerminal()], [{ tab: 'terminal', shown: ['terminal', 'p1'] }, true]);
-    b.handlePaneShowEvent({ sessionId: 's', paneId: 'p2', beside: 'terminal' });
+    b.agentShows('p2', { beside: 'terminal' });
     assert.deepEqual(b.now(), { tab: 'terminal', shown: ['terminal', 'p2'] });
   });
 
@@ -461,29 +379,29 @@ describe('a split with the terminal', () => {
 
   it('goes from the terminal to a pane that an agent has put beside it', () => {
     const b = board({ mode: true, active: 'p2' });
-    b.handlePaneShowEvent({ sessionId: 's', paneId: 'p1', beside: 'terminal' });
+    b.agentShows('p1', { beside: 'terminal' });
     b.toggleTerminal();
     assert.deepEqual(b.now(), { tab: 'p1', shown: ['terminal', 'p1'] });
   });
 
   it('goes to the other side when the tab the user came from is closed', () => {
     const b = board({ mode: true, active: 'p2', pairs: [{ l: 'terminal', r: 'p1', f: 'l' }] });
-    b.panes = ['p1'];
+    b.setPanes(['p1']);
     b.toggleTerminal();
     assert.deepEqual(b.now(), { tab: 'p1', shown: ['terminal', 'p1'] });
   });
 
   it('moves a pane out of the terminal split, to another split or alone', () => {
     const b = board({ mode: true, pairs: [{ l: 'terminal', r: 'p1', f: 'l' }] });
-    b.handlePaneShowEvent({ sessionId: 's', paneId: 'p1', beside: 'p2' });
+    b.agentShows('p1', { beside: 'p2' });
     assert.deepEqual([b.now(), b.wantsTerminal()], [{ tab: 'p1', shown: ['p2', 'p1'] }, false]);
-    b.handlePaneShowEvent({ sessionId: 's', paneId: 'p1', alone: true });
+    b.agentShows('p1', { alone: true });
     assert.deepEqual([b.now(), b.items()], [{ tab: 'p1', shown: ['p1'] }, ['terminal', 'board', 'p1', 'p2']]);
   });
 
   it('starts no terminal for a pane beside one that does not run', () => {
     const b = board({ running: false });
-    b.handlePaneShowEvent({ sessionId: 's', paneId: 'p1', beside: 'terminal' });
+    b.agentShows('p1', { beside: 'terminal' });
     assert.deepEqual([b.now(), b.wantsTerminal()], [{ tab: 'p1', shown: ['p1'] }, false]);
   });
 
@@ -491,7 +409,7 @@ describe('a split with the terminal', () => {
     for (const tab of [true, false]) {
       const b = board({ tab, active: 'p1' });
       for (let i = 0; i < 2; i++) {
-        b.handlePaneShowEvent({ sessionId: 's', paneId: 'terminal' });
+        b.agentShows('terminal');
         assert.deepEqual([b.now().shown, b.wantsTerminal(), b.lastPaneId('s')], [['terminal'], true, 'p1']);
       }
       assert.deepEqual([...b.log], []);
@@ -501,13 +419,13 @@ describe('a split with the terminal', () => {
   it('puts the terminal beside a tab, takes it out again, and in Quake style shows it alone', () => {
     const b = board({ active: 'p1' });
     for (let i = 0; i < 2; i++) {
-      b.handlePaneShowEvent({ sessionId: 's', paneId: 'terminal', beside: 'p2' });
+      b.agentShows('terminal', { beside: 'p2' });
       assert.deepEqual(b.now().shown, ['terminal', 'p2']);
     }
-    b.handlePaneShowEvent({ sessionId: 's', paneId: 'terminal', alone: true });
+    b.agentShows('terminal', { alone: true });
     assert.deepEqual([b.now(), b.items()], [{ tab: 'terminal', shown: ['terminal'] }, ['terminal', 'board', 'p1', 'p2']]);
     const quake = board({ tab: false });
-    quake.handlePaneShowEvent({ sessionId: 's', paneId: 'terminal', beside: 'p2' });
+    quake.agentShows('terminal', { beside: 'p2' });
     assert.deepEqual(quake.now().shown, ['terminal']);
   });
 
@@ -516,15 +434,15 @@ describe('a split with the terminal', () => {
     const toasts = [];
     Object.assign(b, { sessionCardOf: () => ({ name: 'api' }), showToast: (text) => toasts.push(text) });
     b.handlePaneShowEvent({ sessionId: 'x', paneId: 'terminal' });
-    assert.deepEqual([toasts, [...b.modes]], [['The terminal of api is ready to view'], ['x']]);
+    assert.deepEqual([toasts, b.terminalShown.x], [['The terminal of api is ready to view'], true]);
   });
 
   it('in Quake style shows the pane alone beside the terminal, and splits it with a pane', () => {
     const b = board({ tab: false, mode: true });
-    b.handlePaneShowEvent({ sessionId: 's', paneId: 'p1', beside: 'terminal' });
+    b.agentShows('p1', { beside: 'terminal' });
     assert.deepEqual([b.now(), b.wantsTerminal()], [{ tab: 'p1', shown: ['p1'] }, false]);
-    b.modes.add('s');
-    b.handlePaneShowEvent({ sessionId: 's', paneId: 'p1', beside: 'p2' });
+    b.setTerminalMode('s', true);
+    b.agentShows('p1', { beside: 'p2' });
     assert.deepEqual([b.now(), b.wantsTerminal()], [{ tab: 'p1', shown: ['p2', 'p1'] }, false]);
   });
 
@@ -540,21 +458,20 @@ describe('a split with the terminal', () => {
   it('with no running terminal, its other side shows alone and starts nothing', () => {
     const b = board({ running: false, active: 'p1', pairs: [{ ...TB }] });
     b.selectPaneByNumber(1);
-    assert.deepEqual([b.now(), b.wantsTerminal(), b.items()], [{ tab: 'board', shown: ['board'] }, false, ['terminal', 'board', 'p1', 'p2']]);
+    assert.deepEqual([b.now(), b.wantsTerminal(), b.items()], [{ tab: 'board', shown: ['board'] }, false, ['terminal|board', 'p1', 'p2']]);
   });
 
   it('keeps the other side when the terminal ends', () => {
     const b = board({ mode: true, pairs: [{ l: 'p2', r: 'terminal', f: 'r' }] });
-    b.dropTerminalPair('s');
-    b.modes.clear();
+    b.runningTerminals.clear();
+    b.leaveTerminalSplit('s');
     assert.deepEqual(b.now(), { tab: 'p2', shown: ['p2'] });
   });
 
   it('ends in Quake style, on the side that was selected', () => {
     for (const f of ['l', 'r']) {
       const b = board({ mode: true, pairs: [{ ...TB, f }] });
-      b.dropTerminalPairs();
-      b.tab = false;
+      b.setTerminalTab(false);
       assert.deepEqual([b.wantsTerminal(), b.items()], [f === 'l', ['board', 'p1', 'p2']]);
     }
   });
