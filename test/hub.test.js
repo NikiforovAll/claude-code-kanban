@@ -236,6 +236,33 @@ describe('session.changed', () => {
   });
 });
 
+describe('session.changed after a rename', () => {
+  it('publishes the new name once and keeps the source', async () => {
+    const shim = await loadShim();
+    shim.receive(welcome([]));
+    const c = shim.context;
+    c.sessions = [{ id: 's1', project: 'C:/p', name: 'one' }];
+    c.currentSessionId = 's1';
+    const publish = () => {
+      vm.runInContext('publishSession()', c);
+      shim.endWait();
+    };
+    vm.runInContext("cliOpenedId = 's1'", c);
+    publish();
+    c.sessions = [{ id: 's1', project: 'C:/p', name: 'two' }];
+    publish();
+    publish();
+    const sent = shim.sent().filter((m) => m.topic === 'session.changed');
+    assert.deepEqual(
+      sent.map((m) => [m.payload.name, m.payload.source]),
+      [
+        ['one', 'cli'],
+        ['two', 'cli'],
+      ],
+    );
+  });
+});
+
 describe('voice.context', () => {
   it('publishes a permission or plan ask as the title, and no ask for a question', async () => {
     const shim = await loadShim();
@@ -282,6 +309,25 @@ describe('voice.context', () => {
       { title: null, rows: rows(false, '2 more need you') },
       { title: null, rows: rows(false, '1 more needs you') },
     ]);
+  });
+});
+
+describe('inbox.open', () => {
+  it('opens the inbox and leaves an open one open', async () => {
+    const shim = await loadShim();
+    const c = shim.context;
+    let open = false;
+    let toggles = 0;
+    Object.assign(c, {
+      isInboxOpen: () => open,
+      toggleInbox: () => {
+        toggles++;
+        open = !open;
+      },
+    });
+    shim.receive(welcome({}));
+    for (const id of ['1', '2']) shim.receive({ type: 'hub:action', id, action: 'inbox.open', params: {} });
+    assert.deepEqual([toggles, open], [1, true]);
   });
 });
 

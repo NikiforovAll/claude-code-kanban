@@ -15605,8 +15605,10 @@ function closeInbox({ refocus = true } = {}) {
   ibReturnFocus = null;
 }
 
+const isInboxOpen = () => document.getElementById('inbox-modal').classList.contains('visible');
+
 function toggleInbox() {
-  if (document.getElementById('inbox-modal').classList.contains('visible')) return closeInbox();
+  if (isInboxOpen()) return closeInbox();
   let returnFocus = focusOrigin();
   if (isSessionPickerOpen()) {
     returnFocus = spFromTerminal ? 'terminal' : null;
@@ -23932,6 +23934,9 @@ hub.handle('task.add', (p) => addTaskFromHub(p));
 hub.handle('session.approve', () => answerWaitingFromHub('allow'));
 hub.handle('session.deny', (p) => answerWaitingFromHub('deny', p.message));
 hub.handle('session.next', () => nextNeedsYou());
+hub.handle('inbox.open', () => {
+  if (!isInboxOpen()) toggleInbox();
+});
 hub.handle('task.live', (p) => liveTaskFromHub(p));
 // After pending session.live calls, so the hub's clear of words typed into the terminal lands there, not in the dialog.
 hub.handle('session.new', (p) => {
@@ -24193,6 +24198,8 @@ async function liveFromHub({ session, text, final, submit, cancel }) {
 // voice.context shares the timer; each publisher skips a payload it already sent.
 let publishTimer = 0;
 let publishedSessionId;
+let publishedSessionName;
+let publishedSource = 'user';
 let cliOpenedId = null;
 
 function schedulePublish() {
@@ -24224,22 +24231,25 @@ function publishAttention() {
 }
 
 function publishSession() {
-  if (currentSessionId === publishedSessionId) return;
   const s = currentSessionId ? sessions.find((x) => x.id === currentSessionId) : null;
   // A placeholder publishes once its real row replaces it.
   if (currentSessionId && (!s || s.placeholder)) return;
+  const name = s?.name || null;
+  const switched = currentSessionId !== publishedSessionId;
+  if (!switched && name === publishedSessionName) return;
+  if (switched) publishedSource = currentSessionId === cliOpenedId ? 'cli' : 'user';
   publishedSessionId = currentSessionId;
-  const source = currentSessionId === cliOpenedId ? 'cli' : 'user';
+  publishedSessionName = name;
   cliOpenedId = null;
   hub.publish(
     'session.changed',
     s && {
       sessionId: s.id,
       project: s.project,
-      name: s.name || null,
+      name,
       gitBranch: s.gitBranch || null,
       live: isSessionActive(s),
-      source,
+      source: publishedSource,
     },
   );
 }
