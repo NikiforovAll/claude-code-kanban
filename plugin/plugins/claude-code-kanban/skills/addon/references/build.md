@@ -73,7 +73,7 @@ for (const on of [true, false]) addEventListener(on ? 'focus' : 'blur', () => pa
 
 ## 5. Push updates
 
-When the content follows files, the server watches them (`fs.watch`) and pushes each change to the page over server-sent events (`text/event-stream`), and the page updates in place. A push costs nothing while nothing changes; the board unloads a page hidden for a minute.
+When the content follows files, the server watches them (`fs.watch`) and pushes each change to the page over server-sent events (`text/event-stream`), and the page updates in place. A push costs nothing while nothing changes; the board unloads a rail page hidden for a minute, but a hidden tab keeps running.
 
 ## 6. Write the addon.json
 
@@ -132,7 +132,7 @@ The agent reads the contract and an example file with `addon describe`, sends wi
 
 ## 8. Fit the dock
 
-The dock is 360 to 900 px wide and the full height of the terminal. Lay the page out in normal flow that wraps at 360 px, and let the body scroll.
+The dock is a narrow column beside the terminal, as tall as the terminal, and the user drags its width. A tab is as wide as the board. Lay the page out in normal flow that wraps to any width, and let the body scroll.
 
 ## 9. Verify the theme
 

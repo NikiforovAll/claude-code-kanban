@@ -391,7 +391,7 @@ async function fetchSessions(includeTasks = true, focusId = currentSessionId) {
       schedulePublish();
     }
     // A list too short to scroll gives no scroll event, so fill it until it can scroll.
-    if (sessionsHasMore) setTimeout(() => loadMoreIfNearEnd());
+    if (sessionsHasMore) setTimeout(() => sessionsList.scrollTop === 0 && loadMoreIfNearEnd());
 
     if (includeTasks && searchQuery) await loadSearchTasks();
   } catch (error) {
@@ -458,7 +458,19 @@ function loadMoreIfNearEnd(el = sessionsList, load = loadMoreSessions) {
   const { scrollTop, clientHeight, scrollHeight } = el;
   if (clientHeight > 0 && scrollTop + clientHeight >= scrollHeight - LOAD_MORE_MARGIN_PX) load();
 }
-sessionsList.addEventListener('scroll', () => loadMoreIfNearEnd(), { passive: true });
+// A session from outside the loaded page is the last row. More rows go in above it and would push it
+// out of view, so the scroll that reveals it loads none.
+let revealScrolled = false;
+sessionsList.addEventListener(
+  'scroll',
+  () => {
+    if (!revealScrolled) loadMoreIfNearEnd();
+    revealScrolled = false;
+  },
+  { passive: true },
+);
+// At the very end, a wheel turn gives no scroll event.
+sessionsList.addEventListener('wheel', (e) => e.deltaY > 0 && loadMoreIfNearEnd(), { passive: true });
 
 // Sessions by id, in the order given, ignoring every sidebar filter — that is what `include` means.
 async function fetchSessionsByIds(ids) {
@@ -4339,7 +4351,10 @@ function showSessionCard(id) {
     renderSessions();
   }
   const el = document.querySelector(`.session-item[data-session-id="${escSel(id)}"]`);
-  if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  if (!el) return;
+  const { scrollTop } = sessionsList;
+  el.scrollIntoView({ block: 'nearest' });
+  revealScrolled = sessionsList.scrollTop !== scrollTop;
 }
 
 // biome-ignore lint/correctness/noUnusedVariables: used in HTML
@@ -17126,7 +17141,6 @@ function syncPanes() {
     markPaneSide(el, side, el.dataset.key === focusKey);
     if (paneLineWanted.size && side !== undefined) applyPaneLine(el);
     restorePaneFrameScroll(el, side !== undefined && !term);
-    if (el.dataset.addon) timeAddonUnload(el, side !== undefined && !term);
   }
   const boardWasSplit = boardInSplit();
   markPaneSide(paneBoard, boardSide, !!boardSide && !pane && !besideTerminal);
@@ -17448,18 +17462,6 @@ async function loadAddonView(sid, pane, view) {
     if (failed) return;
   }
   mountPaneUrlFrame(pane, view).relay = { sid, id: pane.id };
-}
-
-// As on the dock, a page hidden for a minute unloads.
-function timeAddonUnload(view, shown) {
-  if (shown) {
-    clearTimeout(view.unloadTimer);
-    view.unloadTimer = null;
-  } else {
-    view.unloadTimer ||= setTimeout(() => {
-      if (paneFrames.get(view.dataset.key) === view) dropPaneView(view.dataset.key);
-    }, DOCK_UNLOAD_MS);
-  }
 }
 
 // One on screen loads again at once, a hidden one when it shows.
