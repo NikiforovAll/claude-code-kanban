@@ -23,7 +23,7 @@ This session id is `${CLAUDE_SESSION_ID}`. `--session` defaults to it through `$
 | `task` | `list` for a session, a project or the whole board |
 | `project` | `list` |
 | `dispatch` | `start`, `resume`, `list`, `end` — run `/claude-code-kanban:dispatch` instead |
-| `addon` | `show` or `hide` one, in the terminal's dock or its tab · to `add`, `list`, `move`, `set` or `rm` one, run `/claude-code-kanban:addon` instead |
+| `addon` | `show` or `hide` one, in the terminal's dock or its tab · to `add`, `list`, `move`, `set`, `describe`, `send` to, `read` or `rm` one, run `/claude-code-kanban:addon` instead |
 | `terminal` | `list` every terminal in cck, read-only |
 
 ## Run a command

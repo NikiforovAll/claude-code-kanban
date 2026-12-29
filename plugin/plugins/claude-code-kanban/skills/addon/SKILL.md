@@ -15,6 +15,10 @@ An add-on is a page from a server the user runs. It stays on the dock rail of th
 
 Before you build one, or when the user names one that `addon list` does not show, run `claude-code-kanban addon list --all`: it lists the add-ons of every session.
 
+## Send to an add-on
+
+When `addon list` prints "Takes data and requests" for an add-on, run `claude-code-kanban addon describe <id>`: it prints what `addon send` takes and an example file. Read the user's answers with `addon read <id>`.
+
 ## Build a new add-on
 
 When the page does not exist yet, follow [references/build.md](references/build.md), then register it as above.

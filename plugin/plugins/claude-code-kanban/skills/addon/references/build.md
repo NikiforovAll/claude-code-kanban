@@ -24,7 +24,7 @@ The server binds to `127.0.0.1` and sends its pages with no `X-Frame-Options` or
 
 ## 2. Read the context from the URL
 
-The URL is the page's only input from the board. The page reads the values the board filled in, such as `?cwd={cwd}`, from `location.search`, and passes them to its server on each request. One server serves the page of every session that starts it the same way, so each request carries its session or folder, and the server keeps no "current" one.
+Without a contract (step 7), the URL is the page's only input from the board. The page reads the values the board filled in, such as `?cwd={cwd}`, from `location.search`, and passes them to its server on each request. One server serves the page of every session that starts it the same way, so each request carries its session or folder, and the server keeps no "current" one.
 
 ## 3. Take the board's theme
 
@@ -75,11 +75,64 @@ for (const on of [true, false]) addEventListener(on ? 'focus' : 'blur', () => pa
 
 When the content follows files, the server watches them (`fs.watch`) and pushes each change to the page over server-sent events (`text/event-stream`), and the page updates in place. A push costs nothing while nothing changes; the board unloads a page hidden for a minute.
 
-## 6. Fit the dock
+## 6. Write the addon.json
+
+Put an `addon.json` in the folder. When an agent uses the add-on, give it an `agent` text: when to use the add-on, what to send, and what to do with the answers, or the skill that says so. It holds at most 600 characters and takes the URL's placeholders. `addon add` and `addon list` print it.
+
+```json
+{ "manifest": 1, "kind": "addon", "id": "review", "title": "Review", "url": "http://localhost:4100/?session={sessionId}", "run": "node server.js",
+  "agent": "Send each finding as one `finding`. When the user has answered, fix the accepted ones." }
+```
+
+## 7. Talk to the session
+
+Skip this when the page only shows things. An add-on talks to a session through a contract: the agent sends data and requests, the user answers on the page, and the board checks both, stores them for each session and delivers the answers. Your server needs no files, no watcher and no route for it. Add a `contract` to the `addon.json`:
+
+```json
+"contract": {
+  "version": 1,
+  "data": { "type": "object" },
+  "inputs": {
+    "finding": { "description": "One finding of the reviewer", "actions": ["decide"], "schema": { "type": "object", "required": ["title"], "properties": { "title": { "type": "string" } } } },
+    "question": { "description": "A question for the user", "actions": ["reply"], "schema": { "type": "object", "required": ["text"], "properties": { "text": { "type": "string" } } } }
+  },
+  "actions": {
+    "decide": { "description": "Fix or skip", "schema": { "type": "object", "required": ["choice"], "properties": { "choice": { "enum": ["fix", "skip"] } } } },
+    "reply": { "description": "The user's reply", "schema": { "type": "object", "required": ["text"], "properties": { "text": { "type": "string" } } } },
+    "close": { "description": "The user is done" }
+  }
+}
+```
+
+- `data` is the JSON Schema (draft-07) of what the page shows all the time. Leave it out when there is none.
+- `inputs` are the kinds of request the agent can send, each with its own schema. Its `actions` are what the user can answer with. Leave `inputs` out when the agent asks nothing.
+- `actions` are what the page can send. One that an input lists always answers a request, and one that no input lists never does. An action with no `schema` takes no data.
+- At most 20 inputs and 20 actions, each with a `description` of at most 200 characters.
+- Not allowed in a schema: `pattern`, `patternProperties`, `format`, and a `$ref` that does not start with `#`. The contract holds at most 8 KB. After a change, run `addon add --manifest` again.
+
+Copy `scripts/cck-addon.js` of this skill into the add-on, load it with a `<script>`, and use it:
+
+```js
+const addon = CckAddon.connect();
+addon.onState(({ sessionId, record }) => render(sessionId, record));
+addon.onAvailable((yes) => showOffline(!yes)); // false outside the board, or with no contract
+button.onclick = async () => {
+  const r = await addon.push([{ action: 'decide', request: 'r1', data: { choice: 'fix' } }]);
+  showStatus(r.ok ? (r.delivered ? 'Sent' : 'Saved, not delivered') : r.errors.map((e) => `${e.at} ${e.message}`).join('\n'));
+};
+```
+
+- `record` is `{ rev, data, requests: { <id>: { state, input, data, push?, response? } }, pushes }`. A request's state is `open`, `answered` or `withdrawn`. Draw the page from it each time, and pick how to draw a request by its `input`.
+- A page on the rail can stay when the user goes to another session. The next state then has another `sessionId`, so key what the user typed by it.
+- Call `push` from the click handler, with all answers in one call. With `delivered: false`, offer a button that calls `addon.deliver(r.push)`.
+
+The agent reads the contract and an example file with `addon describe`, sends with `addon send`, and reads the record with `addon read`. The user's answers arrive as a prompt that names a file.
+
+## 8. Fit the dock
 
 The dock is 360 to 900 px wide and the full height of the terminal. Lay the page out in normal flow that wraps at 360 px, and let the body scroll.
 
-## 7. Verify the theme
+## 9. Verify the theme
 
 Run the static check, `scripts/theme-check.mjs` in this skill's base directory, on the page, and fix every error before you register it:
 
@@ -91,9 +144,9 @@ It fails on a literal color (hex, `rgb()`, `hsl()`, `oklch()`, a named color) in
 
 A pass does not prove the page follows the theme. The check reads one file, so it does not see colors built at runtime (`'#' + hex`, colors from the server), linked stylesheets, library CSS, canvas or images. Keep those on tokens too, and when the page has any of them, open it on the rail and switch the board between light and dark.
 
-## 8. Run and register
+## 10. Run and register
 
 1. Start the server where the user can see and stop it, such as a tmux window, or ask the user to start it.
 2. Check that it answers 200: `curl -s -o /dev/null -w '%{http_code}' http://localhost:4100/`.
-3. Register it with `claude-code-kanban addon add "<url>" --title <t> --run "<start command>" --cwd <server folder>`, so the board starts the server when the add-on opens, also after a restart. Add `--global` when the user asked for every session. The server reads its port from `PORT`. It also gets `CCK_URL`, the board's address for the CLI, and `CCK_ADDON_ID`, but not the board's terminal token.
+3. Register it with `claude-code-kanban addon add "<url>" --title <t> --run "<start command>" --cwd <server folder>`, so the board starts the server when the add-on opens, also after a restart. With an `addon.json`, use `claude-code-kanban addon add --manifest <folder>` instead. Add `--global` when the user asked for every session. The server reads its port from `PORT`. It also gets `CCK_URL`, the board's address for the CLI, and `CCK_ADDON_ID`, but not the board's terminal token.
 4. Stop the server you started in step 1, so the board's run owns the port, then tell the user it is on the rail.
