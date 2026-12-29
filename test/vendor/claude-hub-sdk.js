@@ -1,4 +1,4 @@
-// claude-hub-sdk 1.12.0 (sha256 6fb679e4d801). Copied by npm run sdk:sync in claude-code-hub. Do not edit.
+// claude-hub-sdk 1.14.0 (sha256 0c3c78a7ad72). Copied by npm run sdk:sync in claude-code-hub. Do not edit.
 // Claude Code Hub SDK: the one rule that names a key press, shared by the hub page, client.js and
 // stub.js. The hub serves it to its page as /sdk/keys.js; mount() and sdk:sync put it in front of
 // client.js and stub.js, so an app still loads one file.
@@ -224,6 +224,161 @@ var ClaudeHubModKit = (() => {
 
 if (typeof module === 'object' && module.exports) module.exports = ClaudeHubModKit;
 
+// Claude Code Hub SDK: the hub's Animations setting for a page. A page cannot override
+// prefers-reduced-motion, so this changes the media queries that name it, in the page's style sheets
+// and in matchMedia. Shared by client.js and the hub page, which loads it as /sdk/motion.js.
+// var, not const: each loads it as a classic script.
+var ClaudeHubMotionKit = (() => {
+  'use strict';
+
+  const NAMED = /prefers-reduced-motion/i;
+  const FEATURE = /\(\s*prefers-reduced-motion\s*(?::\s*(reduce|no-preference)\s*)?\)/gi;
+  // The same on every screen and at every size: a hidden frame is 0px wide, so a width would not do.
+  const ALWAYS = '(min-color: 0)';
+  const NEVER = '(min-color: 1000)';
+
+  const cleanChoice = (v) => (v === 'on' || v === 'off' ? v : 'system');
+
+  function rewrite(query, choice) {
+    if (choice === 'system') return query;
+    return query.replace(FEATURE, (_, value) =>
+      (value?.toLowerCase() === 'no-preference') === (choice === 'on') ? ALWAYS : NEVER,
+    );
+  }
+
+  function createMotion(win) {
+    const doc = win.document;
+    const nativeMatch = win.matchMedia?.bind(win);
+    let choice = 'system';
+    // Weak, so a sheet that the page drops can go.
+    const originals = new WeakMap();
+    let done = new WeakSet();
+    // One function per query that has a listener. As in the browser, a listener keeps its query alive.
+    const listening = new Set();
+
+    function motionQuery(system) {
+      const query = new win.EventTarget();
+      const listen = query.addEventListener.bind(query);
+      let inner = system;
+      let innerChoice = 'system';
+      let last = null;
+      let onchange = null;
+
+      function current() {
+        if (innerChoice !== choice) {
+          inner.removeEventListener('change', check);
+          inner = choice === 'system' ? system : nativeMatch(rewrite(system.media, choice));
+          innerChoice = choice;
+          if (listening.has(check)) inner.addEventListener('change', check);
+        }
+        return inner;
+      }
+
+      function check() {
+        const { matches } = current();
+        if (matches === last) return;
+        last = matches;
+        query.dispatchEvent(new win.MediaQueryListEvent('change', { matches, media: system.media }));
+      }
+
+      function addEventListener(...args) {
+        listen(...args);
+        if (listening.has(check)) return;
+        last = current().matches;
+        listening.add(check);
+        inner.addEventListener('change', check);
+      }
+
+      return Object.defineProperties(query, {
+        media: { get: () => system.media },
+        matches: { get: () => current().matches },
+        onchange: {
+          get: () => onchange,
+          set(fn) {
+            onchange = typeof fn === 'function' ? fn : null;
+            if (onchange) addEventListener('change', relay);
+            else query.removeEventListener('change', relay);
+          },
+        },
+        addEventListener: { value: addEventListener },
+        addListener: { value: (fn) => addEventListener('change', fn) },
+        removeListener: { value: (fn) => query.removeEventListener('change', fn) },
+      });
+
+      function relay(e) {
+        onchange.call(query, e);
+      }
+    }
+
+    if (nativeMatch) {
+      win.matchMedia = function matchMedia(...args) {
+        const system = nativeMatch(...args);
+        return NAMED.test(system.media) ? motionQuery(system) : system;
+      };
+    }
+
+    function editList(list) {
+      const original = originals.get(list) ?? list.mediaText;
+      if (!NAMED.test(original)) return;
+      originals.set(list, original);
+      const text = rewrite(original, choice);
+      if (list.mediaText !== text) list.mediaText = text;
+    }
+
+    // False when an @import in the rules has not arrived yet.
+    function editRules(rules) {
+      let complete = true;
+      for (const rule of rules) {
+        if (rule.media) editList(rule.media);
+        if (rule.styleSheet) complete = editSheet(rule.styleSheet) && complete;
+        else if (rule.styleSheet === null) complete = false;
+        else if (rule.cssRules?.length) complete = editRules(rule.cssRules) && complete;
+      }
+      return complete;
+    }
+
+    function editSheet(sheet) {
+      if (sheet.media) editList(sheet.media);
+      let rules;
+      try {
+        rules = sheet.cssRules;
+      } catch (_) {
+        return true; // another origin's sheet
+      }
+      const complete = editRules(rules);
+      if (complete) done.add(sheet);
+      return complete;
+    }
+
+    // A <link> or <style> that arrives after the pass. Load events do not bubble, but they can be captured.
+    // At page load they also come for the sheets that the pass has done.
+    function onLoad(e) {
+      const { sheet } = e.target;
+      if (sheet && !done.has(sheet)) editSheet(sheet);
+    }
+
+    function set(value) {
+      const next = cleanChoice(value);
+      if (next === choice) return;
+      if (choice === 'system') doc.addEventListener('load', onLoad, true);
+      if (next === 'system') doc.removeEventListener('load', onLoad, true);
+      choice = next;
+      done = new WeakSet();
+      for (const sheet of [...(doc.styleSheets ?? []), ...(doc.adoptedStyleSheets ?? [])]) editSheet(sheet);
+      for (const check of listening) check();
+    }
+
+    return {
+      set,
+      systemReduces: () => !!nativeMatch?.('(prefers-reduced-motion: reduce)').matches,
+    };
+  }
+
+  return { createMotion, cleanChoice, rewrite };
+})();
+
+if (typeof module === 'object' && module.exports) module.exports = ClaudeHubMotionKit;
+
 // Claude Code Hub SDK: the app side of the hub protocol v1.
 // A classic script. Load it as the first element in <body>, with no defer or async,
 // so the cached theme is on the page before the first paint (protocol section 6, rule 3).
@@ -241,6 +396,8 @@ if (typeof module === 'object' && module.exports) module.exports = ClaudeHubModK
   // keys.js comes first in the served file. Required as a module, client.js loads it itself.
   const { comboOf, keyParts, keySigs } = typeof ClaudeHubKeys === 'object' ? ClaudeHubKeys : require('./keys');
   const { createMods } = typeof ClaudeHubModKit === 'object' ? ClaudeHubModKit : require('./mods');
+  const { createMotion, cleanChoice } =
+    typeof ClaudeHubMotionKit === 'object' ? ClaudeHubMotionKit : require('./motion');
 
   function isVars(v) {
     return (
@@ -271,6 +428,9 @@ if (typeof module === 'object' && module.exports) module.exports = ClaudeHubModK
   // The page's light or dark, for mod CSS: [data-hub-mode="light"]. Cached so it is set before the hub answers.
   const MODE_KEY = 'claude-hub:mode';
 
+  // Holds {origin, choice} for the hub's Animations setting when it is on or off, as VARS_KEY does for the vars.
+  const MOTION_KEY = 'claude-hub:animations';
+
   function createClaudeHub(win) {
     const doc = win.document;
     const framed = win.top !== win;
@@ -278,6 +438,8 @@ if (typeof module === 'object' && module.exports) module.exports = ClaudeHubModK
     let hub = null;
     const mods = createMods(win);
     const { mod } = mods;
+    // Only a page in a frame can have a hub, so any other keeps the browser's own matchMedia.
+    const motion = framed ? createMotion(win) : null;
 
     function setMode(mode) {
       if (mode !== 'light' && mode !== 'dark') return;
@@ -298,19 +460,29 @@ if (typeof module === 'object' && module.exports) module.exports = ClaudeHubModK
 
     function adoptVars(vars, from) {
       if (!setVars(vars) && vars) return;
-      try {
-        if (vars) win.localStorage.setItem(VARS_KEY, JSON.stringify({ origin: from, vars }));
-        else win.localStorage.removeItem(VARS_KEY);
-      } catch (_) {}
+      writeCache(VARS_KEY, vars && { origin: from, vars });
     }
 
-    function readCache() {
+    function readCache(key) {
       try {
-        const c = JSON.parse(win.localStorage.getItem(VARS_KEY));
-        return c && isVars(c.vars) ? c : null;
+        return JSON.parse(win.localStorage.getItem(key));
       } catch (_) {
         return null;
       }
+    }
+
+    function writeCache(key, entry) {
+      try {
+        if (entry) win.localStorage.setItem(key, JSON.stringify(entry));
+        else win.localStorage.removeItem(key);
+      } catch (_) {}
+    }
+
+    // A hub older than the setting sends none: the page then follows the system.
+    function adoptMotion(value, from) {
+      const choice = cleanChoice(value);
+      motion?.set(choice);
+      writeCache(MOTION_KEY, choice === 'system' ? null : { origin: from, choice });
     }
 
     // The hub is the top window, also for a page framed inside another app's page, such as a cck
@@ -320,14 +492,16 @@ if (typeof module === 'object' && module.exports) module.exports = ClaudeHubModK
     const hubOnTop = (o) => topOrigin === undefined || topOrigin === o;
 
     if (framed) {
-      const cache = readCache();
-      if (cache && hubOnTop(cache.origin)) setVars(cache.vars);
+      const cache = readCache(VARS_KEY);
+      if (isVars(cache?.vars) && hubOnTop(cache.origin)) setVars(cache.vars);
+      const cachedMotion = readCache(MOTION_KEY);
+      if (cachedMotion && hubOnTop(cachedMotion.origin)) motion.set(cachedMotion.choice);
       try {
         setMode(win.localStorage.getItem(MODE_KEY));
       } catch (_) {}
     }
 
-    function connect({ standalone = {} } = {}) {
+    function connect({ standalone = {}, plainHostKeys = [] } = {}) {
       if (hub) return hub;
       const topics = new Map();
       const activeFns = new Set();
@@ -441,6 +615,7 @@ if (typeof module === 'object' && module.exports) module.exports = ClaudeHubModK
         };
         forward = strings(m.forward);
         appOrigins = strings(m.origins);
+        adoptMotion(m.animations, origin);
         setSettings(m.settings);
         setStatus('live');
         if (welcome.themes.length) for (const fn of themesFns) fn(pickerThemes());
@@ -480,6 +655,9 @@ if (typeof module === 'object' && module.exports) module.exports = ClaudeHubModK
           case 'hub:settings':
             if (welcome) setSettings(m.settings);
             return;
+          case 'hub:animations':
+            if (welcome) adoptMotion(m.animations, origin);
+            return;
           case 'hub:keys':
             if (!welcome) return;
             welcome.keys = comboMap(m.keys);
@@ -501,7 +679,11 @@ if (typeof module === 'object' && module.exports) module.exports = ClaudeHubModK
         const m = e.data;
         if (!framed || e.source !== win.parent || win.parent === win.top) return;
         if (m?.type !== 'hub:hostKeys' || !Array.isArray(m.keys)) return;
-        if (!hostKeys) win.parent.postMessage({ type: 'hub:hostReady' }, e.origin);
+        if (!hostKeys)
+          win.parent.postMessage(
+            { type: 'hub:hostReady', ...(plainHostKeys.length && { plainKeys: plainHostKeys }) },
+            e.origin,
+          );
         hostOrigin = e.origin;
         hostKeys = new Set(m.keys.map((k) => keySigs(k)[0]));
       }
@@ -600,6 +782,7 @@ if (typeof module === 'object' && module.exports) module.exports = ClaudeHubModK
           } catch (_) {}
           if (!origin) {
             setVars(null);
+            motion?.set('system');
             setStatus('standalone');
           }
         });
@@ -613,6 +796,7 @@ if (typeof module === 'object' && module.exports) module.exports = ClaudeHubModK
         win.setTimeout(() => {
           if (welcome) return;
           adoptVars(null);
+          adoptMotion('system');
           setStatus('unanswered');
         }, WELCOME_WAIT_MS);
       });
