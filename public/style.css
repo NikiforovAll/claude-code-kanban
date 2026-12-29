@@ -348,9 +348,29 @@ body::before {
 
 .sidebar.collapsed:not(.peek) .new-session-pill {
   order: 1;
-  width: 28px;
+  width: 22px;
+  height: 22px;
   margin-left: 0;
-  padding: 4px 0;
+  padding: 0;
+  font-size: 0;
+  border-color: color-mix(in srgb, var(--accent-text) 40%, transparent);
+  border-radius: 6px;
+}
+
+.sidebar.collapsed:not(.peek) .new-session-pill:hover,
+.sidebar.collapsed:not(.peek) .new-session-pill:focus-visible {
+  border-color: var(--accent);
+}
+
+.sidebar.collapsed:not(.peek) .new-session-pill::before {
+  content: '';
+  display: block;
+  width: 8px;
+  height: 8px;
+  margin: auto;
+  background:
+    linear-gradient(currentColor, currentColor) center / 100% 1.5px no-repeat,
+    linear-gradient(currentColor, currentColor) center / 1.5px 100% no-repeat;
 }
 
 .sidebar:not(.collapsed) .sidebar-strip-btn,
