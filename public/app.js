@@ -157,6 +157,7 @@ let runningTerminals = new Set();
 let trustWaiting = new Set();
 // What a program in an embedded terminal says it is doing (OSC 7501), by session id. It wins over the hook and transcript signals.
 let reportedStatus = new Map();
+let reportsLoaded = false;
 let cardStatus = true;
 let contextCompact = false;
 let selectedSessionIdx = -1;
@@ -22815,6 +22816,8 @@ async function loadTerminals() {
   noteRunningTerminals(list.map((t) => t.id));
   setTrustWaiting(list.filter((t) => t.awaitingTrust).map((t) => t.id));
   reportedStatus = new Map(list.filter((t) => t.programStatus).map((t) => [t.id, t.programStatus]));
+  reportsLoaded = true;
+  schedulePublish();
   markOpenSessionRead();
   hintSilentStatus(list.filter((t) => t.statusSilent).map((t) => t.id));
   rememberTerminalIds(list);
@@ -22853,6 +22856,7 @@ function noteRunningTerminals(ids) {
 function setRunningTerminals(ids, awaitingTrust = [], programStatus = {}) {
   noteRunningTerminals(ids);
   reportedStatus = new Map(Object.entries(programStatus));
+  reportsLoaded = true;
   markOpenSessionRead();
   setTrustWaiting(awaitingTrust);
   forgetEndedTerminals();
@@ -24261,11 +24265,13 @@ function schedulePublish() {
 }
 
 // attention.changed lists the sessions whose terminal reports blocked, for the hub's title,
-// taskbar badge and toast. Only the id, name and kind cross: the program's msg stays on the board.
-let publishedAttention = '[]';
+// taskbar badge, toast and notification. Only the id, name and kind cross: the program's msg stays on
+// the board. The hub takes the first payload as what already waited, so an empty one goes out too.
+let publishedAttention = null;
 const ATTENTION_MAX = 20;
 
 function publishAttention() {
+  if (!reportsLoaded) return;
   const blocked = [];
   for (const [id, r] of reportedStatus) {
     if (!reportedBlocked(id)) continue;
