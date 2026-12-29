@@ -6264,6 +6264,8 @@ const SG_GROUPS_LABEL = `.sg-section-toggle[data-group-path="${SECTION_GROUPS}"]
 const SG_ADD_HTML = '<span class="sg-section-add" role="button" title="New group">+</span>';
 const SG_NEW_ROW_HTML =
   '<div class="sg-new-row" role="button" title="Groups hold sessions, projects and other groups"><span class="sg-new-row-idle">+ New group</span><span class="sg-new-row-drop">Drop here to start a group</span></div>';
+const GROUP_SVG =
+  '<svg class="sg-project-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><title>Group</title><path d="M12 2 2 7l10 5 10-5z"/><path d="m2 12 10 5 10-5"/><path d="m2 17 10 5 10-5"/></svg>';
 const SUBGROUP_SVG =
   '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>';
 
@@ -6315,6 +6317,7 @@ function sgHeaderHtml(group, countHtml) {
   return `
         <div ${attrs} data-group-path="${escapeHtml(sgKey(group.id))}">
           ${groupChevronSvg()}
+          ${GROUP_SVG}
           ${nameHtml}
           ${actions}
           ${countHtml}
