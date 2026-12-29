@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createAddonStore, MAX_ADDONS } = require('../lib/addons');
+const { createAddonStore, MAX_ADDONS, MAX_SESSIONS } = require('../lib/addons');
 const { GRACE_MS, DAY_MS } = require('../lib/retention');
 
 function memoryStore() {
@@ -28,7 +28,7 @@ describe('add-on store', () => {
     const g = addons.add('global', { url: 'http://localhost:4200/{sessionId}' });
     assert.deepEqual(s, {
       added: true,
-      addon: { id: 'a1', url: 'http://localhost:4100/?cwd={cwd}', title: 'Changes', icon: '±', params: {}, addedAt: clock.t },
+      addon: { id: 'a1', url: 'http://localhost:4100/?cwd={cwd}', title: 'Changes', icon: '±', params: {}, place: 'rail', addedAt: clock.t },
     });
     assert.equal(g.addon.id, 'a2');
     assert.equal(g.addon.title, 'localhost:4200');
@@ -106,6 +106,55 @@ describe('add-on store', () => {
     assert.equal(addons.list('s1').global.length, 1);
   });
 
+  it('moves an add-on and keeps the rest of its entry', () => {
+    const { open } = memoryStore();
+    let writes = 0;
+    const addons = open(() => writes++);
+    const g = addons.add('global', { url: 'http://localhost:1/{q}', params: { q: 'a' }, run: 'node a.js', cwd: process.cwd() }).addon;
+    const s = addons.add('s1', { url: 'http://localhost:2/' }).addon;
+    addons.setParams('s1', g.id, { q: 'b' });
+    writes = 0;
+    assert.deepEqual(addons.move(null, g.id, 'pane'), { addon: { ...g, place: 'pane' }, scope: 'global' });
+    assert.deepEqual(addons.move('s1', s.id, 'pane'), { addon: { ...s, place: 'pane' }, scope: 's1' });
+    addons.move('s1', s.id, 'pane');
+    assert.equal(writes, 2);
+    assert.equal(addons.move('s2', s.id, 'rail'), null);
+    assert.throws(() => addons.move('s1', s.id, 'tab'), code('bad_place'));
+    const { global, session, params } = open().list('s1');
+    assert.deepEqual([global[0].place, session[0].place, params], ['pane', 'pane', { [g.id]: { q: 'b' } }]);
+  });
+
+  it('keeps the place on a repeat add, unless the add names one', () => {
+    const addons = memoryStore().open();
+    const url = 'http://localhost:1/';
+    assert.equal(addons.add('s1', { url, place: 'pane' }).addon.place, 'pane');
+    assert.equal(addons.add('s1', { url, title: 'New' }).addon.place, 'pane');
+    addons.add('global', { url, key: 'k', place: 'pane' });
+    assert.equal(addons.add('global', { url: 'http://localhost:2/', key: 'k' }).addon.place, 'pane');
+    assert.equal(addons.add('global', { url: 'http://localhost:2/', key: 'k', place: 'rail' }).addon.place, 'rail');
+    assert.throws(() => addons.add('s1', { url, place: 'dock' }), code('bad_place'));
+  });
+
+  it('keeps a session that has an add-on past the age limit, up to the cap', () => {
+    const { open, clock } = memoryStore();
+    const addons = open();
+    const known = new Set(['kept', 'bare']);
+    const { id } = addons.add('global', { url: 'http://localhost:1/{q}', params: { q: 'a' } }).addon;
+    addons.add('kept', { url: 'http://localhost:2/' });
+    addons.setParams('bare', id, { q: 'b' });
+    clock.t += 90 * DAY_MS;
+    assert.equal(addons.prune({ known, maxAgeMs: 30 * DAY_MS }), 1);
+    assert.equal(addons.list('kept').session.length, 1);
+    for (let i = 0; i < MAX_SESSIONS; i++) {
+      clock.t++;
+      known.add(`s${i}`);
+      addons.add(`s${i}`, { url: 'http://localhost:2/' });
+    }
+    assert.equal(addons.prune({ known, maxAgeMs: 30 * DAY_MS }), 1);
+    assert.equal(addons.list('kept').session.length, 0);
+    assert.equal(addons.list('s0').session.length, 1);
+  });
+
   it('reads a change another process wrote, and keeps ids rising past the ones on disk', () => {
     const { open } = memoryStore();
     const a = open();
@@ -173,7 +222,7 @@ describe('add-on store', () => {
     assert.deepEqual(adopted, {
       added: false,
       updated: true,
-      addon: { id: old.addon.id, key: 'git-changes', url: 'http://localhost:4117/?cwd={cwd}', title: 'Changes', icon: '±', run: 'node server.js', cwd, params: {}, addedAt: clock.t },
+      addon: { id: old.addon.id, key: 'git-changes', url: 'http://localhost:4117/?cwd={cwd}', title: 'Changes', icon: '±', run: 'node server.js', cwd, params: {}, place: 'rail', addedAt: clock.t },
     });
     let writes = 0;
     const watched = open(() => writes++);

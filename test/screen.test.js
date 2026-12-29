@@ -172,6 +172,8 @@ Tabs:
   it('keeps a title on one line and drops the query of a URL', () => {
     const out = print({ panes: [{ id: 'p3', kind: 'url', title: 'a\nTabs:', target: 'https://x.test/a?token=s#h' }] });
     assert.ok(out.includes('p3 "a Tabs:"  https://x.test/a\n'));
+    const addon = { id: 'p3', kind: 'add-on', title: 'Changes', target: 'http://localhost:4117/?cwd=C%3A' };
+    assert.ok(print({ panes: [addon] }).includes('p3 "Changes" (add-on)  http://localhost:4117/\n'));
     assert.ok(!out.includes('token'));
   });
 

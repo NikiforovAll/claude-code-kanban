@@ -24,7 +24,7 @@ The server binds to `127.0.0.1` and sends its pages with no `X-Frame-Options` or
 
 ## 2. Read the context from the URL
 
-The URL is the page's only input from the board. The page reads the values the board filled in, such as `?cwd={cwd}`, from `location.search`, and passes them to its server on each request.
+The URL is the page's only input from the board. The page reads the values the board filled in, such as `?cwd={cwd}`, from `location.search`, and passes them to its server on each request. One server serves the page of every session that starts it the same way, so each request carries its session or folder, and the server keeps no "current" one.
 
 ## 3. Take the board's theme
 
@@ -48,7 +48,7 @@ addEventListener('message', (e) => {
 
 ## 4. Hand back the board's keys and focus
 
-While the page has focus, it gets every key press, so the board's keys (Alt+Enter to expand, Alt+W, Alt+↑/↓, the terminal and hub keys) stop working, and the board cannot tell that the dock has focus. Put this script in the page, as it is. The board sends the presses it wants (`hub:hostKeys`), the script hands only those back, and it reports focus so the dock lights up:
+While the page has focus, it gets every key press, so the board's keys (Alt+Enter to expand, Alt+W, Alt+↑/↓, the terminal and hub keys) stop working, and the board cannot tell that the dock has focus. Put this script in the page, as it is. The board sends the presses it wants (`hub:hostKeys`), the script hands only those back, and it reports focus so the dock lights up. The `hub:hostReady` line tells the board that its keys come back, so a tab can give the page the keyboard:
 
 ```js
 let boardKeys = new Set();
@@ -61,6 +61,7 @@ addEventListener('message', (e) => {
   if (e.source !== parent || e.data?.type !== 'hub:hostKeys') return;
   board = e.origin;
   boardKeys = new Set(e.data.keys.map((k) => sigs(k).find(Boolean)));
+  parent.postMessage({ type: 'hub:hostReady' }, board);
 });
 addEventListener('keydown', (e) => {
   if (!board || !sigs(e).some((s) => boardKeys.has(s))) return;

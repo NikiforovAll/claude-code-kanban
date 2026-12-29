@@ -5584,6 +5584,13 @@ body.show-resizing iframe {
   height: 13px;
 }
 
+.pane-tab .addon-glyph {
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  line-height: 1;
+}
+
 /* A short name takes only the width it needs. */
 @supports (width: calc-size(auto, size)) {
   .pane-tab {

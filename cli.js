@@ -151,10 +151,10 @@ const COMMANDS = {
         run: runPaneAddCli,
       },
       show: {
-        summary: 'Switch the board to a pane the session has, to its terminal, or back to the board',
+        summary: 'Switch the board to a pane or an add-on tab the session has, to its terminal, or back to the board',
         usage: 'claude-code-kanban pane show <pane|board|terminal> [--beside <tab> | --alone] [--session <id>]',
         flags: {
-          '<pane|board|terminal>': 'Its id, title or file name, as `pane list` prints them, `board`, or `terminal`: the session\'s running terminal, in both Terminal styles',
+          '<pane|board|terminal>': 'Its id, title or file name, as `pane list` prints them (an add-on tab too), `board`, or `terminal`: the session\'s running terminal, in both Terminal styles',
           '--beside <tab>': 'Split the view with <tab>: `terminal`, `board` or another pane. A tab that is in a split moves to the new one',
           '--alone': 'End the split the tab is in and show only that tab',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
@@ -172,6 +172,7 @@ const COMMANDS = {
           [SESSION_FLAG]: SESSION_FLAG_HELP,
         },
         examples: ['claude-code-kanban pane rename p3 "Release plan"'],
+        notes: 'An add-on tab keeps the add-on\'s title.',
         run: runPaneRenameCli,
       },
       rm: {
@@ -181,27 +182,27 @@ const COMMANDS = {
           '<pane>': 'Its id, title or file name, as `pane list` prints them',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
         },
-        notes: 'Removing a shell pane ends its shell and what runs in it.',
+        notes: 'Removing a shell pane ends its shell and what runs in it. It refuses an add-on tab: `addon rm` removes that.',
         examples: ['claude-code-kanban pane rm p3', 'claude-code-kanban pane rm notes.md'],
         run: runPaneRmCli,
       },
       list: {
-        summary: 'List the panes of a session, in tab order',
+        summary: 'List the add-on tabs of a session, then its panes in tab order',
         usage: 'claude-code-kanban pane list [--session <id>] [--json]',
         flags: {
           [SESSION_FLAG]: SESSION_FLAG_HELP,
-          '--json': 'Output JSON ({rev, panes: [{id, kind, target, title, addedAt}], updatedAt})',
+          '--json': 'Output JSON ({rev, panes: [{id, kind, target, title, addedAt}], updatedAt, addons: [{id, kind, title, target}]})',
         },
         run: runPaneListCli,
       },
     },
   },
   addon: {
-    summary: 'Put web pages on the dock rail beside the embedded terminal, for this session or every session',
+    summary: 'Put web pages on the dock rail beside the embedded terminal, or in a tab that stays, for this session or every session',
     verbs: {
       add: {
-        summary: 'Add a URL to the dock rail; the user opens it from the rail',
-        usage: 'claude-code-kanban addon add <url> | --manifest <dir> [--title <text>] [--icon <glyph>] [--param <k=v> ...] [--run <cmd> [--cwd <dir>]] [--global [--offline]] [--session <id>] [--json]',
+        summary: 'Add a URL to the dock rail, or as a tab with --place pane; the user opens it from there',
+        usage: 'claude-code-kanban addon add <url> | --manifest <dir> [--title <text>] [--icon <glyph>] [--param <k=v> ...] [--run <cmd> [--cwd <dir>]] [--place rail|pane] [--global [--offline]] [--session <id>] [--json]',
         flags: {
           '<url>': 'An http(s) URL. {sessionId}, {cwd} and {project} are filled for each session, {<name>} from --param',
           '--manifest <dir>': 'Add the add-on in <dir> from its addon.json (url, title, icon, run), run in <dir>. Its id names the entry, so a repeat add updates it',
@@ -209,8 +210,9 @@ const COMMANDS = {
           '--title <text>': 'Rail and header title (default: the host)',
           '--icon <glyph>': 'One or two characters on the rail button (default: the first letter of the title)',
           '--param <k=v>': 'A value for {k} in the URL; repeat for each. `addon set` changes it for one session',
-          '--global': 'Show it on the rail of every session. Use only when the user asks for every session',
-          '--run <cmd>': 'The command that starts the page\'s server. The board runs it when the rail opens the page and its localhost port does not answer, with PORT, CCK_URL and CCK_ADDON_ID set',
+          '--place <rail|pane>': '`rail` (default): a button beside the terminal. `pane`: a tab in the session\'s tab row, only when the user asks for a tab. A repeat add without it keeps the place',
+          '--global': 'Show it in every session. Use only when the user asks for every session',
+          '--run <cmd>': 'The command that starts the page\'s server. The board runs it when the page opens and its localhost port does not answer, with PORT, CCK_URL and CCK_ADDON_ID set',
           '--cwd <dir>': 'Absolute folder to run --run in (default: the board\'s folder)',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
           '--json': 'Output JSON (the add-on entry)',
@@ -226,7 +228,7 @@ const COMMANDS = {
         run: runAddonAddCli,
       },
       list: {
-        summary: 'List the add-ons on a session\'s rail: the global ones, then the session\'s',
+        summary: 'List a session\'s add-ons and their place: the global ones, then the session\'s',
         usage: 'claude-code-kanban addon list [--session <id>] [--json]',
         flags: {
           [SESSION_FLAG]: SESSION_FLAG_HELP,
@@ -245,25 +247,38 @@ const COMMANDS = {
         examples: ['claude-code-kanban addon set a3 repo=claude-code-hub'],
         run: runAddonSetCli,
       },
+      move: {
+        summary: 'Move an add-on between the rail and a tab; it keeps its id, scope, params and server',
+        usage: 'claude-code-kanban addon move <id> --place rail|pane [--session <id>]',
+        flags: {
+          '<id>': 'The id `addon add` or `addon list` printed',
+          '--place <rail|pane>': '`rail`: a button beside the terminal. `pane`: a tab in the session\'s tab row',
+          [SESSION_FLAG]: SESSION_FLAG_HELP,
+        },
+        notes: 'A global add-on moves in every session. A session add-on moves only from its own session. It opens nothing: the line it prints names the command that does.',
+        examples: ['claude-code-kanban addon move a8 --place pane'],
+        run: runAddonMoveCli,
+      },
       show: {
-        summary: 'Open an add-on in the dock beside the terminal, as a click on its rail button does',
+        summary: 'Open an add-on: in the dock beside the terminal, or its tab',
         usage: 'claude-code-kanban addon show <addon> [--session <id>]',
         flags: {
           '<addon>': 'Its id or title, as `addon list` prints them; part of the title is enough',
           [SESSION_FLAG]: DOCK_SESSION_HELP,
         },
-        notes: 'Starts the page\'s server when the add-on has a run command and the server is down. It covers a docked show card; `card show --dock` brings the card back. It takes no focus. "Saved" means the user does not see that terminal now: the add-on opens when they go there.',
+        notes: 'Starts the page\'s server when the add-on has a run command and the server is down. An add-on in a tab opens as `pane show` does and needs no terminal. On the rail, it covers a docked show card; `card show --dock` brings the card back. It takes no focus. "Saved" means the user does not see that terminal now: the add-on opens when they go there.',
         examples: ['claude-code-kanban addon show changes'],
         run: runAddonShowCli,
       },
       hide: {
-        summary: 'Close the add-on open in the dock; it stays on the rail',
+        summary: 'Close the add-on open in the dock; it stays on the rail. A tab has no such state: use `pane show board`',
         usage: 'claude-code-kanban addon hide [--session <id>]',
+        strayHint: 'it closes the dock, not a tab. To leave a tab: claude-code-kanban pane show board',
         flags: { [SESSION_FLAG]: DOCK_SESSION_HELP },
         run: runAddonHideCli,
       },
       rm: {
-        summary: 'Take an add-on off the rail: a global one from every session',
+        summary: 'Remove an add-on, from the rail or its tab: a global one from every session',
         usage: 'claude-code-kanban addon rm <id> | --key <key> [--offline] [--session <id>]',
         flags: {
           '<id>': 'The id `addon add` or `addon list` printed',
@@ -694,7 +709,7 @@ function runCli(argv) {
     }
     const stray = strayArg(cli.entry, cli.args);
     if (stray) {
-      const hint = cli.entry.flags[SESSION_FLAG] ? '; name a session with --session <id>' : '';
+      const hint = cli.entry.strayHint ? `; ${cli.entry.strayHint}` : cli.entry.flags[SESSION_FLAG] ? '; name a session with --session <id>' : '';
       process.exit(usageError(cli.entry, `Unexpected argument ${stray}${hint}`));
     }
     cli.entry.run(cli.args, cli.entry)
@@ -1085,7 +1100,24 @@ async function showPane(sessionId, paneId, place = {}) {
   return out;
 }
 
-const resolveTabArg = async (sessionId, arg) => (arg === 'terminal' ? arg : resolvePaneArg(sessionId, arg));
+async function showTab(sessionId, id, label, place) {
+  const out = await showPane(sessionId, id, place);
+  if (!out) return 1;
+  if (out.tabs === 0) console.error(NO_TAB_NOTE);
+  else console.log(`Showing ${label} in session ${sessionId.slice(0, 8)}`);
+  return 0;
+}
+
+function tabLabel(id) {
+  if (isAddonId(id)) return `add-on ${id}`;
+  return ['board', 'terminal'].includes(id) ? `the ${id}` : `pane ${id}`;
+}
+
+async function resolveTabArg(sessionId, arg) {
+  if (['board', 'terminal'].includes(arg) || /^p\d+$/.test(arg) || isAddonId(arg)) return arg;
+  const [addons, { panes }] = await Promise.all([addonTabs(sessionId), cliGetJson(panesPath(sessionId), 'Pane list')]);
+  return pickNamed([...addons, ...panes], arg, cliTarget(arg), 'pane', sessionId)?.id ?? null;
+}
 
 // undefined without the flag, null after printing why the tab is unknown.
 async function resolveBesideArg(sessionId, args) {
@@ -1231,17 +1263,36 @@ async function runCardRmCli(args, entry) {
   });
 }
 
+async function sessionAddons(sessionId) {
+  const list = await cliGetJson(`/api/addons${sessionQuery({ id: sessionId })}`, 'Add-on list');
+  return [...list.global, ...list.session].map(({ id, title, url, place }) => ({ id, title, target: url, place }));
+}
+
 // The rail also holds the panes docked beside the terminal, and `screen` lists them with the add-ons.
 async function railItems(sessionId) {
-  const [list, { panes }] = await Promise.all([
-    cliGetJson(`/api/addons${sessionQuery({ id: sessionId })}`, 'Add-on list'),
-    cliGetJson(panesPath(sessionId), 'Pane list'),
-  ]);
+  const [addons, { panes }] = await Promise.all([sessionAddons(sessionId), cliGetJson(panesPath(sessionId), 'Pane list')]);
   return [
-    ...[...list.global, ...list.session].map(({ id, title, url }) => ({ id, title, target: url, kind: 'url' })),
+    ...addons.map((a) => ({ ...a, kind: 'url' })),
     ...panes.filter((p) => p.dock),
   ];
 }
+
+// Null when no calling session is known.
+async function callerRail(args) {
+  const sessionArg = sessionArgOf(args);
+  const resolved = sessionArg && await resolveSessionByIdOrPrefix(sessionArg);
+  return resolved ? { sessionId: resolved.id, items: await railItems(resolved.id) } : null;
+}
+
+function oneNamed(items, word) {
+  const { findPanes } = require('./lib/panes');
+  const byId = items.find((a) => a.id === word);
+  if (byId) return byId;
+  const found = findPanes(items, word, word);
+  return found.length === 1 ? found[0] : null;
+}
+
+const openAddonTab = (sessionId, { id, title }) => showTab(sessionId, id, `add-on ${id} "${title}"`);
 
 async function runAddonShowCli(args, entry) {
   const words = positionals(args, ['--session']);
@@ -1251,10 +1302,18 @@ async function runAddonShowCli(args, entry) {
   }
   if (words.length > 1) return usageError(entry, 'pass one add-on; quote a title that has spaces');
   const [word] = words;
+  let caller;
+  try {
+    // A tab needs no terminal, the dock does, so look for a tab before the terminal.
+    caller = await callerRail(args);
+    const tab = caller && oneNamed(caller.items, word);
+    if (tab?.place === 'pane') return await openAddonTab(caller.sessionId, tab);
+  } catch (e) { reportCliError(e); return 1; }
   return withDock(entry, args, async (target) => {
-    const items = await railItems(target.sessionId);
-    const addon = items.find((a) => a.id === word) || pickNamed(items, word, word, 'add-on', target.sessionId);
+    const items = caller?.sessionId === target.sessionId ? caller.items : await railItems(target.sessionId);
+    const addon = oneNamed(items, word) || pickNamed(items, word, word, 'add-on', target.sessionId);
     if (!addon) return 1;
+    if (addon.place === 'pane') return openAddonTab(target.sessionId, addon);
     const label = `add-on ${addon.id} "${addon.title}"`;
     return runDockView(target, { item: 'addon', action: 'show', id: addon.id }, () => [`Showing ${label}`, `${label} opens`]);
   });
@@ -1287,9 +1346,21 @@ function pickNamed(items, word, target, noun, sessionId) {
   return null;
 }
 
+const isAddonId = (arg) => /^a\d+$/.test(arg);
+
+// The add-ons in the session's tab row, with the fields of a pane.
+async function addonTabs(sessionId) {
+  const addons = await sessionAddons(sessionId);
+  return addons.filter((a) => a.place === 'pane').map(({ id, title, target }) => ({ id, kind: 'add-on', title, target }));
+}
+
 // An id goes to the server as it is, so only a name costs a second request. Returns null after printing why.
 async function resolvePaneArg(sessionId, arg) {
   if (arg === 'board' || /^p\d+$/.test(arg)) return arg;
+  if (isAddonId(arg)) {
+    console.error(`${arg} is an add-on. Remove it with: claude-code-kanban addon rm ${arg}`);
+    return null;
+  }
   const { panes } = await cliGetJson(panesPath(sessionId), 'Pane list');
   return pickNamed(panes, arg, cliTarget(arg), 'pane', sessionId)?.id ?? null;
 }
@@ -1315,11 +1386,7 @@ async function runPaneShowCli(args, entry) {
   return withPane(args, entry, async (sessionId, paneId) => {
     const beside = await resolveBesideArg(sessionId, args);
     if (beside === null) return 1;
-    const out = await showPane(sessionId, paneId, { beside, alone });
-    if (!out) return 1;
-    if (out.tabs === 0) console.error(NO_TAB_NOTE);
-    else console.log(`Showing ${['board', 'terminal'].includes(paneId) ? `the ${paneId}` : `pane ${paneId}`} in session ${sessionId.slice(0, 8)}`);
-    return 0;
+    return showTab(sessionId, paneId, tabLabel(paneId), { beside, alone });
   }, resolveTabArg);
 }
 
@@ -1349,10 +1416,14 @@ async function runPaneListCli(args, entry) {
   const resolved = await resolveSessionArg(entry, args, PANES_WHY);
   if (!resolved) return 1;
   try {
-    const layout = await cliGetJson(panesPath(resolved.id), 'Pane list');
-    if (args.includes('--json')) console.log(JSON.stringify(layout, null, 2));
-    else if (!layout.panes.length) console.log(`No panes for session ${resolved.id.slice(0, 8)}.`);
-    else printTable(['ID', 'KIND', 'TITLE', 'TARGET'], layout.panes.map((p) => [p.id, p.dock ? `${p.kind} (dock)` : p.kind, p.title, p.target]));
+    const [layout, addons] = await Promise.all([cliGetJson(panesPath(resolved.id), 'Pane list'), addonTabs(resolved.id)]);
+    const rows = [
+      ...addons.map((a) => [a.id, a.kind, a.title, a.target.split(/[?#]/)[0]]),
+      ...layout.panes.map((p) => [p.id, p.dock ? `${p.kind} (dock)` : p.kind, p.title, p.target]),
+    ];
+    if (args.includes('--json')) console.log(JSON.stringify({ ...layout, addons }, null, 2));
+    else if (!rows.length) console.log(`No panes for session ${resolved.id.slice(0, 8)}.`);
+    else printTable(['ID', 'KIND', 'TITLE', 'TARGET'], rows);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }
@@ -1386,6 +1457,16 @@ async function optionalSession(entry, args) {
 
 const sessionQuery = (resolved) => (resolved.id ? `?session=${encodeURIComponent(resolved.id)}` : '');
 
+// undefined without the flag, null after printing that its value is wrong.
+function placeArg(entry, args) {
+  if (!hasFlag(args, 'place')) return undefined;
+  const place = getArgValue(args, 'place');
+  const { PLACES } = require('./lib/addons');
+  if (PLACES.includes(place)) return place;
+  usageError(entry, `--place takes ${PLACES.join(' or ')}`);
+  return null;
+}
+
 // The add-on's own manifest (addon.json); the store checks the fields it keeps.
 function readAddonManifest(entry, dir) {
   const file = path.join(dir, 'addon.json');
@@ -1412,13 +1493,15 @@ function offlineAddons() {
 }
 
 async function runAddonAddCli(args, entry) {
-  const [urlArg] = positionals(args, ['--session', '--title', '--icon', '--param', '--run', '--cwd', '--manifest']);
+  const [urlArg] = positionals(args, ['--session', '--title', '--icon', '--param', '--run', '--cwd', '--manifest', '--place']);
   const manifestDir = getArgValue(args, 'manifest');
   if (!urlArg && !manifestDir) {
     printLeafHelp(entry);
     return 1;
   }
   if (urlArg && manifestDir) return usageError(entry, '--manifest takes the URL from addon.json');
+  const place = placeArg(entry, args);
+  if (place === null) return 1;
   let spec;
   if (manifestDir) {
     if (getArgValue(args, 'run') || getArgValue(args, 'cwd')) return usageError(entry, '--manifest takes run from addon.json and runs it in that folder');
@@ -1445,7 +1528,7 @@ async function runAddonAddCli(args, entry) {
   try {
     const icon = getArgValue(args, 'icon') || spec.icon;
     const title = getArgValue(args, 'title') || spec.title || '';
-    const fields = { ...(key && { key }), url, title, ...(icon && { icon }), params, ...(run && { run, ...(cwd && { cwd }) }) };
+    const fields = { ...(key && { key }), url, title, ...(icon && { icon }), params, ...(run && { run, ...(cwd && { cwd }) }), ...(place && { place }) };
     const out = offline
       ? offlineAddons().add(resolved.id, fields)
       : await cliPostJson('/api/addons', { scope: resolved.id, ...fields }, 'Add-on add', token ? { 'x-terminal-token': token } : undefined);
@@ -1467,10 +1550,29 @@ async function runAddonListCli(args, entry) {
     }
     const rows = [...list.global.map((a) => ['global', a]), ...list.session.map((a) => ['session', a])].map(([scope, a]) => {
       const params = Object.entries({ ...a.params, ...list.params[a.id] }).map(([k, v]) => `${k}=${v}`).join(' ');
-      return [a.id, scope, a.title, a.url, params];
+      return [a.id, scope, a.place || 'rail', a.title, a.url, params];
     });
-    if (!rows.length) console.log('No add-ons on the rail.');
-    else printTable(['ID', 'SCOPE', 'TITLE', 'URL', 'PARAMS'], rows);
+    if (!rows.length) console.log('No add-ons.');
+    else printTable(['ID', 'SCOPE', 'PLACE', 'TITLE', 'URL', 'PARAMS'], rows);
+    return 0;
+  } catch (e) { reportCliError(e); return 1; }
+}
+
+async function runAddonMoveCli(args, entry) {
+  const [id, ...rest] = positionals(args, ['--session', '--place']);
+  if (!id || rest.length || !hasFlag(args, 'place')) {
+    printLeafHelp(entry);
+    return 1;
+  }
+  const place = placeArg(entry, args);
+  if (!place) return 1;
+  const resolved = await optionalSession(entry, args);
+  if (!resolved) return 1;
+  try {
+    const out = await cliSendJson('PUT', `/api/addons/${encodeURIComponent(id)}/place`, { session: resolved.id, place }, 'Add-on move');
+    if (!out) return 1;
+    const where = place === 'pane' ? 'a tab' : 'on the rail';
+    console.log(`${id} "${out.addon.title}" is now ${where} in ${out.scope === 'global' ? 'every session' : 'this session'}. To show it: claude-code-kanban ${place === 'pane' ? 'pane' : 'addon'} show ${id}`);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }

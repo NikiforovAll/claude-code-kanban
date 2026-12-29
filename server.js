@@ -3593,8 +3593,8 @@ mountShowRoutes(app, {
   onRemoved: (sessionId, paths) => panes.removeShow(sessionId, paths),
   hasDockItem: (terminalId, id) => {
     const sessionId = show.sessionOf(terminalId) || terminal.sessionOfTerminal(terminalId);
-    const list = addons.list(sessionId);
-    return [...list.global, ...list.session, ...panes.get(sessionId).panes.filter((p) => p.dock)].some((x) => x.id === id);
+    const rail = sessionAddons(sessionId).filter((a) => a.place !== 'pane');
+    return [...rail, ...panes.get(sessionId).panes.filter((p) => p.dock)].some((x) => x.id === id);
   },
   askPages: (event) => pageQuery.query(event, pickDockView),
 });
@@ -4648,6 +4648,20 @@ const PANE_RESOLVERS = new Map([
   ['shell', resolveShellPane],
 ]);
 
+const sessionAddons = (sessionId) => {
+  const { global, session } = addons.list(sessionId);
+  return [...global, ...session];
+};
+
+function noPaneError(sessionId, paneId) {
+  const addon = sessionAddons(sessionId).some((a) => a.id === paneId);
+  return previewError(
+    404,
+    addon ? `${paneId} is an add-on. Remove it with: claude-code-kanban addon rm ${paneId}` : `No pane ${paneId} in session ${sessionId}`,
+    'no_pane',
+  );
+}
+
 app.get('/api/panes/:sessionId', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json(panes.get(req.params.sessionId));
@@ -4727,9 +4741,15 @@ app.post('/api/panes/:sessionId/group', (req, res) => {
 
 app.post('/api/panes/:sessionId/:paneId/show', (req, res) => {
   const { sessionId, paneId } = req.params;
-  const { panes: own } = panes.get(sessionId);
-  const isTab = (id) => id === 'board' || id === 'terminal' || own.some((p) => p.id === id);
-  if (!isTab(paneId)) return res.status(404).json({ error: `No pane ${paneId} in session ${sessionId}`, code: 'no_pane' });
+  const own = sessionAddons(sessionId);
+  const tabs = [...panes.get(sessionId).panes, ...own.filter((a) => a.place === 'pane')];
+  const isTab = (id) => id === 'board' || id === 'terminal' || tabs.some((t) => t.id === id);
+  if (!isTab(paneId)) {
+    const error = own.some((a) => a.id === paneId)
+      ? `${paneId} is an add-on on the rail. Open it with: claude-code-kanban addon show ${paneId}`
+      : `No pane ${paneId} in session ${sessionId}`;
+    return res.status(404).json({ error, code: 'no_pane' });
+  }
   if (paneId === 'terminal' && !terminal.isRunning(sessionId)) {
     return res.status(404).json({ error: `Session ${sessionId} has no running terminal on this board`, code: 'no_terminal' });
   }
@@ -4737,7 +4757,7 @@ app.post('/api/panes/:sessionId/:paneId/show', (req, res) => {
   if (beside !== undefined && (!isTab(beside) || beside === paneId)) {
     return res.status(400).json({ error: 'beside must be another pane of the session, board or terminal', code: 'bad_beside' });
   }
-  broadcast({ type: 'pane:show', sessionId, paneId, title: own.find((p) => p.id === paneId)?.title, beside, alone: alone === true });
+  broadcast({ type: 'pane:show', sessionId, paneId, title: tabs.find((t) => t.id === paneId)?.title, beside, alone: alone === true });
   const noSplit = !!beside && [beside, paneId].includes('terminal') && !terminalTabEnabled(openCckConfig().load());
   res.json({ success: true, tabs: clients.size, noSplit });
 });
@@ -4750,7 +4770,7 @@ app.patch('/api/panes/:sessionId/:paneId', (req, res) => {
       throw previewError(400, 'title must be a string, or dock a boolean', 'bad_title');
     }
     const layout = typeof dock === 'boolean' ? panes.setDock(sessionId, paneId, dock) : panes.rename(sessionId, paneId, title);
-    if (!layout) throw previewError(404, `No pane ${paneId} in session ${sessionId}`, 'no_pane');
+    if (!layout) throw noPaneError(sessionId, paneId);
     res.json({ layout });
   } catch (error) {
     paneRouteError(res, error, 'PATCH /api/panes/:paneId');
@@ -4761,14 +4781,14 @@ app.delete('/api/panes/:sessionId/:paneId', (req, res) => {
   const { sessionId, paneId } = req.params;
   const pane = panes.get(sessionId).panes.find((p) => p.id === paneId);
   const layout = panes.remove(sessionId, paneId);
-  if (!layout) return res.status(404).json({ error: `No pane ${paneId} in session ${sessionId}`, code: 'no_pane' });
+  if (!layout) return paneRouteError(res, noPaneError(sessionId, paneId), 'DELETE /api/panes/:paneId');
   if (pane?.kind === 'shell') terminal.end(pane.target, terminal.token).catch(() => {});
   res.json({ layout });
 });
 // #endregion
 
 // #region ADDONS
-// Web pages on the dock rail (lib/addons.js). The board fills each URL for its terminal's
+// Web pages on the dock rail or in the session's tab row (lib/addons.js). The board fills each URL for its terminal's
 // session, so the routes carry the templates; every change sends one `addon:changed` and the
 // boards refetch.
 // Stripped as for terminals: the board's env holds the terminal token and the hub's own vars.
@@ -4797,11 +4817,11 @@ app.get('/api/addons', (req, res) => {
 
 app.post('/api/addons', (req, res) => {
   try {
-    const { scope, url, title, icon, params, run, cwd, key } = req.body || {};
+    const { scope, url, title, icon, params, run, cwd, key, place } = req.body || {};
     if (typeof scope !== 'string' || !scope) throw previewError(400, "scope must be 'global' or a session id", 'bad_scope');
     // A run command is a command line the board will start, so it needs what dispatch needs.
     if (run && !terminal.authorized(req.get('x-terminal-token'))) return res.status(401).json({ error: 'invalid terminal token' });
-    const result = addons.add(scope, { url, title, icon, params, run, cwd, key });
+    const result = addons.add(scope, { url, title, icon, params, run, cwd, key, place });
     res.status(result.added ? 201 : 200).json(result);
   } catch (error) {
     paneRouteError(res, error, 'POST /api/addons');
@@ -4815,6 +4835,18 @@ app.put('/api/addons/order', (req, res) => {
     res.json(addons.setOrder(session, order));
   } catch (error) {
     paneRouteError(res, error, 'PUT /api/addons/order');
+  }
+});
+
+// It changes no command, so it needs no terminal token.
+app.put('/api/addons/:id/place', (req, res) => {
+  try {
+    const { session, place } = req.body || {};
+    const moved = addons.move(typeof session === 'string' ? session : null, req.params.id, place);
+    if (!moved) throw previewError(404, `No add-on ${req.params.id} here`, 'no_addon');
+    res.json(moved);
+  } catch (error) {
+    paneRouteError(res, error, 'PUT /api/addons/:id/place');
   }
 });
 

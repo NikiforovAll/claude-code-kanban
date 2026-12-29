@@ -9,11 +9,14 @@ const fn = (name) => new RegExp(`^function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`
 const one = (name) => new RegExp(`^const ${name} = .*;$`, 'm').exec(src)[0];
 
 const ctx = { panePairs: {}, paneGroups: {}, panes: [], boardTabPlace: 0, hasTerminalTab: () => false };
-ctx.paneLayout = () => ({ panes: ctx.panes.map((id) => ({ id })) });
+ctx.tabPanes = () => ctx.panes.map((id) => ({ id }));
+ctx.paneLayout = () => ({ panes: ctx.tabPanes().filter((p) => p.id.startsWith('p')) });
 vm.runInNewContext(
   [
     one('PANE_GROUP_COLORS'),
+    one('isAddonId'),
     one('isFixedTab'),
+    one('joinsNoGroup'),
     fn('paneTabIds'),
     one('splitSideOf'),
     fn('getPanePairs'),
@@ -49,6 +52,11 @@ describe('pane groups in the strip', () => {
       groups: [group('g', ['p3', 'p1'])],
     });
     assert.deepEqual(strip(ctx.paneStripItems('s')), ['board|p1', 'p2|p3@g']);
+  });
+
+  it('an add-on, and a split with one, is in no group', () => {
+    setup({ panes: ['a1', 'a2', 'p1', 'p2'], pairs: [{ l: 'a2', r: 'p1' }], groups: [group('g', ['a1', 'p1', 'p2'])] });
+    assert.deepEqual(strip(ctx.paneStripItems('s')), ['board', 'a1', 'a2|p1', 'p2@g']);
   });
 
   it('a collapsed group hides its tabs from [ and ]', () => {

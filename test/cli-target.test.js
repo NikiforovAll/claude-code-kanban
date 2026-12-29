@@ -499,6 +499,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
         if (req.method === 'DELETE') return res.end('{"layout":{}}');
         if (req.method === 'PATCH') return res.end(JSON.stringify({ layout: { panes: [{ ...pane, title: JSON.parse(raw).title }] } }));
         if (req.url.endsWith('/framing')) return res.end('{"frameable":false}');
+        if (req.url.startsWith('/api/addons')) return res.end('{"global":[],"session":[],"params":{}}');
         res.end(JSON.stringify({ rev: 1, panes: [pane], updatedAt: 1 }));
       });
     });
@@ -520,6 +521,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       assert.match(list.stdout, /ID +KIND +TITLE +TARGET\np1 +url +Sideshow +http:\/\/localhost:8228\//);
       assert.deepEqual(seen.filter((s) => !s.includes('/resolve')).sort(), [
         'DELETE /api/panes/abcdef12-full/p1',
+        'GET /api/addons?session=abcdef12-full',
         'GET /api/panes/abcdef12-full',
         'GET /api/panes/abcdef12-full/p1/framing',
         'PATCH /api/panes/abcdef12-full/p1 {"title":"Release plan"}',
@@ -608,8 +610,8 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       const glob = await run(['add', 'http://localhost:4200/{sessionId}', '--global']);
       assert.equal(glob.code, 0, glob.stderr);
       const list = await run(['list']);
-      assert.match(list.stdout, /a1 +global +Notes +http:\/\/localhost:4200\/\{sessionId\}/);
-      assert.match(list.stdout, /a2 +session +Changes .*repo=kanban/);
+      assert.match(list.stdout, /a1 +global +rail +Notes +http:\/\/localhost:4200\/\{sessionId\}/);
+      assert.match(list.stdout, /a2 +session +rail +Changes .*repo=kanban/);
       assert.equal((await run(['set', 'a2', 'repo=hub'])).code, 0);
       assert.equal((await run(['rm', 'a2'])).code, 0);
       assert.equal((await run(['set', 'a2', 'bad'])).code, 1);
@@ -633,6 +635,8 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       { id: 'x2', title: 'Chart', key: null, kind: 'html', file: '/w/chart.html', claim: null },
     ];
 
+    const ALL = (o) => [...o.addons.global, ...o.addons.session];
+
     async function board(over = {}) {
       const o = { terminals: [{ id: S1, terminalId: T1, mode: 'auto', name: 'mine' }], posts: POSTS, view: { status: 'shown', docked: true }, addons: { global: [{ id: 'a1', title: 'Changes', url: 'http://localhost:1/' }], session: [{ id: 'a2', title: 'Changed files', url: 'http://localhost:2/' }] }, ...over };
       const sent = [];
@@ -644,12 +648,14 @@ describe('CLI argument parsing', { concurrency: true }, () => {
           const json = (v) => res.end(JSON.stringify(v));
           if (req.method !== 'GET') sent.push([req.method, req.url, raw && JSON.parse(raw), req.headers['x-terminal-token']]);
           if (req.method === 'DELETE') { res.statusCode = 204; return res.end(); }
+          if (req.method === 'PUT') return json({ addon: { ...ALL(o).find((a) => req.url.includes(`/${a.id}/`)), place: 'pane' }, scope: 'global' });
+          if (req.url.startsWith('/api/panes/') && req.method === 'POST') return json({ success: true, tabs: 1 });
           if (req.method === 'POST') return json(o.view);
           if (req.url.startsWith('/api/session/resolve')) return json({ id: S1 });
           if (req.url === '/api/terminals?show=1') return json({ sessions: o.terminals });
           if (req.url.endsWith('/show')) return json({ sessionId: S1, posts: o.posts });
           if (req.url.startsWith('/api/addons')) return json(o.addons);
-          return json({ panes: [] });
+          return json({ panes: o.panes ?? [] });
         });
       });
       await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -679,6 +685,48 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       } finally {
         b.close();
       }
+    });
+
+    describe('an add-on in a tab', () => {
+      const tab = { id: 'a8', title: 'Changes', url: 'http://localhost:4117/?cwd={cwd}', place: 'pane' };
+      const named = { id: 'p3', kind: 'markdown', title: 'a16 notes', target: '/w/a16.md' };
+      const open = () => board({ addons: { global: [tab], session: [{ id: 'a16', title: 'Files', url: 'http://localhost:2/', place: 'pane' }], params: {} }, panes: [named], terminals: [] });
+      const ENV = { CCK_TERMINAL_ID: '', CLAUDE_CODE_SESSION_ID: S1 };
+
+      it('moves, lists and shows, with no terminal', async () => {
+        const b = await open();
+        const run = (...args) => b.run(args, ENV);
+        try {
+          const [move, list, panes] = await Promise.all([run('addon', 'move', 'a8', '--place', 'pane'), run('addon', 'list'), run('pane', 'list')]);
+          assert.equal(move.stdout, 'a8 "Changes" is now a tab in every session. To show it: claude-code-kanban pane show a8\n', move.stderr);
+          assert.match(list.stdout, /a8 +global +pane +Changes/);
+          assert.match(panes.stdout, /a8 +add-on +Changes +http:\/\/localhost:4117\/ *\na16 +add-on +Files .*\np3 +markdown +a16 notes/);
+          assert.deepEqual(b.sent.map((s) => s.slice(0, 3)), [['PUT', '/api/addons/a8/place', { session: S1, place: 'pane' }]]);
+          b.sent.length = 0;
+          for (const args of [['pane', 'show', 'Changes'], ['pane', 'show', 'a16'], ['pane', 'show', 'a16 notes'], ['addon', 'show', 'changes']]) {
+            const r = await run(...args);
+            assert.equal(r.code, 0, r.stderr);
+          }
+          assert.deepEqual(b.sent.map((s) => s[1].split('/').at(-2)), ['a8', 'a16', 'p3', 'a8']);
+        } finally {
+          b.close();
+        }
+      });
+
+      it('refuses what a tab cannot do, and says what does it', async () => {
+        const b = await open();
+        const run = (...args) => b.run(args, ENV);
+        try {
+          const all = await Promise.all([run('pane', 'rm', 'a16'), run('pane', 'rename', 'a16', 'X'), run('addon', 'hide', 'a8'), run('addon', 'move', 'a8', '--place', 'dock'), run('addon', 'move', 'a8')]);
+          assert.deepEqual(all.map((r) => r.code), [1, 1, 1, 1, 1]);
+          assert.match(all[0].stderr, /^a16 is an add-on\. Remove it with: claude-code-kanban addon rm a16/);
+          assert.match(all[2].stderr, /pane show board/);
+          assert.match(all[3].stderr, /rail or pane/);
+          assert.deepEqual(b.sent, []);
+        } finally {
+          b.close();
+        }
+      });
     });
 
     it('rm finds every card first, and names what a wrong one has', async () => {
@@ -800,7 +848,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
     const file = JSON.parse(fs.readFileSync(path.join(configDir, '.cck', 'addons.json'), 'utf8'));
     assert.deepEqual(
       file.global.map(({ addedAt, ...e }) => e),
-      [{ id: 'a1', key: 'git-changes', url: 'http://localhost:4118/?cwd={cwd}', title: 'Changes', icon: '±', run: 'node server.js', cwd: path.resolve(dir), params: {} }],
+      [{ id: 'a1', key: 'git-changes', url: 'http://localhost:4118/?cwd={cwd}', title: 'Changes', icon: '±', run: 'node server.js', cwd: path.resolve(dir), params: {}, place: 'rail' }],
     );
     const url = await runCli(['addon', 'add', 'http://localhost:1/', '--manifest', dir], cliEnv);
     assert.equal(url.code, 1);

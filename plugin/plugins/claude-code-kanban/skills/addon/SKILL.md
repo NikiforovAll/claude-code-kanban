@@ -6,12 +6,12 @@ argument-hint: '[add <url> | list | set <id> k=v | rm <id> | build <what>] [--gl
 
 # Dock add-ons
 
-An add-on is a page from a server the user runs. It stays on the dock rail of this session, or of every session with `--global`, until it is removed. For a view of this conversation only, post a show card instead.
+An add-on is a page from a server the user runs. It stays on the dock rail of this session, or of every session with `--global`, until it is removed. It can be a tab instead: use `--place pane` or `addon move` only when the user asks for a tab. For a view of this conversation only, post a show card instead.
 
 ## Add, list, set, remove
 
 1. Read `claude-code-kanban help addon <verb>`. It names the URL placeholders the board fills per session and when `--global` applies.
-2. Run `claude-code-kanban addon <verb> ...` and report its output line to the user. The user opens the add-on from the rail.
+2. Run `claude-code-kanban addon <verb> ...` and report its output line to the user. The user opens the add-on from the rail, or from its tab.
 
 ## Build a new add-on
 

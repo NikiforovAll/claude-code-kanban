@@ -11425,7 +11425,7 @@ const FOLDER_ADDON_KEY = 'file-explorer';
 const folderWaiting = new Map();
 
 function folderAddon() {
-  const a = showState.terminalId && dockAddonList?.global.find((x) => x.key === FOLDER_ADDON_KEY);
+  const a = showState.terminalId && addonsOf(dockSid).global.find((x) => x.key === FOLDER_ADDON_KEY);
   return (a && dockItems().find((p) => p.id === a.id)) || null;
 }
 
@@ -12211,7 +12211,9 @@ function setupEventSource() {
     eventSource.onopen = () => {
       if (wasConnected) {
         console.warn('[SSE] Reconnected after drop — forcing full refresh');
-        refetchDockAddons();
+        refetchAddons();
+        // The board that started their servers may have restarted, and the servers end with it.
+        reloadAddonTabs((view) => view.dataset.run);
         fetchSessions().catch(() => {});
         if (currentSessionId) fetchTasks(currentSessionId);
         refetchPaneLayout();
@@ -12377,14 +12379,14 @@ function setupEventSource() {
         answerPageQuery(data.id, screenSnapshot());
       }
 
-      if (data.type === 'addon:changed') refetchDockAddons();
+      if (data.type === 'addon:changed') refetchAddons();
 
       if (data.type === 'addon:restarted') {
         const ids = Array.isArray(data.ids) ? data.ids : [data.id];
-        for (const id of ids) dockAddonUp.delete(id);
         const open = ids.filter((id) => dockFrames.has(id));
         for (const id of open) dropDockView(id);
         if (open.length) renderShow();
+        reloadAddonTabs((view) => ids.includes(view.dataset.addon));
       }
 
       if (data.type === 'pane:file-changed') {
@@ -16432,9 +16434,6 @@ let paneLayoutSid = null;
 
 // Target → whether the server's probe found it frameable, kept for the page's life; a reload asks again.
 const paneFraming = new Map();
-// Run add-ons whose port answered once; cleared when the list changes, on a restart and on an SSE
-// reconnect, so a new frame asks the board to start a server that has since gone.
-const dockAddonUp = new Set();
 
 // Every origin above a pane's frame. Firefox has no ancestorOrigins, so under the hub there it
 // names the board only; a refused frame then shows the browser's own error.
@@ -16473,6 +16472,31 @@ function paneLayout(sid) {
   return paneLayouts.get(sid) || PANE_EMPTY_LAYOUT;
 }
 
+const isAddonId = (id) => /^a\d+$/.test(id);
+
+// The tabs after Board and Terminal: the session's add-ons in a tab, then its panes. The two lists
+// load apart. An add-on that is selected or split stands in as `loading` until its list is here,
+// so a late list drops neither the selection nor the split.
+function tabPanes(sid) {
+  const { panes } = paneLayout(sid);
+  const addons = addonItems(sid, 'pane');
+  if (!addonsLoaded(sid)) {
+    const wanted = [lastPaneId(sid), ...(panePairs[sid] || []).flatMap((p) => [p.l, p.r])];
+    for (const id of new Set(wanted.filter(isAddonId))) {
+      if (!addons.some((a) => a.id === id)) {
+        addons.push({ id, kind: 'url', title: 'Loading…', target: '', addon: true, loading: true });
+      }
+    }
+  }
+  return addons.length ? [...addons, ...panes] : panes;
+}
+
+function leaveGoneTab(sid) {
+  const active = getActivePaneId(sid);
+  if (active === 'board' || tabPanes(sid).some((p) => p.id === active)) return;
+  if (isAddonId(active) || paneLayouts.has(sid)) leaveTab(sid, active);
+}
+
 function applyPaneLayout(sid, layout) {
   const held = paneLayouts.get(sid);
   if (!layout || (held && layout.rev <= held.rev)) return;
@@ -16481,8 +16505,7 @@ function applyPaneLayout(sid, layout) {
   for (const p of held?.panes || []) {
     if (targets.get(p.id) !== p.target) unmountPane(sid, p.id);
   }
-  const active = getActivePaneId(sid);
-  if (active !== 'board' && !targets.has(active)) leaveTab(sid, active);
+  leaveGoneTab(sid);
   if (sid === dockSid) renderDockRail();
   if (sid === previewSessionId) syncPreviewPaneBtn();
   if (sid === _planSessionId) syncPlanPaneBtn();
@@ -16575,7 +16598,7 @@ function noteTabShown(sid) {
 
 // Selects the tab that was on screen before `id`, which closes. A terminal on screen stays there.
 function leaveTab(sid, id) {
-  const { panes } = paneLayout(sid);
+  const panes = tabPanes(sid);
   const isOpen = (t) =>
     t !== id && (t === 'terminal' ? runningTerminals.has(sid) : t === 'board' || panes.some((p) => p.id === t));
   const seen = (tabHistory.get(sid) || []).filter(isOpen);
@@ -16631,6 +16654,7 @@ const clampSplitRatio = (r) => Math.min(0.85, Math.max(0.15, r));
 let paneSplitRatio = clampSplitRatio(Number.parseFloat(store.getItem(PANE_SPLIT_RATIO_KEY)) || 0.5);
 
 const isFixedTab = (id) => id === 'board' || id === 'terminal';
+const joinsNoGroup = (id) => isFixedTab(id) || isAddonId(id);
 
 // How many tabs come before Board and Terminal, in every session. A session with fewer tabs has them last.
 // Board's place does not count Terminal, so it is the same in Quake style.
@@ -16657,7 +16681,7 @@ function saveFixedTabPlaces(was, ids) {
 }
 
 function paneTabIds(sid) {
-  const ids = paneLayout(sid).panes.map((p) => p.id);
+  const ids = tabPanes(sid).map((p) => p.id);
   ids.splice(boardTabPlace, 0, 'board');
   if (hasTerminalTab()) ids.splice(terminalTabPlace, 0, 'terminal');
   return ids;
@@ -16677,8 +16701,13 @@ function getPanePairs(sid) {
   });
 }
 
+// Until both lists are in, a saved pair whose tab is still to come is kept.
 function setPanePairs(sid, pairs) {
-  panePairs = savePaneState(PANE_PAIRS_KEY, panePairs, sid, pairs.length ? pairs : null);
+  const ids = paneTabIds(sid);
+  const loaded = paneLayouts.has(sid) && addonsLoaded(sid);
+  const coming = loaded ? [] : (panePairs[sid] || []).filter((p) => !(ids.includes(p.l) && ids.includes(p.r)));
+  const next = [...pairs, ...withoutTabs(coming, ...pairs.flatMap((p) => [p.l, p.r]))];
+  panePairs = savePaneState(PANE_PAIRS_KEY, panePairs, sid, next.length ? next : null);
 }
 
 const withoutTabs = (pairs, ...ids) => pairs.filter((p) => !ids.some((id) => splitSideOf(p, id)));
@@ -16744,9 +16773,9 @@ function setPaneGroups(sid, groups) {
   paneGroups = savePaneState(PANE_GROUPS_KEY, map, sid, groups.length ? groups : null, store);
 }
 
-// A pair is in the group of either side, and the board and the terminal are in none.
+// A pair is in the group of either side, and the board, the terminal and add-ons are in none.
 function groupOfTabs(groups, ids) {
-  return ids.some(isFixedTab) ? null : groups.find((g) => ids.some((t) => g.ids.includes(t))) || null;
+  return ids.some(joinsNoGroup) ? null : groups.find((g) => ids.some((t) => g.ids.includes(t))) || null;
 }
 
 function noteGroupFocus(sid, id) {
@@ -16808,7 +16837,7 @@ function togglePaneSplit() {
   const pairs = getPanePairs(sid);
   const pair = neighborPair(sid, active, pairs);
   if (!pair) {
-    showToast(paneLayout(sid).panes.length ? 'No free tab to split with' : 'Add a pane to split the board with');
+    showToast(tabPanes(sid).length ? 'No free tab to split with' : 'Add a pane to split the board with');
     return true;
   }
   setPanePairs(sid, [...withoutTabs(pairs, active), { ...pair, f: splitSideOf(pair, active) }]);
@@ -16897,7 +16926,10 @@ const PANE_ICONS = {
 };
 // Map order is recency: the first entry is the one evicted. Keys are `${sessionId}/${paneId}`,
 // and the limit spans sessions, so a session switch cannot pile up frames.
+// An add-on's key names no session, so a session switch that keeps its URL keeps its page.
 const paneFrames = new Map();
+const ADDON_VIEW = 'addon';
+const paneViewKey = (sid, id) => `${isAddonId(id) ? ADDON_VIEW : sid}/${id}`;
 // Entries go with their view, in mountPane's eviction and unmountPane.
 const shellFrames = new Map();
 const shellDrawer = { frame: null, back: null };
@@ -16931,14 +16963,17 @@ function paneSessionId() {
 
 function activePane(sid) {
   const id = getActivePaneId(sid);
-  return paneLayout(sid).panes.find((p) => p.id === id) || null;
+  return tabPanes(sid).find((p) => p.id === id) || null;
 }
 
 function syncPanes() {
   const sid = paneSessionId();
   if (sid !== paneLayoutSid) {
     paneLayoutSid = sid;
-    if (sid) fetchPaneLayout(sid);
+    if (sid) {
+      fetchPaneLayout(sid);
+      loadAddons(sid);
+    }
   }
   const layout = sid ? paneLayout(sid) : null;
   const pane = sid ? activePane(sid) : null;
@@ -16966,13 +17001,14 @@ function syncPanes() {
   } else if (pane) {
     sides.set(mountPane(sid, pane), '');
   }
-  const focusKey = pane && !besideTerminal ? `${sid}/${pane.id}` : null;
+  const focusKey = pane && !besideTerminal ? paneViewKey(sid, pane.id) : null;
   for (const el of paneViews.children) {
     const side = sides.get(el.dataset.key);
     el.classList.toggle('on', side !== undefined);
     markPaneSide(el, side, el.dataset.key === focusKey);
     if (paneLineWanted.size && side !== undefined) applyPaneLine(el);
     restorePaneFrameScroll(el, side !== undefined && !term);
+    if (el.dataset.addon) timeAddonUnload(el, side !== undefined && !term);
   }
   const boardWasSplit = boardInSplit();
   markPaneSide(paneBoard, boardSide, !!boardSide && !pane && !besideTerminal);
@@ -16985,7 +17021,7 @@ function syncPanes() {
   syncPaneReview();
   if (!layout) return;
   for (const b of document.querySelectorAll('.pane-tool')) b.hidden = !pane || inTerminal;
-  paneSplitBtn.disabled = !hasTerminalTab() && (!layout.panes.length || term);
+  paneSplitBtn.disabled = !hasTerminalTab() && (!tabPanes(sid).length || term);
   const splitShown = !!split && !term;
   paneSplitBtn.classList.toggle('on', splitShown);
   paneSplitBtn.setAttribute('aria-pressed', String(splitShown));
@@ -16994,7 +17030,7 @@ function syncPanes() {
     : term && hasTerminalTab()
       ? 'Split with the last tab'
       : 'Split with the tab before it (|)';
-  renderPaneTabs(sid, layout);
+  renderPaneTabs(sid);
 }
 
 // With the board in a split, the session log docks in the board's side instead of the window.
@@ -17031,7 +17067,7 @@ const hasTerminalTab = () => sessionView.classList.contains('terminal-tab') && t
 
 let paneStopCount = 0;
 
-function renderPaneTabs(sid, layout) {
+function renderPaneTabs(sid) {
   const stops = paneStripStops(sid);
   // The terminal hands back only the number keys that have a tab.
   if (paneStopCount !== stops.length) {
@@ -17044,8 +17080,8 @@ function renderPaneTabs(sid, layout) {
   const shown = shownPaneSplit();
   const state = (id) => (active === id ? ' on' : shown && splitSideOf(shown, id) ? ' shown' : '');
   const tab = (id, cls, inner, tip) =>
-    `<div class="pane-tab ${escapeHtml(cls)}${state(id)}" role="tab" draggable="true" data-pane="${escapeHtml(id)}" title="${escapeHtml(tip)}">${inner}</div>`;
-  const byId = new Map(layout.panes.map((p) => [p.id, p]));
+    `<div class="pane-tab ${escapeHtml(cls)}${state(id)}" role="tab" draggable="${isAddonId(id) ? 'false' : 'true'}" data-pane="${escapeHtml(id)}" title="${escapeHtml(tip)}">${inner}</div>`;
+  const byId = new Map(tabPanes(sid).map((p) => [p.id, p]));
   const tabHtml = (id) => {
     if (id === 'board') {
       return tab(
@@ -17066,6 +17102,14 @@ function renderPaneTabs(sid, layout) {
       );
     }
     const p = byId.get(id);
+    if (p.addon) {
+      return tab(
+        id,
+        '',
+        `<span class="kind addon-glyph">${escapeHtml(addonGlyph(p))}</span><span class="pane-title">${escapeHtml(p.title)}</span>`,
+        p.loading ? p.title : `${p.title} · add-on, ${p.global ? 'every session' : 'this session'}`,
+      );
+    }
     const frame = !paneFrameable(p) ? 'blocked' : paneFrames.has(`${sid}/${p.id}`) ? 'loaded' : '';
     const frameTip = frame === 'blocked' ? 'Site refuses framing' : frame ? 'Loaded' : 'Unloaded (loads on open)';
     return tab(
@@ -17142,7 +17186,7 @@ function syncTerminalTab() {
   if (!sid || !hasTerminalTab()) return;
   const tab = paneStrip.querySelector('[data-pane="terminal"]');
   if (tab?.title === terminalTabTip(sid)) return;
-  renderPaneTabs(sid, paneLayout(sid));
+  renderPaneTabs(sid);
 }
 
 function updateScrollFades(el) {
@@ -17179,8 +17223,12 @@ function paneCardHtml(title, text, button, { attr = 'data-pane-open', extra = ''
 
 // Returns the key of the view to show.
 function mountPane(sid, pane) {
-  const key = `${sid}/${pane.id}`;
-  const existing = paneFrames.get(key);
+  const key = paneViewKey(sid, pane.id);
+  let existing = paneFrames.get(key);
+  if (existing && pane.addon && existing.dataset.target !== pane.target) {
+    dropPaneView(key);
+    existing = null;
+  }
   if (existing) {
     paneFrames.delete(key);
     paneFrames.set(key, existing);
@@ -17190,6 +17238,7 @@ function mountPane(sid, pane) {
   const view = document.createElement('div');
   view.className = 'pane-view';
   view.dataset.key = key;
+  if (pane.addon) Object.assign(view.dataset, { addon: pane.id, target: pane.target, run: pane.run ? '1' : '' });
   paneViews.appendChild(view);
   paneFrames.set(key, view);
   loadPaneView(sid, pane, view).then(() => {
@@ -17255,7 +17304,52 @@ function mountPaneUrlFrame(pane, view) {
   return frame;
 }
 
+const paneWaitHtml = (text) =>
+  `<div class="pane-card pane-wait"><div class="pane-card-box"><p>${escapeHtml(text)}</p></div></div>`;
+
+// The board starts the page's server when its port does not answer (lib/addon-runner.js). Asked on
+// each load, because a server can go at any time. Resolves the failure card, or '' when the page can load.
+async function startAddon(pane, retryAttr) {
+  const r = await paneRequest('POST', apiPath`/api/addons/${pane.id}/start`);
+  if (r.state === 'up' || r.state === 'none') return '';
+  const extra = r.log ? `<p>Log: <code>${escapeHtml(r.log)}</code></p>` : '';
+  return paneCardHtml(`${pane.title} did not start`, r.error || 'No answer', 'Retry', { attr: retryAttr, extra });
+}
+
+async function loadAddonView(pane, view) {
+  view.innerHTML = pane.loading ? paneWaitHtml(pane.title) : paneBlockedHtml(pane);
+  if (view.firstChild) return;
+  if (pane.run) {
+    view.innerHTML = paneWaitHtml(`Starting ${pane.title}…`);
+    const failed = await startAddon(pane, 'data-pane-retry');
+    if (!view.isConnected) return;
+    view.innerHTML = failed;
+    if (failed) return;
+  }
+  mountPaneUrlFrame(pane, view);
+}
+
+// As on the dock, a page hidden for a minute unloads.
+function timeAddonUnload(view, shown) {
+  if (shown) {
+    clearTimeout(view.unloadTimer);
+    view.unloadTimer = null;
+  } else {
+    view.unloadTimer ||= setTimeout(() => {
+      if (paneFrames.get(view.dataset.key) === view) dropPaneView(view.dataset.key);
+    }, DOCK_UNLOAD_MS);
+  }
+}
+
+// One on screen loads again at once, a hidden one when it shows.
+function reloadAddonTabs(matches) {
+  const views = [...paneFrames.values()].filter((view) => view.dataset.addon && matches(view));
+  for (const view of views) dropPaneView(view.dataset.key);
+  if (views.length) syncPanes();
+}
+
 async function loadPaneView(sid, pane, view, scroll) {
+  if (pane.addon) return loadAddonView(pane, view);
   const blocked = paneBlockedHtml(pane);
   if (blocked) {
     view.insertAdjacentHTML('beforeend', blocked);
@@ -17556,7 +17650,7 @@ function focusActivePane() {
     terminalHadFocus = false;
     document.activeElement.blur();
   }
-  if (!view || (view.firstElementChild && !view.querySelector(':scope > .pane-url-frame'))) return;
+  if (!view || (view.firstElementChild && !view.querySelector(':scope > .pane-url-frame, :scope > .pane-wait'))) return;
   const stop = new AbortController();
   paneFocusWait = { key: view.dataset.key, active: document.activeElement, stop };
   for (const type of ['keydown', 'pointerdown', 'focusin']) {
@@ -17608,8 +17702,9 @@ function syncPaneReview() {
   setBaseReview((view && paneReviews.get(view)) || (wantsTerminal() && showState.review) || null);
 }
 
-function unmountPane(sid, paneId) {
-  const key = `${sid}/${paneId}`;
+const unmountPane = (sid, paneId) => dropPaneView(paneViewKey(sid, paneId));
+
+function dropPaneView(key) {
   const view = paneFrames.get(key);
   const hadFocus = view?.contains(document.activeElement);
   view?.remove();
@@ -17681,7 +17776,7 @@ function updatePaneGroup(sid, groupId, change) {
 function groupPaneTab(id, to) {
   const sid = paneSessionId();
   const item = sid && paneStripItems(sid).find((it) => it.ids.includes(id));
-  if (!item || item.ids.some(isFixedTab)) return;
+  if (!item || item.ids.some(joinsNoGroup)) return;
   const target = movePanesToGroup(sid, item.ids, to);
   if (to === 'new') beginPaneGroupRename(target.id);
 }
@@ -17708,7 +17803,7 @@ async function handlePaneGroupEvent({ sessionId: sid, ids: paneIds, name }) {
   if (!paneLayouts.has(sid)) await fetchPaneLayout(sid);
   paneGroups = loadPaneState(PANE_GROUPS_KEY, store);
   const ids = paneStripItems(sid)
-    .filter((it) => !it.ids.some(isFixedTab) && it.ids.some((id) => paneIds.includes(id)))
+    .filter((it) => !it.ids.some(joinsNoGroup) && it.ids.some((id) => paneIds.includes(id)))
     .flatMap((it) => it.ids);
   if (!ids.length) return;
   const same = getPaneGroups(sid).find((g) => g.name.toLowerCase() === name.toLowerCase());
@@ -17773,6 +17868,10 @@ function openFocusedPaneMenu() {
 function closeFocusedPane() {
   const id = focusedPaneId();
   if (!id || id === 'board') return false;
+  if (isAddonId(id)) {
+    showToast(`${paneById(id)?.title || id} is an add-on. Remove it from its tab menu.`);
+    return true;
+  }
   closePane(id);
   focusActivePane();
   return true;
@@ -17805,14 +17904,14 @@ async function closePane(paneId, sid = paneSessionId()) {
 function paneById(id) {
   const sid = paneSessionId();
   if (!sid) return null;
-  return id == null ? activePane(sid) : paneLayout(sid).panes.find((p) => p.id === id) || null;
+  return id == null ? activePane(sid) : tabPanes(sid).find((p) => p.id === id) || null;
 }
 
 async function reloadPane(id) {
   const pane = paneById(id);
   if (!pane) return;
   const sid = paneSessionId();
-  const view = paneFrames.get(`${sid}/${pane.id}`);
+  const view = paneFrames.get(paneViewKey(sid, pane.id));
   if (pane.kind === 'shell') {
     await restartShellPane(sid, pane);
     return;
@@ -17829,7 +17928,7 @@ async function reloadPane(id) {
 
 function openPaneExternally(id) {
   const pane = paneById(id);
-  if (!pane || pane.kind === 'shell') return;
+  if (!pane?.target || pane.kind === 'shell') return;
   if (pane.kind === 'message') {
     openPaneMessageDetail(pane);
     return;
@@ -17972,7 +18071,7 @@ const paneGroupDot = (g) => `<span class="pane-menu-dot" style="${paneGroupStyle
 function paneGroupMenuItems(id) {
   const sid = paneSessionId();
   const item = paneStripItems(sid).find((it) => it.ids.includes(id));
-  if (!item || item.ids.some(isFixedTab)) return '';
+  if (!item || item.ids.some(joinsNoGroup)) return '';
   const others = getPaneGroups(sid).filter((g) => g.id !== item.group?.id);
   return (
     paneMenuItem('group', 'Add to new group', 'new') +
@@ -18018,7 +18117,21 @@ function openPaneMenu(x, y, id) {
     return true;
   }
   const pane = paneById(id);
-  if (!pane) return false;
+  if (!pane || pane.loading) return false;
+  if (pane.addon) {
+    showPaneMenu(
+      x,
+      y,
+      id,
+      'Add-on actions',
+      paneMenuLabel(pane, pane.target) +
+        paneMenuItem('copy', 'Copy URL') +
+        paneMenuItem('open', 'Open in new tab') +
+        paneMenuItem('reload', 'Reload') +
+        paneMenuItem('removeAddon', 'Remove add-on'),
+    );
+    return true;
+  }
   const url = pane.kind === 'url';
   const message = pane.kind === 'message';
   const shell = pane.kind === 'shell';
@@ -18110,6 +18223,10 @@ const PANE_MENU_ACTIONS = {
   rename: beginPaneRename,
   reload: reloadPane,
   dock: togglePaneDock,
+  removeAddon: (id) => {
+    const pane = paneById(id);
+    if (pane) removeDockItem(pane, paneSessionId());
+  },
   close: closePane,
   group: (id, to) => groupPaneTab(id, to || null),
   groupRename: beginPaneGroupRename,
@@ -18418,7 +18535,7 @@ paneStrip.addEventListener('click', (e) => {
 });
 paneStrip.addEventListener('auxclick', (e) => {
   const tab = e.target.closest('.pane-tab[data-pane]');
-  if (e.button === 1 && tab && !isFixedTab(tab.dataset.pane)) closePane(tab.dataset.pane);
+  if (e.button === 1 && tab && !joinsNoGroup(tab.dataset.pane)) closePane(tab.dataset.pane);
 });
 paneStrip.addEventListener('contextmenu', (e) => {
   const chip = e.target.closest('[data-group]');
@@ -18525,7 +18642,9 @@ function paneDropAction(e) {
     const itemOf = (id) => items.find((it) => it.ids.includes(id));
     const from = itemOf(paneDragId);
     if (!from) return null;
-    const fixed = from.ids.some(isFixedTab);
+    // A split with an add-on shows at the add-on's place, which no drag changes.
+    if (from.ids.some(isAddonId) && !from.ids.some(isFixedTab)) return null;
+    const fixed = from.ids.some(joinsNoGroup);
     if (chip && !fixed) return { kind: 'group', sid, el: chip, group: chip.dataset.group };
     // A tab that joins no group moves past the whole group.
     const groupEl = fixed && e.target.closest('.pane-group');
@@ -18559,7 +18678,7 @@ function markPaneDrop(action) {
 async function movePaneItem({ sid, items, order }) {
   const was = items.flatMap((it) => it.ids);
   const ids = order.flatMap((it) => it.ids);
-  const paneIds = ids.filter((id) => !isFixedTab(id));
+  const paneIds = ids.filter((id) => !joinsNoGroup(id));
   const panesMoved =
     paneIds.join() !==
     paneLayout(sid)
@@ -18677,6 +18796,8 @@ function applySplitRatio() {
 
 paneViews.addEventListener('click', (e) => {
   if (e.target.closest('[data-pane-open]')) openPaneExternally();
+  const retry = e.target.closest('[data-pane-retry]');
+  if (retry) reloadAddonTabs((view) => view.contains(retry));
   const zoom = e.target.closest('[data-pane-zoom]');
   if (zoom) adjustUrlZoom(Number(zoom.dataset.paneZoom));
 });
@@ -19408,9 +19529,9 @@ function sendHostKeys(frames, bridged) {
 
 const urlPaneFrames = () => [...paneViews.querySelectorAll('.pane-url-frame')];
 
-function isAddonOrigin(origin) {
-  const list = dockAddonList;
-  return !!list && [...list.global, ...list.session].some((a) => URL.parse(a.url)?.origin === origin);
+function isAddonOrigin(sid, origin) {
+  const { global, session } = addonsOf(sid);
+  return [...global, ...session].some((a) => URL.parse(a.url)?.origin === origin);
 }
 
 // The dock or URL pane frame a message came from, when the message's origin is that frame's page.
@@ -19426,8 +19547,8 @@ window.addEventListener('message', (e) => {
   const { type, path: target, reveal, pane } = e.data || {};
   if (type !== 'cck-addon:open' || typeof target !== 'string' || !isLocalHref(target)) return;
   const { dock, frame } = pageFrameOf(e);
-  if (!frame || !isAddonOrigin(e.origin)) return;
   const sid = dock ? dockSid : paneSessionId();
+  if (!frame || !isAddonOrigin(sid, e.origin)) return;
   if (reveal === true) revealPath(target);
   else if (pane === true) addPane(target, { sid, show: true });
   else openPreviewByPath(target, undefined, undefined, sid);
@@ -20831,9 +20952,12 @@ const DOCK_UNLOAD_MS = 60_000;
 let dockSid = null;
 // {sid, id}: the add-on that session.open asked to dock, once that session's rail lists it.
 let pendingDockAddon = null;
-// The add-ons from /api/addons for `sid`, refetched on `addon:changed`.
-let dockAddonList = null;
-let dockAddonRetry = null;
+// {[sessionId]: {global, session, params, order}}, for the dock and the tabs. A session with no list
+// yet shows the global add-ons of the last list, so their pages are kept when the URL stays the same.
+const addonLists = new Map();
+let lastGlobalAddons = [];
+// Session id -> the token of its newest request; an older answer is dropped.
+const addonRequests = new Map();
 let dockRailHtml = '';
 let dockRailClaimed = false;
 let dockShowDot = false;
@@ -21446,13 +21570,33 @@ function addonValues(sid) {
   return { sessionId: sid, cwd, project: s?.project || cwd };
 }
 
+const addonsOf = (sid) => addonLists.get(sid) || { global: lastGlobalAddons, session: [], params: {} };
+const addonsLoaded = (sid) => addonLists.has(sid) && !addonRequests.has(sid);
+const addonGlyph = (p) => p.icon || [...p.title][0]?.toUpperCase() || '?';
+
+// The add-ons in one place with their URLs filled, the global ones first. An older server sends no place.
+function addonItems(sid, place) {
+  const { global, session, params } = addonsOf(sid);
+  const inPlace = (a) => (a.place === 'pane' ? 'pane' : 'rail') === place;
+  const entries = [...global.map((a) => [a, true]), ...session.map((a) => [a, false])].filter(([a]) => inPlace(a));
+  if (!entries.length) return [];
+  const values = addonValues(sid);
+  return entries.map(([a, isGlobal]) => ({
+    id: a.id,
+    kind: 'url',
+    title: a.title,
+    icon: a.icon,
+    target: fillAddonUrl(a.url, { ...a.params, ...params[a.id], ...values }),
+    addon: true,
+    global: isGlobal,
+    run: !!a.run,
+  }));
+}
+
 // The rail's items after the card: global add-ons, the session's, then its docked URL panes.
-// The same filled URL shows once. Until the list for a new session arrives, the global
-// entries of the last one stand, so their frames are kept when the URL stays the same.
+// The same filled URL shows once.
 function dockItems(sid = dockSid) {
   if (!sid) return [];
-  const list = dockAddonList;
-  const own = list?.sid === sid ? list : null;
   const items = [];
   const seen = new Set();
   const push = (item) => {
@@ -21460,16 +21604,8 @@ function dockItems(sid = dockSid) {
     seen.add(item.target);
     items.push(item);
   };
-  if (list && (list.global.length || own?.session.length)) {
-    const values = addonValues(sid);
-    const entries = [...list.global.map((a) => [a, true]), ...(own ? own.session.map((a) => [a, false]) : [])];
-    for (const [a, global] of entries) {
-      const target = fillAddonUrl(a.url, { ...a.params, ...own?.params[a.id], ...values });
-      push({ id: a.id, kind: 'url', title: a.title, icon: a.icon, target, addon: true, global, run: !!a.run });
-    }
-  }
-  for (const p of dockPanes(sid)) push(p);
-  const order = own?.order;
+  for (const p of [...addonItems(sid, 'rail'), ...dockPanes(sid)]) push(p);
+  const { order } = addonsOf(sid);
   if (!order?.length) return items;
   const rank = new Map(order.map((id, i) => [id, i]));
   const at = (p) => rank.get(p.id) ?? order.length;
@@ -21480,39 +21616,60 @@ function dockItems(sid = dockSid) {
 // `addon:changed` refetch brings the other boards along.
 async function setDockOrder(order) {
   const sid = dockSid;
-  if (dockAddonList?.sid !== sid) {
+  const list = addonLists.get(sid);
+  if (!list) {
     renderDockRail();
     showToast('Order not saved: the add-ons are still loading');
     return;
   }
-  dockAddonList = { ...dockAddonList, order };
+  addonLists.set(sid, { ...list, order });
   renderDockRail();
   const r = await paneRequest('PUT', apiPath`/api/addons/order`, { session: sid, order });
   if (r.error) {
     showToast(r.error, 'error');
-    fetchDockAddons(sid);
+    fetchAddons(sid);
   }
 }
 
-// Until the list loads the rail lacks the session's add-ons and order, so a failed first load is tried again.
-async function fetchDockAddons(sid, retryMs = 2000) {
-  clearTimeout(dockAddonRetry);
+function loadAddons(sid) {
+  if (!addonLists.has(sid) && !addonRequests.has(sid)) fetchAddons(sid);
+}
+
+const addonsOnScreen = () => new Set([dockSid, paneSessionId()].filter(Boolean));
+
+// Until the list loads the rail and the tabs lack the session's add-ons, so a failed first load is tried again.
+async function fetchAddons(sid, retryMs = 2000) {
+  const token = {};
+  addonRequests.set(sid, token);
   const list = await getJson(`${apiPath`/api/addons`}?session=${encodeURIComponent(sid)}`);
-  if (sid !== dockSid) return;
-  if (list) {
-    dockAddonList = { sid, ...list };
-    renderDockRail();
-  } else if (dockAddonList?.sid !== sid) {
-    clearTimeout(dockAddonRetry);
-    dockAddonRetry = setTimeout(() => {
-      if (sid === dockSid) fetchDockAddons(sid, Math.min(retryMs * 2, 30000));
+  if (addonRequests.get(sid) !== token) return;
+  if (!list && !addonLists.has(sid) && addonsOnScreen().has(sid)) {
+    setTimeout(() => {
+      if (addonRequests.get(sid) === token) fetchAddons(sid, Math.min(retryMs * 2, 30000));
     }, retryMs);
+    return;
   }
+  addonRequests.delete(sid);
+  if (list) applyAddons(sid, list);
 }
 
-function refetchDockAddons() {
-  dockAddonUp.clear();
-  if (dockSid) fetchDockAddons(dockSid);
+function applyAddons(sid, list) {
+  const was = addonItems(sid, 'pane');
+  addonLists.set(sid, list);
+  lastGlobalAddons = list.global;
+  const ids = new Set(addonItems(sid, 'pane').map((p) => p.id));
+  for (const p of was) if (!ids.has(p.id)) unmountPane(sid, p.id);
+  leaveGoneTab(sid);
+  if (sid === dockSid) renderDockRail();
+  if (sid === paneSessionId()) syncTerminal();
+}
+
+// The lists of sessions off screen load again when they show.
+function refetchAddons() {
+  const shown = addonsOnScreen();
+  addonRequests.clear();
+  for (const sid of addonLists.keys()) if (!shown.has(sid)) addonLists.delete(sid);
+  for (const sid of shown) fetchAddons(sid);
 }
 
 function dockActivePane(items = dockItems()) {
@@ -21554,7 +21711,7 @@ function renderDockRail() {
   if (sid !== dockSid) {
     dockSid = sid;
     if (sid && !paneLayouts.has(sid)) fetchPaneLayout(sid);
-    if (sid) fetchDockAddons(sid);
+    if (sid) loadAddons(sid);
   }
   const addons = dockItems(sid);
   if (pendingDockAddon?.sid === sid && addons.some((p) => p.id === pendingDockAddon.id)) {
@@ -21592,13 +21749,7 @@ function renderDockRail() {
     const n = showState.posts.length;
     if (n) html += dockRailButton('show', showIcon('card'), `Show · ${n}`, onScreen === 'show', dockShowDot);
     for (const p of addons) {
-      html += dockRailButton(
-        p.id,
-        escapeHtml(p.icon || [...p.title][0]?.toUpperCase() || '?'),
-        p.title,
-        p === active,
-        false,
-      );
+      html += dockRailButton(p.id, escapeHtml(addonGlyph(p)), p.title, p === active, false);
     }
   }
   if (html !== dockRailHtml) {
@@ -21682,7 +21833,10 @@ function dockCardView(pane, html) {
 function createDockView(pane) {
   const blocked = paneBlockedHtml(pane);
   if (blocked) return dockCardView(pane, blocked);
-  if (pane.run && !dockAddonUp.has(pane.id)) return startDockAddon(pane);
+  return pane.run ? startDockAddon(pane) : createDockFrame(pane);
+}
+
+function createDockFrame(pane) {
   const frame = paneUrlFrame(pane, 'dock-addon-frame');
   frame.dataset.target = pane.target;
   frame.addEventListener('load', () => onDockFrameLoad(pane.id, frame));
@@ -21696,42 +21850,34 @@ function createDockView(pane) {
   return frame;
 }
 
-// The board starts the page's server when its port does not answer (lib/addon-runner.js);
-// the frame comes once it does. Reload asks again.
 function startDockAddon(pane) {
-  const view = dockCardView(
-    pane,
-    `<div class="pane-card"><div class="pane-card-box"><p>Starting ${escapeHtml(pane.title)}…</p></div></div>`,
-  );
-  paneRequest('POST', apiPath`/api/addons/${pane.id}/start`).then((r) => {
+  const view = dockCardView(pane, paneWaitHtml(`Starting ${pane.title}…`));
+  startAddon(pane, 'data-dock="reload"').then((failed) => {
     if (dockFrames.get(pane.id) !== view) return;
-    if (r.state === 'up' || r.state === 'none') {
-      dockAddonUp.add(pane.id);
-      dropDockView(pane.id);
-      renderDockRail();
+    if (failed) {
+      view.innerHTML = failed;
       return;
     }
-    const log = r.log ? `<p>Log: <code>${escapeHtml(r.log)}</code></p>` : '';
-    view.innerHTML = paneCardHtml(`${pane.title} did not start`, r.error || 'No answer', 'Retry', {
-      attr: 'data-dock="reload"',
-      extra: log,
-    });
+    const frame = createDockFrame(pane);
+    frame.hidden = view.hidden;
+    dockFrames.set(pane.id, frame);
+    view.replaceWith(frame);
   });
   return view;
 }
 
-async function removeDockItem(item) {
-  if (!item.addon) return setPaneDock(dockSid, item.id, false);
+async function removeDockItem(item, sid = dockSid) {
+  if (!item.addon) return setPaneDock(sid, item.id, false);
   if (item.global) {
     const ok = await confirmModal({
       title: 'Remove this add-on from every session?',
-      message: 'It was added with --global, so it is on the rail of each session.',
+      message: 'It was added with --global, so each session has it.',
       chip: item.title,
       okLabel: 'Remove',
     });
     if (!ok) return;
   }
-  const r = await paneRequest('DELETE', `${apiPath`/api/addons/${item.id}`}?session=${encodeURIComponent(dockSid)}`);
+  const r = await paneRequest('DELETE', `${apiPath`/api/addons/${item.id}`}?session=${encodeURIComponent(sid)}`);
   if (r.error) showToast(r.error, 'error');
 }
 
@@ -21785,6 +21931,11 @@ window.addEventListener('message', (e) => {
   if (e.data?.type !== `${SHOW_MSG}focus`) return;
   const frame = dockFrameEls().find((f) => f.contentWindow === e.source);
   if (frame) setDockFrameFocused(frame, e.data.on === true);
+  // A page built for the dock says that it hands keys back only with this message.
+  else {
+    const view = urlPaneFrames().find((f) => f.contentWindow === e.source)?.parentElement;
+    if (view?.dataset.addon) view.classList.add('keys-bridged');
+  }
 });
 
 // A dock page gets the pane keys plus these (hub protocol §5.2). A page with no hub SDK cannot
@@ -22007,7 +22158,6 @@ function initDockRail() {
     else if (e.target.closest('[data-dock="remove"]')) removeDockItem(pane);
     else if (e.target.closest('[data-dock="pane"]')) addPane(pane.target, { sid: dockSid, show: true });
     else if (e.target.closest('[data-dock="reload"]')) {
-      dockAddonUp.delete(pane.id);
       dropDockView(pane.id);
       renderDockRail();
     } else if (e.target.closest('[data-dock="open"], [data-pane-open]')) hub.openExternal(pane.target);
@@ -22104,7 +22254,9 @@ function screenSnapshot() {
     session: sid ? sessionCardOf(sid) : null,
     terminal: terminal ? (terminalCovers() ? 'shown' : 'split') : sid && terminalAvailable() ? 'hidden' : null,
     shown: split ? [split.l, split.r] : sid ? [getActivePaneId(sid)] : [],
-    panes: sid ? paneLayout(sid).panes.map(({ id, kind, title, target }) => ({ id, kind, title, target })) : [],
+    panes: sid
+      ? tabPanes(sid).map((p) => ({ id: p.id, kind: p.addon ? 'add-on' : p.kind, title: p.title, target: p.target }))
+      : [],
     // In the order of Ctrl+Alt+<number>.
     tabs: sid
       ? paneStripStops(sid).map(({ group, items }) => ({
