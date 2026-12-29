@@ -4814,9 +4814,9 @@ app.post('/api/addons', (req, res) => {
 
 app.put('/api/addons/order', (req, res) => {
   try {
-    const { session, order } = req.body || {};
+    const { session, order, tabs } = req.body || {};
     if (typeof session !== 'string' || !session) throw previewError(400, 'session is required', 'bad_scope');
-    res.json(addons.setOrder(session, order));
+    res.json(addons.setOrder(session, { order, tabs }));
   } catch (error) {
     paneRouteError(res, error, 'PUT /api/addons/order');
   }

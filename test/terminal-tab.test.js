@@ -37,11 +37,12 @@ describe('terminal style config', () => {
   });
 });
 
-const CONSTS = ['splitSideOf', 'otherSide', 'pairOf', 'withoutTabs', 'isAddonId', 'isFixedTab', 'joinsNoGroup', 'addonsOf', 'addonsLoaded', 'paneViewKey', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems', 'unsplitTab', 'boardPlaceIn'];
-const FNS = ['tabPanes', 'leaveGoneTab', 'applyPaneLayout', 'applyAddons', 'addonItems', 'fillAddonUrl', 'closeFocusedPane', 'focusedPaneId', 'activePane', 'paneById', 'paneTabIds', 'getPanePairs', 'setPanePairs', 'getPaneGroups', 'groupOfTabs', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'dropTerminalPair', 'dropTerminalPairs', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'notePairFocus', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'pairBeside', 'placeTab', 'noteTabShown', 'leaveTab', 'handlePaneShowEvent', 'handleTerminalShowEvent', 'offerTab', 'revealPane', 'updatePaneGroup', 'togglePaneGroup', 'insertNear', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'paneDropAction', 'saveFixedTabPlaces', 'wantsTerminal', 'wantsTerminalFor'];
+const CONSTS = ['splitSideOf', 'otherSide', 'pairOf', 'withoutTabs', 'isAddonId', 'isFixedTab', 'joinsNoGroup', 'addonsOf', 'savesTabOrder', 'addonsLoaded', 'paneViewKey', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems', 'unsplitTab', 'boardPlaceIn'];
+const FNS = ['tabPanes', 'orderTabs', 'movePaneItem', 'saveAddonOrder', 'leaveGoneTab', 'applyPaneLayout', 'applyAddons', 'addonItems', 'fillAddonUrl', 'closeFocusedPane', 'focusedPaneId', 'activePane', 'paneById', 'paneTabIds', 'getPanePairs', 'setPanePairs', 'getPaneGroups', 'groupOfTabs', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'dropTerminalPair', 'dropTerminalPairs', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'notePairFocus', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'pairBeside', 'placeTab', 'noteTabShown', 'leaveTab', 'handlePaneShowEvent', 'handleTerminalShowEvent', 'offerTab', 'revealPane', 'updatePaneGroup', 'togglePaneGroup', 'insertNear', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'paneDropAction', 'saveFixedTabPlaces', 'wantsTerminal', 'wantsTerminalFor'];
 
 function board({ tab = true, panes = ['p1', 'p2'], place = 0, boardPlace = 0, running = true, available = true, mode = false, active, pairs = [], groups = [], forwards = false, addons, loadedPanes = true } = {}) {
   const modes = new Set(mode ? ['s'] : []);
+  const plain = (v) => JSON.parse(JSON.stringify(v ?? null));
   const log = [];
   const ctx = {
     tabHistory: new Map(), log, modes, tab, viewMode: 'session', currentSessionId: 's', panes,
@@ -58,7 +59,13 @@ function board({ tab = true, panes = ['p1', 'p2'], place = 0, boardPlace = 0, ru
     addonLists: new Map(addons === null ? [] : [['s', { global: [], session: [], params: {}, ...addons }]]), addonRequests: new Map(), lastGlobalAddons: [], ADDON_VIEW: 'addon',
     addonValues: (sid) => ({ sessionId: sid }), dockSid: null, previewSessionId: null, _planSessionId: null,
     unmountPane: (_sid, id) => log.push(`unmount ${id}`), closePane: (id) => log.push(`close ${id}`), showToast: (text) => log.push(text), syncMsgDetailPaneBtn() {},
-    paneSessionId: () => 's',
+    paneSessionId: () => 's', apiPath: String.raw, fetchAddons: () => log.push('fetch add-ons'),
+    paneRequest: async (method, _path, body) => {
+      log.push(plain({ [method]: body.order || body.tabs }));
+      if (ctx.refuse === method) return { error: `${method} refused` };
+      if (method === 'PATCH') ctx.panes = body.order;
+      return {};
+    },
     savePaneState: (_k, map, sid, value) => {
       const { [sid]: _, ...rest } = map;
       return value == null ? rest : { ...rest, [sid]: value };
@@ -74,7 +81,6 @@ function board({ tab = true, panes = ['p1', 'p2'], place = 0, boardPlace = 0, ru
   };
   vm.createContext(ctx);
   vm.runInContext([...CONSTS.map(line), ...FNS.map(fn), `Object.assign(this, { ${CONSTS.join(', ')} });`].join('\n'), ctx);
-  const plain = (v) => JSON.parse(JSON.stringify(v ?? null));
   ctx.now = () => {
     const split = ctx.shownPaneSplit();
     return plain({ tab: ctx.activeTabId('s'), shown: split ? [split.l, split.r] : [ctx.terminalCovers() ? 'terminal' : ctx.getActivePaneId('s')] });
@@ -158,8 +164,8 @@ describe('the place of the Board and Terminal tabs', () => {
     assert.deepEqual(board({ available: false }).items(), ['board', 'p1', 'p2']);
   });
 
-  // Drops `from` on the left or right half of the tab `to`, and reads the strip again.
-  function move(b, from, to, after, group) {
+  // The drop of `from` on the left or right half of the tab `to`.
+  function dropOn(b, from, to, after, group) {
     const box = { getBoundingClientRect: () => ({ left: 0, width: 100 }) };
     const over = {
       '.pane-tab': { ...box, dataset: { pane: to }, closest: () => null },
@@ -167,51 +173,99 @@ describe('the place of the Board and Terminal tabs', () => {
     };
     const closest = (sel) => (sel.includes(',') ? {} : over[sel] || null);
     b.paneDragId = from;
-    const { items, order } = b.paneDropAction({ target: { closest }, clientX: after ? 90 : 10 });
-    const ids = (list) => Array.from(list).flatMap((it) => [...it.ids]);
-    b.saveFixedTabPlaces(ids(items), ids(order));
-    b.panes = ids(order).filter((id) => id !== 'board' && id !== 'terminal');
+    return b.paneDropAction({ target: { closest }, clientX: after ? 90 : 10 });
+  }
+
+  // Drops it, saves the move and reads the strip again.
+  async function move(b, ...drop) {
+    b.log.length = 0;
+    await b.movePaneItem(dropOn(b, ...drop));
     return b.items();
   }
 
-  it('is anywhere in the row, for each tab', () => {
-    assert.deepEqual(move(board(), 'terminal', 'board', true), ['board', 'terminal', 'p1', 'p2']);
-    assert.deepEqual(move(board(), 'board', 'terminal', false), ['board', 'terminal', 'p1', 'p2']);
-    assert.deepEqual(move(board(), 'p1', 'board', false), ['terminal', 'p1', 'board', 'p2']);
-    assert.deepEqual(move(board(), 'p2', 'terminal', false), ['p2', 'terminal', 'board', 'p1']);
-    assert.deepEqual(move(board(), 'board', 'p2', true), ['terminal', 'p1', 'p2', 'board']);
-    assert.deepEqual(move(board({ tab: false }), 'board', 'p1', true), ['p1', 'board', 'p2']);
+  it('is anywhere in the row, for each tab', async () => {
+    assert.deepEqual(await move(board(), 'terminal', 'board', true), ['board', 'terminal', 'p1', 'p2']);
+    assert.deepEqual(await move(board(), 'board', 'terminal', false), ['board', 'terminal', 'p1', 'p2']);
+    assert.deepEqual(await move(board(), 'p1', 'board', false), ['terminal', 'p1', 'board', 'p2']);
+    assert.deepEqual(await move(board(), 'p2', 'terminal', false), ['p2', 'terminal', 'board', 'p1']);
+    assert.deepEqual(await move(board(), 'board', 'p2', true), ['terminal', 'p1', 'p2', 'board']);
+    assert.deepEqual(await move(board({ tab: false }), 'board', 'p1', true), ['p1', 'board', 'p2']);
   });
 
-  it('moves a split with the board as one item', () => {
+  it('moves a split with the board as one item', async () => {
     const pairs = [{ l: 'p1', r: 'board', f: 'l' }];
-    assert.deepEqual(move(board({ pairs }), 'board', 'p2', true), ['terminal', 'p2', 'p1|board']);
+    assert.deepEqual(await move(board({ pairs }), 'board', 'p2', true), ['terminal', 'p2', 'p1|board']);
   });
 
-  it('counts add-ons as tabs, and a pane drag leaves the add-ons where they are', () => {
+  it('counts add-ons as tabs, and with a server that saves no tab order the add-ons stay first', async () => {
     const b = board({ addons: { session: [addon('a2')] } });
-    const drop = (from, to, after) => {
-      const items = move(b, from, to, after);
-      b.panes = b.panes.filter((id) => id.startsWith('p'));
-      return items && b.items();
-    };
-    assert.deepEqual(drop('p2', 'a2', false), ['terminal', 'board', 'a2', 'p2', 'p1']);
-    assert.deepEqual(drop('board', 'a2', true), ['terminal', 'a2', 'board', 'p2', 'p1']);
+    assert.deepEqual(await move(b, 'p2', 'a2', false), ['terminal', 'board', 'a2', 'p2', 'p1']);
+    assert.deepEqual(b.log, [{ PATCH: ['p2', 'p1'] }]);
+    assert.deepEqual(await move(b, 'board', 'a2', true), ['terminal', 'a2', 'board', 'p2', 'p1']);
     const split = board({ pairs: [{ l: 'a2', r: 'p1', f: 'l' }], addons: { session: [addon('a2')] } });
     split.paneDragId = 'p1';
     assert.equal(split.paneDropAction({ target: { closest: (sel) => (sel.includes(',') ? {} : null) } }), null);
   });
 
-  it('is beside a group, never in it', () => {
-    const groups = [{ id: 'g', color: 'blue', ids: ['p1', 'p2'] }];
-    const b = () => board({ panes: ['p1', 'p2', 'p3'], groups });
-    assert.deepEqual(move(b(), 'board', 'p1', true, 'g'), ['terminal', 'p1', 'p2', 'board', 'p3']);
-    assert.deepEqual(move(b(), 'terminal', 'p2', false, 'g'), ['board', 'terminal', 'p1', 'p2', 'p3']);
+  describe('an add-on dragged', () => {
+    const tabs = (ids, over) => ({ addons: { global: [addon('a1')], session: [addon('a2')], tabs: ids }, ...over });
+
+    it('goes before, between and after the panes, past Board and Terminal, with one write that is no pane order', async () => {
+      const b = board(tabs([]));
+      assert.deepEqual(b.items(), ['terminal', 'board', 'a1', 'a2', 'p1', 'p2']);
+      assert.deepEqual(await move(b, 'a1', 'p1', true), ['terminal', 'board', 'a2', 'p1', 'a1', 'p2']);
+      assert.deepEqual(b.log, [{ PUT: ['a2', 'p1', 'a1', 'p2'] }]);
+      assert.deepEqual(await move(b, 'a2', 'p2', true), ['terminal', 'board', 'p1', 'a1', 'p2', 'a2']);
+      assert.deepEqual(await move(b, 'a1', 'terminal', false), ['a1', 'terminal', 'board', 'p1', 'p2', 'a2']);
+      assert.deepEqual(await move(b, 'p2', 'p1', false), ['a1', 'terminal', 'board', 'p2', 'p1', 'a2']);
+      assert.deepEqual(b.log, [{ PATCH: ['p2', 'p1'] }, { PUT: ['a1', 'p2', 'p1', 'a2'] }]);
+      await move(b, 'board', 'terminal', false);
+      assert.deepEqual(b.log, []);
+    });
+
+    it('keeps its place through a closed pane, a new pane and a removed add-on; a new add-on goes first', () => {
+      const saved = ['p1', 'a1', 'p2', 'a2', 'p3'];
+      const items = (over, more) => board(tabs(saved, { place: 9, boardPlace: 9, ...over, ...more })).items().slice(0, -2);
+      assert.deepEqual(items({ panes: ['p1', 'p2', 'p3', 'p4'] }), ['p1', 'a1', 'p2', 'a2', 'p3', 'p4']);
+      assert.deepEqual(items({ panes: ['p1', 'p3'] }), ['p1', 'a1', 'a2', 'p3']);
+      assert.deepEqual(items({ panes: ['p3'] }), ['a1', 'a2', 'p3']);
+      assert.deepEqual(items({ panes: ['p3', 'p2', 'p1'] }), ['p3', 'p2', 'a2', 'p1', 'a1']);
+      assert.deepEqual(items({ panes: ['p1', 'p2', 'p3'], addons: { global: [], session: [addon('a2'), addon('a7')], tabs: saved } }), ['a7', 'p1', 'p2', 'a2', 'p3']);
+    });
+
+    it('goes past a group and joins none, and a split with one moves as one item', async () => {
+      const groups = [{ id: 'g', color: 'blue', ids: ['p1', 'p2'] }];
+      const b = board(tabs([], { panes: ['p1', 'p2', 'p3'], groups }));
+      assert.deepEqual(await move(b, 'a1', 'p1', true, 'g'), ['terminal', 'board', 'a2', 'p1', 'p2', 'a1', 'p3']);
+      assert.equal(dropOn(b, 'a2', 'p1', true, 'g').group, null);
+      const split = board(tabs([], { pairs: [{ l: 'a2', r: 'p1', f: 'l' }] }));
+      assert.deepEqual(await move(split, 'p1', 'p2', true), ['terminal', 'board', 'a1', 'p2', 'a2|p1']);
+      assert.deepEqual(split.log, [{ PATCH: ['p2', 'p1'] }, { PUT: ['a1', 'p2', 'a2', 'p1'] }]);
+    });
+
+    it('saves nothing when the pane order is refused, and loads the list again when its own order is', async () => {
+      const b = board(tabs([]));
+      b.refuse = 'PATCH';
+      const was = b.items();
+      assert.deepEqual(await move(b, 'p2', 'a1', false), was);
+      assert.deepEqual(b.log, [{ PATCH: ['p2', 'p1'] }, 'PATCH refused']);
+      b.refuse = 'PUT';
+      await move(b, 'a1', 'p2', true);
+      await new Promise(setImmediate);
+      assert.deepEqual(b.log.slice(1), ['PUT refused', 'fetch add-ons']);
+    });
   });
 
-  it('is kept when a session with few tabs moves other tabs', () => {
+  it('is beside a group, never in it', async () => {
+    const groups = [{ id: 'g', color: 'blue', ids: ['p1', 'p2'] }];
+    const b = () => board({ panes: ['p1', 'p2', 'p3'], groups });
+    assert.deepEqual(await move(b(), 'board', 'p1', true, 'g'), ['terminal', 'p1', 'p2', 'board', 'p3']);
+    assert.deepEqual(await move(b(), 'terminal', 'p2', false, 'g'), ['board', 'terminal', 'p1', 'p2', 'p3']);
+  });
+
+  it('is kept when a session with few tabs moves other tabs', async () => {
     const b = board({ place: 7, boardPlace: 5 });
-    assert.deepEqual(move(b, 'p1', 'p2', true), ['p2', 'p1', 'board', 'terminal']);
+    assert.deepEqual(await move(b, 'p1', 'p2', true), ['p2', 'p1', 'board', 'terminal']);
     assert.deepEqual([b.boardTabPlace, b.terminalTabPlace], [5, 7]);
   });
 

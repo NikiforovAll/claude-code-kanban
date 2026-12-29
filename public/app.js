@@ -16494,7 +16494,23 @@ function tabPanes(sid) {
       }
     }
   }
-  return addons.length ? [...addons, ...panes] : panes;
+  return addons.length ? orderTabs(addons, panes, addonsOf(sid).tabs || []) : panes;
+}
+
+// An add-on goes after the nearest tab before it in the saved order that is still open, so a closed pane
+// moves no add-on. One that is not in the order goes first. The panes keep the order of their layout.
+function orderTabs(addons, panes, order) {
+  const rest = new Map(addons.map((a) => [a.id, a]));
+  const tabs = [...panes];
+  let at = 0;
+  for (const id of order) {
+    const addon = rest.get(id);
+    if (addon) {
+      tabs.splice(at++, 0, addon);
+      rest.delete(id);
+    } else at = tabs.findIndex((t) => t.id === id) + 1 || at;
+  }
+  return [...rest.values(), ...tabs];
 }
 
 function leaveGoneTab(sid) {
@@ -17086,7 +17102,7 @@ function renderPaneTabs(sid) {
   const shown = shownPaneSplit();
   const state = (id) => (active === id ? ' on' : shown && splitSideOf(shown, id) ? ' shown' : '');
   const tab = (id, cls, inner, tip) =>
-    `<div class="pane-tab ${escapeHtml(cls)}${state(id)}" role="tab" draggable="${isAddonId(id) ? 'false' : 'true'}" data-pane="${escapeHtml(id)}" title="${escapeHtml(tip)}">${inner}</div>`;
+    `<div class="pane-tab ${escapeHtml(cls)}${state(id)}" role="tab" draggable="${isAddonId(id) && !savesTabOrder(sid) ? 'false' : 'true'}" data-pane="${escapeHtml(id)}" title="${escapeHtml(tip)}">${inner}</div>`;
   const byId = new Map(tabPanes(sid).map((p) => [p.id, p]));
   const tabHtml = (id) => {
     if (id === 'board') {
@@ -18648,8 +18664,7 @@ function paneDropAction(e) {
     const itemOf = (id) => items.find((it) => it.ids.includes(id));
     const from = itemOf(paneDragId);
     if (!from) return null;
-    // A split with an add-on shows at the add-on's place, which no drag changes.
-    if (from.ids.some(isAddonId) && !from.ids.some(isFixedTab)) return null;
+    if (from.ids.some(isAddonId) && !from.ids.some(isFixedTab) && !savesTabOrder(sid)) return null;
     const fixed = from.ids.some(joinsNoGroup);
     if (chip && !fixed) return { kind: 'group', sid, el: chip, group: chip.dataset.group };
     // A tab that joins no group moves past the whole group.
@@ -18684,18 +18699,18 @@ function markPaneDrop(action) {
 async function movePaneItem({ sid, items, order }) {
   const was = items.flatMap((it) => it.ids);
   const ids = order.flatMap((it) => it.ids);
-  const paneIds = ids.filter((id) => !joinsNoGroup(id));
-  const panesMoved =
-    paneIds.join() !==
-    paneLayout(sid)
-      .panes.map((p) => p.id)
-      .join();
+  const tabIds = ids.filter((id) => !isFixedTab(id));
+  const paneIds = tabIds.filter((id) => !isAddonId(id));
+  const differs = (list, tabs) => list.join() !== tabs.map((p) => p.id).join();
+  const panesMoved = differs(paneIds, paneLayout(sid).panes);
+  const addonsMoved = savesTabOrder(sid) && tabIds.some(isAddonId) && differs(tabIds, tabPanes(sid));
   const res = panesMoved && (await paneRequest('PATCH', apiPath`/api/panes/${sid}`, { order: paneIds }));
   if (res?.error) {
     showToast(res.error, 'error');
     return;
   }
   saveFixedTabPlaces(was, ids);
+  if (addonsMoved) saveAddonOrder(sid, 'tabs', tabIds);
   if (res) applyPaneLayout(sid, res.layout);
   syncPanes();
 }
@@ -21577,6 +21592,8 @@ function addonValues(sid) {
 }
 
 const addonsOf = (sid) => addonLists.get(sid) || { global: lastGlobalAddons, session: [], params: {} };
+// An older server sends no `tabs` and cannot save an add-on's place in the tab row.
+const savesTabOrder = (sid) => !!addonsOf(sid).tabs;
 const addonsLoaded = (sid) => addonLists.has(sid) && !addonRequests.has(sid);
 const addonGlyph = (p) => p.icon || [...p.title][0]?.toUpperCase() || '?';
 
@@ -21618,23 +21635,27 @@ function dockItems(sid = dockSid) {
   return items.sort((a, b) => at(a) - at(b));
 }
 
-// Saves the rail order for the session at once on this page, then on the server, whose
-// `addon:changed` refetch brings the other boards along.
-async function setDockOrder(order) {
-  const sid = dockSid;
+// Saves the session's rail order (`order`) or tab order (`tabs`) at once on this page, then on the server,
+// whose `addon:changed` refetch brings the other boards along.
+async function saveAddonOrder(sid, field, ids) {
   const list = addonLists.get(sid);
-  if (!list) {
-    renderDockRail();
-    showToast('Order not saved: the add-ons are still loading');
-    return;
-  }
-  addonLists.set(sid, { ...list, order });
-  renderDockRail();
-  const r = await paneRequest('PUT', apiPath`/api/addons/order`, { session: sid, order });
+  if (list) addonLists.set(sid, { ...list, [field]: ids });
+  const r = await paneRequest('PUT', apiPath`/api/addons/order`, { session: sid, [field]: ids });
   if (r.error) {
     showToast(r.error, 'error');
     fetchAddons(sid);
   }
+}
+
+function setDockOrder(order) {
+  const sid = dockSid;
+  if (!addonLists.has(sid)) {
+    renderDockRail();
+    showToast('Order not saved: the add-ons are still loading');
+    return;
+  }
+  saveAddonOrder(sid, 'order', order);
+  renderDockRail();
 }
 
 function loadAddons(sid) {
