@@ -32,7 +32,7 @@ Unfinished tasks alone do not keep a session in **Active**. To find such a sessi
 
 When a turn ends, the session stays in the active list for 2 more minutes, so it does not disappear the moment Claude stops.
 
-The sidebar header shows two chips, **N waiting** and **N active**. The **active** count includes sessions where Claude is working, agents are running, or the log changed in the last 5 minutes and Claude is not idle. It does not include waiting sessions, because the **waiting** chip counts them. Click **waiting** to show only sessions that wait for you. Click **active** to show sessions with running work and waiting sessions together. A chip click also sets the session filter to **Active**. Click the chip again to clear it.
+The sidebar header shows the chips **N waiting**, **N unread** and **N active**. The **active** count includes sessions where Claude is working, agents are running, or the log changed in the last 5 minutes and Claude is not idle. It does not include waiting sessions, because the **waiting** chip counts them. Click **waiting** to show only sessions that wait for you. The **unread** chip has a check mark. It counts sessions that finished and that you did not open yet, and it shows only when there is one. Click **unread** to show only those sessions. Click **active** to show sessions with running work and waiting sessions together. A chip click also sets the session filter to **Active**. Click the chip again to clear it. A collapsed sidebar keeps the **unread** and **active** counts; there the Inbox button counts the sessions that wait for you.
 
 ## Filters and search
 
@@ -53,7 +53,7 @@ The search box (**Search tasks, sessions, projects...**) does a fuzzy match on t
 
 With three or more characters, the search also looks for the text in the id and name of every session on the server, and ignores the filters. Up to 20 of these matches that the list does not show appear under **Outside current filters**, newest first. Paste a session id to find a session that is not loaded.
 
-In **Active**, pinned and sticky sessions stay in the list even when they are idle. A search or a **waiting** or **active** chip still filters them.
+In **Active**, pinned and sticky sessions stay in the list even when they are idle. A search or a **waiting**, **unread** or **active** chip still filters them.
 
 ## Project groups
 

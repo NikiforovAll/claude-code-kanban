@@ -417,6 +417,7 @@ function markSessionRead(sessionId) {
     renderSessionViews();
   }
   syncTerminalTab();
+  renderActivityChip();
   api(apiPath`/api/sessions/${sessionId}/read`, { method: 'POST' }).catch((e) => console.error('[markSessionRead]', e));
 }
 
@@ -688,8 +689,16 @@ function renderSessionViews() {
   if (isSessionPickerOpen()) renderSessionPicker();
 }
 
+// The Active list's rule; the server's `active` field has the same one.
+const inActiveList = (s) =>
+  runningTerminals.has(s.id) || !!(s.hasMessages && (s.hasActiveAgents || s.hasWaitingForUser || s.hasRecentActivity));
+
+// The unread or error line on the card, in the Inbox's scope: an old session that was never opened does not count.
+const isUnreadSession = (s) => !isWaitingSession(s) && !!sessionBarClass(s) && (inActiveList(s) || isAnyPinned(s.id));
+
 const ACTIVITY_PREDICATES = {
   waiting: isWaitingSession,
+  unread: isUnreadSession,
   active: isActiveSession,
   terminal: (s) => runningTerminals.has(s.id),
 };
@@ -700,12 +709,12 @@ function renderActivityChip() {
   const container = document.getElementById('activity-chips');
   if (!container) return;
 
-  const counts = { waiting: 0, active: 0, terminal: 0 };
+  const counts = { waiting: 0, unread: 0, active: 0, terminal: 0 };
   for (const s of sessions) {
     if (dismissedSessionIds.has(s.id)) continue;
     for (const kind in counts) if (ACTIVITY_PREDICATES[kind](s)) counts[kind]++;
   }
-  const { waiting, active, terminal: terminals } = counts;
+  const { waiting, unread, active, terminal: terminals } = counts;
   const showTerminals = terminalAvailable();
   const maxTerminals = appConfig.terminal?.maxSessions;
   const nearCap = showTerminals && runningTerminals.size >= maxTerminals * 0.8;
@@ -726,6 +735,16 @@ function renderActivityChip() {
       title: `${active} session${active === 1 ? '' : 's'} with running work or recent activity`,
     },
   ];
+  if (unread || activityFilter.has('unread')) {
+    chips.splice(1, 0, {
+      kind: 'unread',
+      count: unread,
+      label: `${unread}`,
+      word: ' unread',
+      title: `${unread} session${unread === 1 ? '' : 's'} finished, not read yet`,
+      icon: ICON_CHECKMARK,
+    });
+  }
   if (showTerminals) {
     chips.push({
       kind: 'terminal',
@@ -787,6 +806,10 @@ function setActivityFilter(kind) {
     if (activityFilter.has('active')) expandActiveGroups();
   } else {
     toggleActivityKind(kind);
+    if (kind === 'unread' && activityFilter.has(kind)) {
+      for (const s of sessions) if (isUnreadSession(s)) uncollapseFor(s);
+      persistCollapsedGroups();
+    }
   }
   store.writeJson(ACTIVITY_FILTER_KEY, [...activityFilter]);
   // active/waiting only make sense with the active session filter on
@@ -4421,9 +4444,7 @@ function getFilteredSessions({ zen = false } = {}) {
     const activeSessionIds = new Set();
     filteredSessions = filteredSessions.filter((s) => {
       if (dismissedSessionIds.has(s.id)) return false;
-      const isActive =
-        runningTerminals.has(s.id) ||
-        (s.hasMessages && (s.hasActiveAgents || s.hasWaitingForUser || s.hasRecentActivity));
+      const isActive = inActiveList(s) || (activityFilter.has('unread') && isUnreadSession(s));
       if (isActive) activeSessionIds.add(s.id);
       return isActive;
     });

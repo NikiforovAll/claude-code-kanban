@@ -275,6 +275,12 @@ body::before {
   width: 11px;
   height: 11px;
 }
+.activity-chip.activity-unread:not(.activity-zero) {
+  color: var(--accent);
+}
+.activity-unread .activity-icon svg {
+  stroke-width: 3;
+}
 .activity-chip.activity-zero .activity-icon {
   color: var(--text-muted);
 }

@@ -4,12 +4,12 @@
     "renderTaskCard": "(task) -> the HTML string of one board card. Return the same string for the same task: the board rewrites a column only when its HTML changes.",
     "renderSessions": "() -> rebuilds the session list in the sidebar. It returns early while the user drags or types in the list.",
     "renderKanban": "() -> rebuilds the three board columns from currentTasks.",
-    "renderActivityChip": "() -> {waiting, active, terminal}: counts the sessions in each state and redraws the chips above the session list when the counts change. It runs on every session poll."
+    "renderActivityChip": "() -> {waiting, unread, active, terminal}: counts the sessions in each state and redraws the chips above the session list when the counts change. It runs on every session poll."
   },
   "events": {
     "sessions.rendered": "After each renderSessions call, also one that returned early.",
     "board.rendered": "After each renderKanban call.",
-    "activity.rendered": "After each renderActivityChip call, with its {waiting, active, terminal} counts as the detail. A waiting session also counts as active."
+    "activity.rendered": "After each renderActivityChip call, with its {waiting, unread, active, terminal} counts as the detail. A waiting session also counts as active."
   },
   "parts": {
     "sidebar": "The sidebar: header, session list, footer.",

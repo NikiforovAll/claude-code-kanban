@@ -562,7 +562,7 @@ describe('the mark on the Terminal tab', () => {
     const ctx = {
       sessions: [{ id: 's', ...session }], trustWaiting: new Set(), runningTerminals: new Set(['s']),
       reportedStatus: new Map(report ? [['s', report]] : []), currentSessionId: 's', wantsTerminal: () => shown, syncTerminalTab() {},
-      document: { querySelector: () => null }, CSS: { escape: String }, apiPath: String.raw, api: async () => {}, renderSessionViews() {},
+      document: { querySelector: () => null }, CSS: { escape: String }, apiPath: String.raw, api: async () => {}, renderSessionViews() {}, renderActivityChip() {},
     };
     vm.createContext(ctx);
     vm.runInContext(
