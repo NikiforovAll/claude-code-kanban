@@ -72,7 +72,14 @@
     <aside class="sidebar" data-hub-part="sidebar">
       <header class="sidebar-header">
         <div id="activity-chips" class="activity-chips"></div>
-        <button id="new-session-btn" class="new-session-pill" onclick="openNewSession()" title="New session (Ctrl+Alt+N)" hidden>+ New</button>
+        <button id="new-session-btn" class="new-session-pill" onclick="openNewSession()" title="New session (Ctrl+Alt+N)" hidden>+<span class="new-session-word"> New</span></button>
+        <button id="inbox-strip-btn" class="icon-btn section-btn sidebar-strip-btn" onclick="toggleInbox()" title="Session Inbox (Ctrl+Shift+Alt+P)" aria-label="Session Inbox" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 12h-6l-2 3h-4l-2-3H2"/>
+            <path d="M5.5 5.1L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z"/>
+          </svg>
+          <span class="section-btn-count" aria-hidden="true" hidden></span>
+        </button>
         <button id="sidebar-toggle" class="sidebar-toggle-btn" onclick="toggleSidebar()" title="Toggle sidebar (\)" aria-label="Toggle sidebar">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M15 18l-6-6 6-6"/>
@@ -111,7 +118,7 @@
                 <path d="M22 12h-6l-2 3h-4l-2-3H2"/>
                 <path d="M5.5 5.1L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z"/>
               </svg>
-              <span id="inbox-badge" class="section-btn-count" aria-hidden="true" hidden></span>
+              <span class="section-btn-count" aria-hidden="true" hidden></span>
             </button>
             <button
               id="zen-mode-btn"

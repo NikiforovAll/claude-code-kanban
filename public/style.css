@@ -286,6 +286,25 @@ body::before {
 }
 
 .sidebar.collapsed:not(.peek) .activity-chips {
+  order: 3;
+  flex-direction: column;
+}
+.sidebar.collapsed:not(.peek) .activity-chip {
+  flex-direction: column;
+  gap: 4px;
+  width: 32px;
+  padding: 6px 0;
+  border-radius: 8px;
+}
+.sidebar.collapsed:not(.peek) .activity-warn {
+  font-size: 9px;
+  letter-spacing: 0;
+}
+/* The inbox count next to them covers the waiting sessions. */
+.sidebar.collapsed:not(.peek) .activity-waiting,
+.sidebar.collapsed:not(.peek) .activity-zero,
+.sidebar.collapsed:not(.peek) .activity-word,
+.sidebar.collapsed:not(.peek) .new-session-word {
   display: none;
 }
 
@@ -317,7 +336,23 @@ body::before {
 }
 
 .sidebar.collapsed:not(.peek) .new-session-pill {
+  order: 1;
+  width: 28px;
+  margin-left: 0;
+  padding: 4px 0;
+}
+
+.sidebar:not(.collapsed) .sidebar-strip-btn,
+.sidebar.peek .sidebar-strip-btn {
   display: none;
+}
+.sidebar.collapsed:not(.peek) .sidebar-strip-btn {
+  order: 2;
+  flex-direction: column;
+  width: 32px;
+  height: auto;
+  min-height: 28px;
+  padding: 4px 0;
 }
 
 .sidebar-toggle-btn {
@@ -1936,7 +1971,7 @@ body.booting .boot-splash {
   display: none;
 }
 .sidebar.collapsed:not(.peek) .sidebar-header {
-  padding: 12px;
+  padding: 12px 12px 28px;
   display: flex;
   flex-direction: column;
   align-items: center;

@@ -714,13 +714,15 @@ function renderActivityChip() {
     {
       kind: 'waiting',
       count: waiting,
-      label: `${waiting} waiting`,
+      label: `${waiting}`,
+      word: ' waiting',
       title: `${waiting} session${waiting === 1 ? '' : 's'} waiting for input`,
     },
     {
       kind: 'active',
       count: active,
-      label: `${active} active`,
+      label: `${active}`,
+      word: ' active',
       title: `${active} session${active === 1 ? '' : 's'} with running work or recent activity`,
     },
   ];
@@ -757,7 +759,7 @@ function renderActivityChip() {
           aria-pressed="${isOn ? 'true' : 'false'}"
           title="${escapeHtml(c.title + hint)}">
           ${c.icon ? `<span class="activity-icon">${c.icon}</span>` : '<span class="activity-dot"></span>'}
-          <span class="activity-label">${escapeHtml(c.label)}</span>
+          <span class="activity-label">${escapeHtml(c.label)}<span class="activity-word">${escapeHtml(c.word ?? '')}</span></span>
         </button>
       `;
     })
@@ -776,6 +778,7 @@ function toggleActivityKind(kind) {
 
 // biome-ignore lint/correctness/noUnusedVariables: used in HTML
 function setActivityFilter(kind) {
+  openSidebarPeek();
   if (kind === 'active') {
     // waiting is a sub-state of active — couple them so one click covers all running sessions
     toggleActivityKind('active');
@@ -14267,8 +14270,8 @@ function initSidebarPeek() {
   sidebar.addEventListener('pointerover', (e) => {
     if (e.pointerType !== 'mouse') return;
     clearTimeout(sidebarPeekTimer);
-    // The button moves when the sidebar opens, so a mouse on its way to a click must not open it.
-    if (!sidebarHidden() || e.buttons || e.target.closest('.sidebar-toggle-btn')) return;
+    // The strip's buttons move when the sidebar opens, so a mouse on or between them must not open it.
+    if (!sidebarHidden() || e.buttons || e.target.closest('.sidebar-header')) return;
     sidebarPeekTimer = setTimeout(openSidebarPeek, SIDEBAR_PEEK_OPEN_MS);
   });
   sidebar.addEventListener('pointerleave', () => {
@@ -15584,10 +15587,13 @@ async function refreshInboxCount() {
 }
 
 function renderInboxCount(n) {
-  const badge = document.getElementById('inbox-badge');
-  badge.hidden = !n;
-  badge.textContent = n > 9 ? '9+' : n;
-  document.getElementById('inbox-btn').setAttribute('aria-label', `Session Inbox${n ? `, ${n} waiting for you` : ''}`);
+  for (const id of ['inbox-btn', 'inbox-strip-btn']) {
+    const btn = document.getElementById(id);
+    const badge = btn.querySelector('.section-btn-count');
+    badge.hidden = !n;
+    badge.textContent = n > 9 ? '9+' : n;
+    btn.setAttribute('aria-label', `Session Inbox${n ? `, ${n} waiting for you` : ''}`);
+  }
 }
 
 function closeInbox({ refocus = true } = {}) {
