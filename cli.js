@@ -229,11 +229,14 @@ const COMMANDS = {
       },
       list: {
         summary: 'List a session\'s add-ons and their place: the global ones, then the session\'s',
-        usage: 'claude-code-kanban addon list [--session <id>] [--json]',
+        usage: 'claude-code-kanban addon list [--all] [--session <id>] [--json]',
         flags: {
+          '--all': 'List every add-on of this config dir, also those of other sessions, each with the command that adds it to this session',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
-          '--json': 'Output JSON ({global, session, params: {<id>: {k: v}}})',
+          '--json': 'Output JSON ({global, session, params: {<id>: {k: v}}}; with --all: {addons: [{title, places, global, sessions: [{id, name}], needs, here, add}]}, `here` the id it already has in this session)',
         },
+        notes: 'NEEDS lists the values the add-on takes. Replace each <value> in the printed command before you run it. The values other sessions use are not shown, because they can be wrong here: ask the user for a value you do not know.',
+        examples: ['claude-code-kanban addon list --all'],
         run: runAddonListCli,
       },
       set: {
@@ -1467,21 +1470,28 @@ function placeArg(entry, args) {
   return null;
 }
 
-// The add-on's own manifest (addon.json); the store checks the fields it keeps.
-function readAddonManifest(entry, dir) {
+// The add-on's own manifest (addon.json); the store checks the fields it keeps. Throws what is wrong with it.
+function parseAddonManifest(dir) {
   const file = path.join(dir, 'addon.json');
   let m;
   try {
     m = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch (e) {
-    usageError(entry, `Cannot read ${file}: ${e.code || e.message}`);
-    return null;
+    throw new Error(`Cannot read ${file}: ${e.code || e.message}`);
   }
   if (m?.kind !== 'addon' || typeof m.id !== 'string' || typeof m.url !== 'string') {
-    usageError(entry, `${file} is not an add-on manifest: it needs "kind": "addon", an id and a url`);
-    return null;
+    throw new Error(`${file} is not an add-on manifest: it needs "kind": "addon", an id and a url`);
   }
   return m;
+}
+
+function readAddonManifest(entry, dir) {
+  try {
+    return parseAddonManifest(dir);
+  } catch (e) {
+    usageError(entry, e.message);
+    return null;
+  }
 }
 
 // With no board: the store writes addons.json itself, and a running board reads the change.
@@ -1539,9 +1549,49 @@ async function runAddonAddCli(args, entry) {
   } catch (e) { reportCliError(e); return 1; }
 }
 
+// A manifest changed since the add would add another add-on than the listed one.
+function isManifestOf(dir, { url, run }) {
+  try {
+    const m = parseAddonManifest(dir);
+    return m.url === url && m.run === run;
+  } catch {
+    return false;
+  }
+}
+
+async function runAddonListAllCli(args, sessionId) {
+  const { addonCatalog } = require('./lib/addon-catalog');
+  const found = addonCatalog(offlineAddons().entries(), {
+    sessionId,
+    sessionArg: sessionId === callingSession() ? null : sessionId || '<id>',
+    isManifestOf,
+  });
+  const ids = [...new Set(found.flatMap((a) => a.sessions))];
+  const known = await fetchSessionsByIds(ids, 'Session list', { lite: true }).catch(() => []);
+  const names = new Map(known.map((s) => [s.id, sessionTitle(s) || null]));
+  const addons = found.map((a) => ({ ...a, sessions: a.sessions.map((id) => ({ id, name: names.get(id) ?? null })) }));
+  if (args.includes('--json')) {
+    console.log(JSON.stringify({ addons }, null, 2));
+    return 0;
+  }
+  if (!addons.length) {
+    console.log('No add-ons.');
+    return 0;
+  }
+  const rows = addons.map((a) => {
+    const users = [...(a.global ? ['every session'] : []), ...a.sessions.map((s) => s.name || s.id.slice(0, 8))];
+    return [a.title, a.places.join(', '), a.needs.join(', ') || '-', users.join(', ')];
+  });
+  const [header, ...lines] = tableLines(['TITLE', 'PLACE', 'NEEDS', 'USED IN'], rows);
+  console.log(header);
+  for (const [i, a] of addons.entries()) console.log(`${lines[i]}\n  ${a.add ?? `Already in this session as ${a.here}.`}`);
+  return 0;
+}
+
 async function runAddonListCli(args, entry) {
   const resolved = await optionalSession(entry, args);
   if (!resolved) return 1;
+  if (args.includes('--all')) return runAddonListAllCli(args, resolved.id);
   try {
     const list = await cliGetJson(`/api/addons${sessionQuery(resolved)}`, 'Add-on list');
     if (args.includes('--json')) {
@@ -2224,12 +2274,15 @@ async function runSessionViewCli(args, entry) {
   return 0;
 }
 
-function printTable(header, rows) {
+function tableLines(header, rows) {
   const last = header.length - 1;
   const width = header.map((h, i) => Math.max(h.length, ...rows.map(r => String(r[i]).length)));
   const line = cells => cells.map((c, i) => (i === last ? String(c) : String(c).padEnd(width[i]))).join('  ');
-  console.log(line(header));
-  for (const r of rows) console.log(line(r));
+  return [header, ...rows].map(line);
+}
+
+function printTable(header, rows) {
+  for (const line of tableLines(header, rows)) console.log(line);
 }
 
 const ageOf = (iso) => (iso ? formatAge(Date.now() - new Date(iso).getTime()) : '-');

@@ -13,6 +13,8 @@ An add-on is a page from a server the user runs. It stays on the dock rail of th
 1. Read `claude-code-kanban help addon <verb>`. It names the URL placeholders the board fills per session and when `--global` applies.
 2. Run `claude-code-kanban addon <verb> ...` and report its output line to the user. The user opens the add-on from the rail, or from its tab.
 
+Before you build one, or when the user names one that `addon list` does not show, run `claude-code-kanban addon list --all`: it lists the add-ons of every session.
+
 ## Build a new add-on
 
 When the page does not exist yet, follow [references/build.md](references/build.md), then register it as above.

@@ -630,6 +630,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
   describe('card and addon commands', () => {
     const T1 = 'dddddddd-0000-0000-0000-000000000001';
     const S1 = 'abcdef12-full';
+    const S2 = 'bbbbbbbb-0000-4000-8000-000000000002';
     const POSTS = [
       { id: 'x1', title: 'Plan', key: 'plan', kind: 'markdown', file: null, claim: '/s/x1.md' },
       { id: 'x2', title: 'Chart', key: null, kind: 'html', file: '/w/chart.html', claim: null },
@@ -652,6 +653,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
           if (req.url.startsWith('/api/panes/') && req.method === 'POST') return json({ success: true, tabs: 1 });
           if (req.method === 'POST') return json(o.view);
           if (req.url.startsWith('/api/session/resolve')) return json({ id: S1 });
+          if (req.url.startsWith('/api/sessions?')) return json([{ id: S2, customTitle: 'other work' }]);
           if (req.url === '/api/terminals?show=1') return json({ sessions: o.terminals });
           if (req.url.endsWith('/show')) return json({ sessionId: S1, posts: o.posts });
           if (req.url.startsWith('/api/addons')) return json(o.addons);
@@ -662,7 +664,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       const { port } = srv.address();
       const dir = tempConfigDir({ port, pid: process.pid }, 'tok');
       const run = (args, env = {}) => runCli(args, { CLAUDE_CONFIG_DIR: dir, PORT: String(port), CCK_TERMINAL_ID: T1, ...env });
-      return { run, sent, close: () => srv.close() };
+      return { run, sent, dir, close: () => srv.close() };
     }
 
     it('acts on its own terminal by default, with the terminal token', async () => {
@@ -682,6 +684,30 @@ describe('CLI argument parsing', { concurrency: true }, () => {
           { item: 'addon', action: 'show', id: 'a1' }, { item: 'addon', action: 'show', id: 'a2' }, { item: 'addon', action: 'hide' },
         ]);
         assert.ok(b.sent.every(([m, url, , token]) => m === 'POST' && url === `/api/terminals/${T1}/dock` && token === 'tok'));
+      } finally {
+        b.close();
+      }
+    });
+
+    it('lists the add-ons of every session with the command that adds each, and no param value', async () => {
+      const b = await board();
+      try {
+        const tool = path.join(b.dir, 'tool');
+        const files = { id: 'a1', url: 'http://localhost:4100/?root={root}', title: 'Files', place: 'pane', params: { root: 'C:/other-project' }, run: 'node server.js', cwd: tool };
+        const daily = { id: 'a2', url: 'http://localhost:4200/{sessionId}', title: 'Daily', params: {} };
+        fs.mkdirSync(tool);
+        fs.writeFileSync(path.join(tool, 'addon.json'), JSON.stringify({ kind: 'addon', id: 'files', url: files.url, run: files.run }));
+        fs.writeFileSync(path.join(b.dir, '.cck', 'addons.json'), JSON.stringify({ version: 1, nextId: 3, global: [daily], sessions: { [S2]: { addons: [files], params: { a2: { x: 'other-value' } }, updatedAt: Date.now() } } }));
+        const env = { CLAUDE_CODE_SESSION_ID: S1, PREVIEW_SESSION: '' };
+        const add = `claude-code-kanban addon add --manifest '${tool}' --param 'root=<value>'`;
+        const [text, json, named] = await Promise.all([b.run(['addon', 'list', '--all'], env), b.run(['addon', 'list', '--all', '--json'], env), b.run(['addon', 'list', '--all', '--session', S1], { ...env, CLAUDE_CODE_SESSION_ID: '' })]);
+        assert.equal(text.stdout, `TITLE  PLACE  NEEDS  USED IN\nDaily  rail   -      every session\n  Already in this session as a2.\nFiles  pane   root   other work\n  ${add}\n`, text.stderr);
+        assert.ok(named.stdout.includes(`${add} --session '${S1}'\n`), named.stdout);
+        assert.deepEqual(JSON.parse(json.stdout).addons, [
+          { title: 'Daily', places: ['rail'], global: true, sessions: [], needs: [], here: 'a2', add: null },
+          { title: 'Files', places: ['pane'], global: false, sessions: [{ id: S2, name: 'other work' }], needs: ['root'], here: null, add },
+        ]);
+        assert.deepEqual(b.sent, []);
       } finally {
         b.close();
       }
