@@ -333,10 +333,12 @@ Adds a URL to the rail, or as a tab of the session with `--place pane`, and prin
 ### addon list
 
 ```bash
-claude-code-kanban addon list [--session <id>] [--json]
+claude-code-kanban addon list [--all] [--session <id>] [--json]
 ```
 
 Lists the global add-ons, then the session's, as a table of id, scope, title, URL and params. `--json` prints `{global, session, params}`, where `params` holds the session's own values by add-on id.
+
+`--all` lists every add-on of the config dir, also those of other sessions, each with the command that adds it to this session. `PLACE` is where the add-on shows now. `NEEDS` lists the values that it takes: replace each `<value>` in the printed command before you run it. The list does not show the values that other sessions use, because they can be wrong here or secret. It does show the `--run` command, its `--cwd` folder and the path of the URL, so put a secret in `--param` only. With `--json`, it prints `{addons: [{title, places, global, sessions, needs, here, add, replaces?, agent?}]}`.
 
 ### addon set
 
@@ -345,6 +347,53 @@ claude-code-kanban addon set <id> <k=v> ... [--session <id>]
 ```
 
 Sets a param of an add-on for this session only. `k=` with no value goes back to the add-on's own value.
+
+### addon describe
+
+```bash
+claude-code-kanban addon describe <id> [--session <id>]
+```
+
+Prints how an agent uses the add-on, and its contract: what `addon send` takes and what you can send back from the page. `<id>` is the id that `addon list` prints, or the id in the add-on's `addon.json`. When an add-on of the session and a global one share that id, the command uses the session's. For how to write a contract, see [Add-ons](https://nikiforovall.blog/claude-code-hub/extensibility/add-ons/#exchange-data-with-the-session) in the hub docs.
+
+### addon send
+
+```bash
+claude-code-kanban addon send <id> <file> | - [--session <id>]
+```
+
+Sends data or requests to an add-on that has a contract, for one session. `<id>` is as in [`addon describe`](#addon-describe). `<file>` is JSON, and `-` reads it from stdin:
+
+```bash
+echo '{"requests":{"q1":{"input":"version","data":{"title":"Publish 1.4.0?"}}}}' | claude-code-kanban addon send publish -
+```
+
+| Key | Meaning |
+| --- | --- |
+| `data` | What the page shows all the time. It replaces the data that is there |
+| `requests` | `{<request id>: {input, data}}`. `input` is a name from the contract. Each request stays open until you answer it |
+| `withdraw` | A list of the ids of open requests to close |
+| `reset` | `true` empties the record first, with the answers in it |
+
+The command saves all of the file or, with an error, none of it. The same file again changes nothing, unless it has `reset`. A request does not change: withdraw it and send a new id.
+
+Your answers arrive in the session as a prompt that names a file. To report what came of a request, the agent puts it in `data` under the request id.
+
+### addon read
+
+```bash
+claude-code-kanban addon read <id> [--open] [--session <id>]
+```
+
+Prints the add-on's record for one session as JSON: the data, the requests with your answers, and the last pushes from the page. `--open` prints only the open requests. `<id>` is as in [`addon describe`](#addon-describe). `"delivered": false` on a push means that no session got it yet.
+
+### addon move
+
+```bash
+claude-code-kanban addon move <id> --place rail|pane [--session <id>]
+```
+
+Moves an add-on between the rail (`rail`) and a tab of the session (`pane`). It keeps its id, scope, params and server. A global add-on moves in every session, and an add-on of a session only from its own session. The command does not open the add-on: it prints the command that does.
 
 ### addon show
 
