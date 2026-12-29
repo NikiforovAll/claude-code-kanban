@@ -285,7 +285,7 @@ body::before {
   color: var(--chip-color);
 }
 
-.sidebar.collapsed .activity-chips {
+.sidebar.collapsed:not(.peek) .activity-chips {
   display: none;
 }
 
@@ -316,7 +316,7 @@ body::before {
   outline: none;
 }
 
-.sidebar.collapsed .new-session-pill {
+.sidebar.collapsed:not(.peek) .new-session-pill {
   display: none;
 }
 
@@ -366,7 +366,7 @@ body::before {
   background: var(--accent-dim);
 }
 
-.sidebar.collapsed .sidebar-resize-handle {
+.sidebar.collapsed:not(.peek) .sidebar-resize-handle {
   display: none;
 }
 
@@ -1928,22 +1928,33 @@ body.booting .boot-splash {
   background: color-mix(in srgb, var(--warning) 28%, transparent);
 }
 
-.sidebar.collapsed {
+.sidebar.collapsed:not(.peek) {
   width: 48px;
 }
-.sidebar.collapsed .sidebar-section,
-.sidebar.collapsed .sidebar-footer {
+.sidebar.collapsed:not(.peek) .sidebar-section,
+.sidebar.collapsed:not(.peek) .sidebar-footer {
   display: none;
 }
-.sidebar.collapsed .sidebar-header {
+.sidebar.collapsed:not(.peek) .sidebar-header {
   padding: 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 12px;
 }
-.sidebar.collapsed .sidebar-toggle-btn {
+.sidebar.collapsed:not(.peek) .sidebar-toggle-btn {
   position: static;
+}
+/* Lies over the board: the margin keeps the strip's 48px in the layout, so the terminal does not resize. */
+.sidebar.collapsed.peek {
+  z-index: 101;
+  margin-right: calc(48px - var(--sidebar-width, 415px));
+  box-shadow: 4px 0 24px rgba(0, 0, 0, 0.18);
+}
+.sidebar-right .sidebar.collapsed.peek {
+  margin-right: 0;
+  margin-left: calc(48px - var(--sidebar-width, 415px));
+  box-shadow: -4px 0 24px rgba(0, 0, 0, 0.18);
 }
 
 /* #endregion */

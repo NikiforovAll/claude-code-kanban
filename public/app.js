@@ -987,7 +987,10 @@ function initMessagePanelFull() {
   const panel = document.getElementById('message-panel');
   const sidebar = document.querySelector('.sidebar');
   if (sidebar) {
-    const sync = ([e]) => panel.style.setProperty('--sidebar-w', `${e.borderBoxSize[0].inlineSize}px`);
+    const sync = ([e]) => {
+      if (!sidebar.classList.contains('peek'))
+        panel.style.setProperty('--sidebar-w', `${e.borderBoxSize[0].inlineSize}px`);
+    };
     new ResizeObserver(sync).observe(sidebar);
   }
   applyMessagePanelFull(store.getItem(MESSAGE_PANEL_FULL_KEY) === 'true');
@@ -4290,14 +4293,20 @@ async function revealSession(id) {
     lastSessionsHash = '';
     await fetchSessions(true, id);
   }
-  expandSidebar();
   await openSession(id);
   showSessionCard(id);
 }
 
+let cardToShow = null; // opened while the sidebar was hidden, shown when it opens
+
 // After the open: a nested child draws in its parent's place, known once the list has rendered with it.
 function showSessionCard(id) {
   if (currentSessionId !== id) return;
+  if (sidebarHidden()) {
+    cardToShow = id;
+    return;
+  }
+  cardToShow = null;
   const session = sessions.find((s) => s.id === id);
   if (session && uncollapseFor(session)) {
     persistCollapsedGroups();
@@ -7629,7 +7638,7 @@ function setFocusZone(zone, target) {
   if (zone === 'sidebar') {
     const active = document.activeElement;
     if (active?.closest('#main-content, #pane-views')) active.blur();
-    expandSidebar();
+    if (!target) holdSidebarPeek();
     const items = getNavigableItems();
     if (items.length > 0) {
       const targetIdx = target ? items.indexOf(target) : -1;
@@ -7646,6 +7655,7 @@ function setFocusZone(zone, target) {
       }
     }
   } else {
+    closeSidebarPeek();
     // Focusing the board is an explicit nav gesture — restore the highlight.
     taskHighlightDimmed = false;
     // Session changed while in sidebar — reset stale selection
@@ -9798,8 +9808,7 @@ document.addEventListener('keydown', (e) => {
     else if (inPane) setFocusZone('sidebar');
     else if (focusZone === 'sidebar') {
       // Plain unfocus — drop the keyboard cursor without jumping into the board
-      clearKbSelection();
-      focusZone = 'board';
+      dropSidebarZone();
     } else {
       // Nothing open — plain unfocus: drop the task-card selection highlight
       clearTaskSelection();
@@ -14175,12 +14184,7 @@ function setColorTheme(id) {
 //#endregion
 
 //#region SIDEBAR_LAYOUT
-function expandSidebar() {
-  const sidebar = document.querySelector('.sidebar');
-  if (!sidebar.classList.contains('collapsed')) return;
-  sidebar.classList.remove('collapsed');
-  store.setItem(SIDEBAR_COLLAPSED_KEY, false);
-}
+const sidebarHidden = () => !!document.querySelector('.sidebar.collapsed:not(.peek)');
 
 function toggleSidebar() {
   const sidebar = document.querySelector('.sidebar');
@@ -14198,6 +14202,7 @@ function toggleSidebar() {
 function loadSidebarState() {
   const sidebar = document.querySelector('.sidebar');
   if (store.getItem(SIDEBAR_COLLAPSED_KEY) === 'true') {
+  sidebar.classList.remove('peek');
     sidebar.classList.add('collapsed');
   }
   const w = store.getItem(SIDEBAR_WIDTH_KEY);
@@ -14206,9 +14211,82 @@ function loadSidebarState() {
   }
 }
 
+    if (cardToShow) showSessionCard(cardToShow);
 function setTopBarHidden(hidden) {
   if (sessionView.classList.contains('top-bar-hidden') === hidden) return;
   sessionView.classList.toggle('top-bar-hidden', hidden);
+const SIDEBAR_PEEK_OPEN_MS = 150;
+const SIDEBAR_PEEK_CLOSE_MS = 300;
+let sidebarPeekTimer = null;
+let sidebarPeekHeld = false; // opened by the keyboard, so it stays until the focus leaves
+
+// The collapsed sidebar opens over the board while the mouse or the keyboard focus is on it.
+// Only toggleSidebar changes the saved state.
+function openSidebarPeek() {
+  clearTimeout(sidebarPeekTimer);
+  if (!sidebarHidden()) return;
+  document.querySelector('.sidebar').classList.add('peek');
+  if (cardToShow) showSessionCard(cardToShow);
+}
+
+function holdSidebarPeek() {
+  openSidebarPeek();
+  sidebarPeekHeld = true;
+}
+
+function closeSidebarPeek() {
+  clearTimeout(sidebarPeekTimer);
+  const sidebar = document.querySelector('.sidebar');
+  if (!sidebar.classList.contains('peek')) return;
+  // Losing the focus or the pointer calls this again.
+  if (sidebar.matches(':hover') || (sidebarPeekHeld && focusZone === 'sidebar')) return;
+  const active = document.activeElement;
+  const inUse =
+    sgDrag ||
+    document.querySelector('.sg-menu, .sidebar-resize-handle.dragging') ||
+    (sidebar.contains(active) && active.matches('input:not([type=checkbox]), textarea'));
+  if (inUse) {
+    sidebarPeekTimer = setTimeout(closeSidebarPeek, SIDEBAR_PEEK_CLOSE_MS);
+    return;
+  }
+  sidebar.classList.remove('peek');
+  sidebarPeekHeld = false;
+  sidebar.style.width = '';
+  if (focusZone === 'sidebar') setFocusZone('board');
+}
+
+// Drops the keyboard cursor without a jump into the board.
+function dropSidebarZone() {
+  clearKbSelection();
+  focusZone = 'board';
+  closeSidebarPeek();
+}
+
+function initSidebarPeek() {
+  const sidebar = document.querySelector('.sidebar');
+  sidebar.addEventListener('pointerover', (e) => {
+    if (e.pointerType !== 'mouse') return;
+    clearTimeout(sidebarPeekTimer);
+    // The button moves when the sidebar opens, so a mouse on its way to a click must not open it.
+    if (!sidebarHidden() || e.buttons || e.target.closest('.sidebar-toggle-btn')) return;
+    sidebarPeekTimer = setTimeout(openSidebarPeek, SIDEBAR_PEEK_OPEN_MS);
+  });
+  sidebar.addEventListener('pointerleave', () => {
+    clearTimeout(sidebarPeekTimer);
+    sidebarPeekTimer = setTimeout(closeSidebarPeek, SIDEBAR_PEEK_CLOSE_MS);
+  });
+  const leave = () => {
+    if (focusZone === 'sidebar' && sidebar.classList.contains('peek')) dropSidebarZone();
+  };
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('.sidebar, .sg-menu, .modal-overlay')) leave();
+  });
+  // A click in a page tab reaches only the page's own document.
+  window.addEventListener('blur', () => {
+    if (document.activeElement?.matches('iframe')) leave();
+  });
+}
+
   if (!shellDrawerEl().hidden) placeShellDrawer(shellDrawer.frame.session);
 }
 
@@ -14285,7 +14363,7 @@ function initSidebarResize() {
 
   _initDragResize(handle, {
     onStart() {
-      if (sidebar.classList.contains('collapsed')) return false;
+      if (sidebar.classList.contains('collapsed') && !sidebar.classList.contains('peek')) return false;
       startWidth = sidebar.offsetWidth;
       sign = growSign(handle, sidebar);
     },
@@ -19818,9 +19896,7 @@ function restoreTerminalFocus(zone, sessionId) {
 // The terminal stands in for the board, so it takes the board zone however focus arrives
 // (Tab, Alt+`, a click); leaveTerminalPane hands it back to the sidebar.
 function takeBoardZone() {
-  if (focusZone !== 'sidebar') return;
-  clearKbSelection();
-  focusZone = 'board';
+  if (focusZone === 'sidebar') dropSidebarZone();
 }
 terminalPane.addEventListener('focusin', takeBoardZone);
 terminalPane.addEventListener('focusin', () => focusSideOf(terminalPane));
@@ -22295,7 +22371,7 @@ function visibleDialogs() {
 }
 
 function sidebarCardsInView() {
-  if (document.querySelector('.sidebar').classList.contains('collapsed')) return [];
+  if (sidebarHidden()) return [];
   const box = document.getElementById('sessions-list');
   const { top, bottom } = box.getBoundingClientRect();
   return [...box.querySelectorAll('.session-item[data-session-id]')]
@@ -23556,6 +23632,7 @@ msgContentEl.addEventListener('scroll', () => {
 // Load older messages on wheel-up when content doesn't overflow
 msgContentEl.addEventListener('wheel', function (e) {
   if (e.deltaY < 0 && this.scrollTop === 0 && msgHasMore && !msgLoadingMore) {
+initSidebarPeek();
     loadOlderMessages();
   }
 });
