@@ -11520,13 +11520,28 @@ async function handleSessionLaunchedEvent(t) {
   else openSessionFromOutside(id);
 }
 
-function openSessionFromOutside(id, addon) {
+async function openSessionFromOutside(id, addon) {
   if (addon) {
+    const list = await getJson(`${apiPath`/api/addons`}?session=${encodeURIComponent(id)}`);
+    const entry = [...(list?.global || []), ...(list?.session || [])].find((a) => a.id === addon);
+    if (entry?.place === 'pane') return openAddonTab(id, addon, list);
     pendingDockAddon = { sid: id, id: addon };
     setTerminalMode(id, true);
+    if (list) takeAddons(id, list);
   }
   if (newSpecs.has(id)) openPlaceholder(id);
   else handleSessionOpenEvent({ id });
+}
+
+// An add-on's tab needs no terminal, so a session with none does not start Claude.
+async function openAddonTab(sid, id, list) {
+  takeAddons(sid, list);
+  defaultToTerminalOnFirstOpen(sid);
+  setTerminalMode(sid, false);
+  setActiveTab(sid, id);
+  if (sid === paneSessionId()) syncTerminal();
+  else if (newSpecs.has(sid)) openPlaceholder(sid);
+  else await handleSessionOpenEvent({ id: sid });
 }
 
 async function handlePreviewOpenEvent(data) {
@@ -12226,8 +12241,7 @@ function setupEventSource() {
         console.warn('[SSE] Reconnected after drop — forcing full refresh');
         refetchAddons();
         refreshRelays();
-        // The board that started their servers may have restarted, and the servers end with it.
-        reloadAddonTabs((view) => view.dataset.run);
+        reloadRestartedAddons();
         fetchSessions().catch(() => {});
         if (currentSessionId) fetchTasks(currentSessionId);
         refetchPaneLayout();
@@ -14188,6 +14202,7 @@ const sidebarHidden = () => !!document.querySelector('.sidebar.collapsed:not(.pe
 
 function toggleSidebar() {
   const sidebar = document.querySelector('.sidebar');
+  sidebar.classList.remove('peek');
   const collapsed = sidebar.classList.toggle('collapsed');
   store.setItem(SIDEBAR_COLLAPSED_KEY, collapsed);
   if (collapsed) {
@@ -14196,25 +14211,10 @@ function toggleSidebar() {
   } else {
     const w = getComputedStyle(sidebar).getPropertyValue('--sidebar-width');
     if (w) sidebar.style.width = w;
-  }
-}
-
-function loadSidebarState() {
-  const sidebar = document.querySelector('.sidebar');
-  if (store.getItem(SIDEBAR_COLLAPSED_KEY) === 'true') {
-  sidebar.classList.remove('peek');
-    sidebar.classList.add('collapsed');
-  }
-  const w = store.getItem(SIDEBAR_WIDTH_KEY);
-  if (w) {
-    sidebar.style.setProperty('--sidebar-width', w);
-  }
-}
-
     if (cardToShow) showSessionCard(cardToShow);
-function setTopBarHidden(hidden) {
-  if (sessionView.classList.contains('top-bar-hidden') === hidden) return;
-  sessionView.classList.toggle('top-bar-hidden', hidden);
+  }
+}
+
 const SIDEBAR_PEEK_OPEN_MS = 150;
 const SIDEBAR_PEEK_CLOSE_MS = 300;
 let sidebarPeekTimer = null;
@@ -14287,6 +14287,20 @@ function initSidebarPeek() {
   });
 }
 
+function loadSidebarState() {
+  const sidebar = document.querySelector('.sidebar');
+  if (store.getItem(SIDEBAR_COLLAPSED_KEY) === 'true') {
+    sidebar.classList.add('collapsed');
+  }
+  const w = store.getItem(SIDEBAR_WIDTH_KEY);
+  if (w) {
+    sidebar.style.setProperty('--sidebar-width', w);
+  }
+}
+
+function setTopBarHidden(hidden) {
+  if (sessionView.classList.contains('top-bar-hidden') === hidden) return;
+  sessionView.classList.toggle('top-bar-hidden', hidden);
   if (!shellDrawerEl().hidden) placeShellDrawer(shellDrawer.frame.session);
 }
 
@@ -17365,10 +17379,13 @@ function mountPaneUrlFrame(pane, view) {
 const paneWaitHtml = (text) =>
   `<div class="pane-card pane-wait"><div class="pane-card-box"><p>${escapeHtml(text)}</p></div></div>`;
 
+const requestAddonStart = (id) => paneRequest('POST', apiPath`/api/addons/${id}/start`);
+
 // The board starts the page's server when its port does not answer (lib/addon-runner.js). Asked on
 // each load, because a server can go at any time. Resolves the failure card, or '' when the page can load.
-async function startAddon(pane, retryAttr) {
-  const r = await paneRequest('POST', apiPath`/api/addons/${pane.id}/start`);
+async function startAddon(pane, retryAttr, view) {
+  const r = await requestAddonStart(pane.id);
+  if (view) view.serverStartedAt = r.startedAt;
   if (r.state === 'up' || r.state === 'none') return '';
   const extra = r.log ? `<p>Log: <code>${escapeHtml(r.log)}</code></p>` : '';
   return paneCardHtml(`${pane.title} did not start`, r.error || 'No answer', 'Retry', { attr: retryAttr, extra });
@@ -17379,7 +17396,7 @@ async function loadAddonView(sid, pane, view) {
   if (view.firstChild) return;
   if (pane.run) {
     view.innerHTML = paneWaitHtml(`Starting ${pane.title}…`);
-    const failed = await startAddon(pane, 'data-pane-retry');
+    const failed = await startAddon(pane, 'data-pane-retry', view);
     if (!view.isConnected) return;
     view.innerHTML = failed;
     if (failed) return;
@@ -17404,6 +17421,18 @@ function reloadAddonTabs(matches) {
   const views = [...paneFrames.values()].filter((view) => view.dataset.addon && matches(view));
   for (const view of views) dropPaneView(view.dataset.key);
   if (views.length) syncPanes();
+}
+
+// After a lost connection. A page whose server still runs stays, with what the user typed in it.
+async function reloadRestartedAddons() {
+  const reloadIfRestarted = async (view) => {
+    if (view.querySelector('.pane-url-frame')) {
+      const r = await requestAddonStart(view.dataset.addon);
+      if (r.code === 'network' || (r.state === 'up' && r.startedAt === view.serverStartedAt)) return;
+    }
+    reloadAddonTabs((v) => v === view);
+  };
+  await Promise.all([...paneFrames.values()].filter((view) => view.dataset.run).map(reloadIfRestarted));
 }
 
 async function loadPaneView(sid, pane, view, scroll) {
@@ -21729,6 +21758,12 @@ async function fetchAddons(sid, retryMs = 2000) {
   if (list) applyAddons(sid, list);
 }
 
+// A list asked for outside fetchAddons; an answer still on its way is older.
+function takeAddons(sid, list) {
+  addonRequests.delete(sid);
+  applyAddons(sid, list);
+}
+
 function applyAddons(sid, list) {
   const was = addonItems(sid, 'pane');
   addonLists.set(sid, list);
@@ -21781,6 +21816,12 @@ function dockRailButton(id, label, title, on, dot) {
   return `<button type="button" class="dock-rail-btn${on ? ' on' : ''}${dot ? ' dot' : ''}" data-rail="${escapeHtml(id)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}" aria-pressed="${on ? 'true' : 'false'}">${label}</button>`;
 }
 
+// The hub installs add-ons, so without it, or with a hub that has no picker, there is no button.
+function dockRailAdd() {
+  if (!hub.can('hub.addons')) return '';
+  return `<button type="button" class="dock-rail-btn dock-rail-add" data-rail-add title="Add an add-on" aria-label="Add an add-on">+</button>`;
+}
+
 // Runs from every renderShow, so it does no work past a class toggle until a session has add-ons.
 function renderDockRail() {
   const sid = dockSessionId();
@@ -21829,6 +21870,7 @@ function renderDockRail() {
     for (const p of addons) {
       html += dockRailButton(p.id, escapeHtml(addonGlyph(p)), p.title, p === active, false);
     }
+    html += dockRailAdd();
   }
   if (html !== dockRailHtml) {
     dockRailHtml = html;
@@ -22191,7 +22233,7 @@ function startDockRailDrag(e, rail) {
     });
     if (before) {
       if (btn.nextElementSibling !== before) rail.insertBefore(btn, before);
-    } else if (rail.lastElementChild !== btn) rail.appendChild(btn);
+    } else others.at(-1)?.after(btn);
   };
   const end = (ev) => {
     window.removeEventListener('pointermove', move);
@@ -22225,6 +22267,7 @@ function initDockRail() {
   rail.addEventListener('pointerdown', (e) => startDockRailDrag(e, rail));
   rail.addEventListener('click', (e) => {
     if (dockRailDragged) return;
+    if (e.target.closest('[data-rail-add]')) hub.invoke('hub.addons');
     const b = e.target.closest('[data-rail]');
     if (b) dockRailCommand(b.dataset.rail);
   });
@@ -23589,6 +23632,7 @@ initDockRail();
 initAsk();
 for (const k of readStoredList(ACTIVITY_FILTER_KEY)) activityFilter.add(k);
 initSidebarResize();
+initSidebarPeek();
 applyModalZoom();
 applyShowZoom();
 applyUrlZoom();
@@ -23632,7 +23676,6 @@ msgContentEl.addEventListener('scroll', () => {
 // Load older messages on wheel-up when content doesn't overflow
 msgContentEl.addEventListener('wheel', function (e) {
   if (e.deltaY < 0 && this.scrollTop === 0 && msgHasMore && !msgLoadingMore) {
-initSidebarPeek();
     loadOlderMessages();
   }
 });

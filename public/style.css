@@ -4384,6 +4384,11 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
   box-shadow: inset 0 0 0 1px var(--border);
 }
 
+.dock-rail-add {
+  border: 1px dashed var(--border);
+  color: var(--text-muted);
+}
+
 .dock-rail-btn svg {
   width: 13px;
   height: 13px;

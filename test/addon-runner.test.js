@@ -24,8 +24,9 @@ describe('add-on runner', () => {
 
   it('runs the command with PORT set and is up once the port answers', async () => {
     const logDir = tmpDir();
-    let up = false;
-    const runner = createAddonRunner({ logDir, probe: async () => up });
+    const log = path.join(logDir, 'a2.log');
+    const probe = async () => fs.existsSync(log) && fs.readFileSync(log, 'utf8').includes('port ');
+    const runner = createAddonRunner({ logDir, probe });
     const entry = {
       id: 'a2',
       url: 'http://localhost:4118/{cwd}',
@@ -33,15 +34,12 @@ describe('add-on runner', () => {
     };
     const pending = runner.ensure(entry);
     const second = runner.ensure(entry);
-    setTimeout(() => {
-      up = true;
-    }, 400);
     assert.deepEqual(await pending, { state: 'up' });
     assert.deepEqual(await second, { state: 'up' });
     runner.shutdown();
-    assert.match(fs.readFileSync(path.join(logDir, 'a2.log'), 'utf8'), /port 4118/);
+    assert.match(fs.readFileSync(log, 'utf8'), /port 4118/);
     runner.retain([]);
-    assert.equal(fs.existsSync(path.join(logDir, 'a2.log')), false);
+    assert.equal(fs.existsSync(log), false);
   });
 
   it('restarts its own server and leaves one it did not start', async () => {
@@ -58,10 +56,15 @@ describe('add-on runner', () => {
       assert.deepEqual(await runner.ensure(entry), { state: 'up' });
       assert.equal(await runner.status(entry), 'running');
       const first = pid();
+      const started = runner.startedAt(entry);
+      await runner.ensure(entry);
+      assert.equal(runner.startedAt(entry), started);
       assert.deepEqual(await runner.restart(entry), { state: 'up' });
       assert.notEqual(pid(), first);
+      assert.ok(runner.startedAt(entry) > started);
       const other = createAddonRunner({ logDir: tmpDir() });
       assert.equal(await other.status(entry), 'external');
+      assert.equal(other.startedAt(entry), null);
       assert.equal((await other.restart(entry)).state, 'external');
     } finally {
       runner.shutdown();

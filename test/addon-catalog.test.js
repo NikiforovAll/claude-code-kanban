@@ -2,10 +2,47 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { addonCatalog } = require('../lib/addon-catalog');
+const { addonCatalog, pickerRows } = require('../lib/addon-catalog');
 
 const entry = (id, scope, over = {}) => ({ scope, addon: { id, url: 'http://localhost:1/?root={root}&s={sessionId}', title: 'Files', place: 'rail', params: { root: 'C:/secret' }, ...over } });
 const list = (entries, over = {}) => addonCatalog(entries, { sessionId: 's1', sessionArg: null, isManifestOf: () => false, ...over });
+
+describe('pickerRows', () => {
+  it('gives one row per add-on, by its key, with its entry for the session and for every session', () => {
+    const entries = [
+      entry('a1', 's2', { key: 'files' }),
+      entry('a2', 's1', { key: 'files', url: 'http://localhost:2/', place: 'pane' }),
+      entry('a3', 'global', { key: 'daily', icon: 'D' }),
+      entry('a4', 's2', { url: 'http://localhost:4/' }),
+      entry('a5', 's3', { url: 'http://localhost:4/', run: 'node b.js' }),
+      entry('a6', 's3', { url: 'http://localhost:2/' }),
+    ];
+    assert.deepEqual(pickerRows(entries, 's1'), [
+      { id: 'a2', key: 'files', url: 'http://localhost:2/', title: 'Files', icon: null, place: 'pane', needs: [], hints: {}, global: null, here: 'a2', sessions: 3 },
+      { id: 'a3', key: 'daily', url: 'http://localhost:1/?root={root}&s={sessionId}', title: 'Files', icon: 'D', place: 'rail', needs: ['root'], hints: {}, global: 'a3', here: null, sessions: 0 },
+      { id: 'a4', key: null, url: 'http://localhost:4/', title: 'Files', icon: null, place: 'rail', needs: [], hints: {}, global: null, here: null, sessions: 2 },
+    ]);
+    assert.deepEqual(pickerRows(entries, null).map((r) => r.here), [null, null, null]);
+    assert.doesNotMatch(JSON.stringify(pickerRows(entries, 's1')), /secret/);
+  });
+
+  it('takes the hints from the addon.json in the folder of an add-on that needs a value', () => {
+    const asked = [];
+    const hints = (over, manifest) =>
+      pickerRows([entry('a1', 's1', { cwd: 'C:/daily', ...over })], 's1', (dir) => {
+        asked.push(dir);
+        return manifest;
+      })[0].hints;
+    const { url } = entry('a1', 's1').addon;
+    const paramHints = { root: 'Notes folder' };
+    assert.deepEqual(hints({}, { url, paramHints }), paramHints);
+    assert.deepEqual(hints({}, { url: 'http://localhost:7/', paramHints }), {});
+    assert.deepEqual(hints({}, null), {});
+    assert.deepEqual(asked, ['C:/daily', 'C:/daily', 'C:/daily']);
+    assert.deepEqual(hints({ url: 'http://localhost:2/' }, { url, paramHints }), {});
+    assert.equal(asked.length, 3);
+  });
+});
 
 describe('addonCatalog', () => {
   it('makes one item of the entries with the same URL, run and cwd', () => {
@@ -30,6 +67,28 @@ describe('addonCatalog', () => {
     const own = [entry('a1', 's2'), entry('a2', 's1')];
     assert.deepEqual(list(own).map((a) => [a.here, a.add]), [['a2', null]]);
     assert.deepEqual(list([entry('a1', 's2'), entry('a3', 'global')], { sessionId: null }).map((a) => [a.here, a.global, a.sessions]), [['a3', true, ['s2']]]);
+  });
+
+  it('hides each literal value of the address, and keeps the path and the placeholders', () => {
+    const address = (url) => /addon add '([^']*)'/.exec(list([entry('a1', 's2', { url, params: {} })])[0].add)[1];
+    for (const [url, shown] of [
+      ['http://localhost:1/app?token=SECRET&s={sessionId}&k=', 'http://localhost:1/app?token=<value>&s={sessionId}&k='],
+      ['http://me:SE@CRET@localhost:1/{root}#access_token=SECRET', 'http://<value>@localhost:1/{root}#access_token=<value>'],
+      ['http://localhost:1/?SECRET&d={cwd}/SECRET;t=SEC=RET#SECRET', 'http://localhost:1/?<value>&d={cwd}<value>;t=<value>#<value>'],
+      ['http://localhost:1/{cwd}?r={root}', 'http://localhost:1/{cwd}?r={root}'],
+    ]) assert.equal(address(url), shown);
+  });
+
+  it('names the add-on of this session that the command would replace', () => {
+    const run = { run: 'node server.js', cwd: 'C:/tools/files' };
+    const replaces = (theirs, mine, over) => list([entry('a1', 's2', theirs), entry('a2', mine.scope ?? 's1', mine)], over).find((a) => a.add)?.replaces;
+    assert.equal(replaces(run, { run: 'node other.js' }), 'a2');
+    assert.equal(replaces(run, { ...run, cwd: 'C:/tools/copy' }), 'a2');
+    assert.equal(replaces(run, { ...run, url: 'http://localhost:2/' }), undefined);
+    assert.equal(replaces(run, { run: 'node other.js', scope: 's3' }), undefined);
+    const manifest = { isManifestOf: () => true };
+    assert.equal(replaces({ ...run, key: 'files' }, { ...run, key: 'files', url: 'http://localhost:2/' }, manifest), 'a2');
+    assert.equal(replaces({ ...run, key: 'files' }, { run: 'node other.js', key: 'mine' }, manifest), undefined);
   });
 
   it('quotes the command for the shell', () => {

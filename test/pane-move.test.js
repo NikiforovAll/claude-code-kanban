@@ -97,7 +97,7 @@ describe('pane move', { concurrency: true }, () => {
 
   it('keeps the place of an add-on that goes to the rail and back', async (t) => {
     const b = await startBoard(t);
-    const { addon } = await b.api('POST', '/api/addons', { scope: 'global', url: 'http://localhost:4301/', title: 'Tool 1', place: 'pane' });
+    const { addon } = await b.api('POST', '/api/addons', { scope: 'global', url: 'http://localhost:4301/', title: 'Tool 1', defaultPlace: 'pane' });
     await b.move(addon.id, '--after', 'p1');
     const place = (to) => b.api('PUT', `/api/addons/${addon.id}/place`, { place: to, session: S1 });
     await place('rail');
@@ -135,6 +135,9 @@ describe('pane move', { concurrency: true }, () => {
       assert.match(r.err, cases[i][1]);
     });
     assert.deepEqual(await b.tabs(), was);
+    const rename = await b.api('PATCH', `/api/panes/${S1}/${rail.id}`, { title: 'New' });
+    assert.deepEqual([rename.status, rename.error], [404, `${rail.id} is an add-on. Its tab keeps the add-on's title.`]);
+    assert.match((await b.api('DELETE', `/api/panes/${S1}/${rail.id}`)).error, /Remove it with: .* addon rm a\d+$/);
     const post = (id, body) => b.api('POST', `/api/panes/${S1}/${id}/move`, body);
     const statuses = await Promise.all([
       post('p9', { near: 'p1', after: true }), post(rail.id, { near: 'p1', after: true }),

@@ -90,6 +90,7 @@ const { oneLine } = require('./lib/one-line');
 const { createPaneStore, isOwnOrigin } = require('./lib/panes');
 const { createPageQuery, pickScreen, pickClosed, pickDockView } = require('./lib/screen');
 const { setTask } = require('./lib/md-tasks');
+const { pickerRows } = require('./lib/addon-catalog');
 const { createAddonStore, sampleUrl } = require('./lib/addons');
 const { writeJsonAtomic } = require('./lib/write-json-atomic');
 const { createAddonRelay, formatPushMarkdown, openRequests } = require('./lib/addon-relay');
@@ -4661,11 +4662,11 @@ function noTabError(sessionId, id) {
   return { error, code: 'no_pane' };
 }
 
-function noPaneError(sessionId, paneId) {
+function noPaneError(sessionId, paneId, addonHint = `Remove it with: claude-code-kanban addon rm ${paneId}`) {
   const addon = sessionAddons(sessionId).some((a) => a.id === paneId);
   return previewError(
     404,
-    addon ? `${paneId} is an add-on. Remove it with: claude-code-kanban addon rm ${paneId}` : `No pane ${paneId} in session ${sessionId}`,
+    addon ? `${paneId} is an add-on. ${addonHint}` : `No pane ${paneId} in session ${sessionId}`,
     'no_pane',
   );
 }
@@ -4801,7 +4802,7 @@ app.patch('/api/panes/:sessionId/:paneId', (req, res) => {
       throw previewError(400, 'title must be a string, or dock a boolean', 'bad_title');
     }
     const layout = typeof dock === 'boolean' ? panes.setDock(sessionId, paneId, dock) : panes.rename(sessionId, paneId, title);
-    if (!layout) throw noPaneError(sessionId, paneId);
+    if (!layout) throw noPaneError(sessionId, paneId, typeof dock === 'boolean' ? undefined : 'Its tab keeps the add-on\'s title.');
     res.json({ layout });
   } catch (error) {
     paneRouteError(res, error, 'PATCH /api/panes/:paneId');
@@ -4849,11 +4850,11 @@ app.get('/api/addons', (req, res) => {
 
 app.post('/api/addons', (req, res) => {
   try {
-    const { scope, url, title, icon, params, run, cwd, key, place, agent, contract } = req.body || {};
+    const { scope, url, title, icon, params, run, cwd, key, place, defaultPlace, agent, contract, fromSessions } = req.body || {};
     if (typeof scope !== 'string' || !scope) throw previewError(400, "scope must be 'global' or a session id", 'bad_scope');
     // A run command is a command line the board will start, so it needs what dispatch needs.
     if (run && !terminal.authorized(req.get('x-terminal-token'))) return res.status(401).json({ error: 'invalid terminal token' });
-    const result = addons.add(scope, { url, title, icon, params, run, cwd, key, place, agent, contract });
+    const result = addons.add(scope, { url, title, icon, params, run, cwd, key, place, defaultPlace, agent, contract, fromSessions });
     res.status(result.added ? 201 : 200).json(result);
   } catch (error) {
     paneRouteError(res, error, 'POST /api/addons');
@@ -4905,7 +4906,8 @@ app.post('/api/addons/:id/start', async (req, res) => {
   const entry = addons.find(req.params.id)?.addon;
   if (!entry) return res.status(404).json({ error: `No add-on ${req.params.id}`, code: 'no_addon' });
   try {
-    res.json(await addonRunner.ensure(entry));
+    const result = await addonRunner.ensure(entry);
+    res.json({ ...result, startedAt: addonRunner.startedAt(entry) });
   } catch (error) {
     res.status(500).json({ state: 'failed', error: error.message });
   }
@@ -4964,6 +4966,28 @@ app.post('/api/addons/:id/relay/:sessionId/push', relayRoute('POST /api/addons/:
 
 app.post('/api/addons/:id/relay/:sessionId/push/:push/deliver', relayRoute('POST /api/addons/:id/relay/push/deliver', (req, sessionId, addon) =>
   deliverPush(req, sessionId, addon, req.params.push)));
+
+// The hub's add-on picker (lib/addon-catalog.js). The hub installs from its registry with the CLI; a copy
+// starts from an entry of this board, so no request brings a command line and it needs no terminal token.
+const ADDON_PICKER = '/api/hub/addons';
+const readAddonJson = (dir) => readJsonOrNull(path.join(dir, 'addon.json'));
+
+app.get(ADDON_PICKER, (req, res) => {
+  addons.reload();
+  res.json({ addons: pickerRows(addons.entries(), typeof req.query.session === 'string' ? req.query.session : null, readAddonJson) });
+});
+
+app.post(`${ADDON_PICKER}/:id/copy`, (req, res) => {
+  try {
+    const { scope, params, fromSessions } = req.body || {};
+    if (scope !== 'global' && !isUUID(scope)) throw previewError(400, "scope must be 'global' or a session id", 'bad_scope');
+    const result = addons.copyTo(scope, req.params.id, { params, fromSessions: fromSessions === true });
+    if (!result) throw previewError(404, `No add-on ${req.params.id}`, 'no_addon');
+    res.json(result);
+  } catch (error) {
+    paneRouteError(res, error, 'POST /api/hub/addons/:id/copy');
+  }
+});
 
 // The hub's app launcher rows (`launcher.items` in hub-app.json): the global add-ons, then the
 // session add-ons whose server this board runs, with Restart for the ones with a run command.

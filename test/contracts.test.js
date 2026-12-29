@@ -884,6 +884,15 @@ describe('Parser: updateLoopInfo', () => {
     assert.deepEqual(taskIds(filterActiveLoopInfo(info, T0 + 30 * MIN)), ['pending', 'recurring']);
   });
 
+  it('hides a recurring cron past the age that its create result names, and keeps one with no age', () => {
+    const DAY = 24 * 60 * MIN;
+    const created = (id, taskId, maxAgeMs) =>
+      toolUse(id, 'CronCreate', cronInput, { timestamp: new Date(T0).toISOString() }) + toolResult(id, taskId, { toolUseResult: { id: taskId, maxAgeMs } });
+    const info = scan('age.jsonl', created('toolu_c1', 'three-days', 3 * DAY), created('toolu_c2', 'no-age'));
+    assert.deepEqual(taskIds(filterActiveLoopInfo(info, T0 + 3 * DAY)), ['three-days', 'no-age']);
+    assert.deepEqual(taskIds(filterActiveLoopInfo(info, T0 + 3 * DAY + MIN)), ['no-age']);
+  });
+
   it('drops the crons and the pending wakeup that an exit ended', () => {
     const carry = (attachment) => line({ type: 'attachment', attachment: { type: 'session_cron_carry', tasks: [], ...attachment } });
     const before = cronCreated('toolu_c1', 'task-1') + toolUse('toolu_w1', 'ScheduleWakeup', { delaySeconds: 600 });

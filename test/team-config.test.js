@@ -35,6 +35,8 @@ test('an old team config entry is read again only when the file changed', (t) =>
   assert.equal(load('a').name, 'one');
   assert.equal(reads, 1);
   fs.writeFileSync(file, '{"name":"other"}');
+  // Two writes this close can get the same file time.
+  fs.utimesSync(file, 2000, 2000);
   now += 6000;
   assert.equal(load('a').name, 'other');
   assert.equal(reads, 2);

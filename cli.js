@@ -217,17 +217,18 @@ const COMMANDS = {
     summary: 'Put web pages on the dock rail beside the embedded terminal, or in a tab that stays, for this session or every session',
     verbs: {
       add: {
-        summary: 'Add a URL to the dock rail, or as a tab with --place pane; the user opens it from there',
-        usage: 'claude-code-kanban addon add <url> | --manifest <dir> [--title <text>] [--icon <glyph>] [--param <k=v> ...] [--run <cmd> [--cwd <dir>]] [--place rail|pane] [--global [--offline]] [--session <id>] [--json]',
+        summary: 'Add a URL to the dock rail, or as a tab; the user opens it from there',
+        usage: 'claude-code-kanban addon add <url> | --manifest <dir> [--title <text>] [--icon <glyph>] [--param <k=v> ...] [--run <cmd> [--cwd <dir>]] [--place rail|pane] [--global [--from-sessions] [--offline]] [--session <id>] [--json]',
         flags: {
           '<url>': 'An http(s) URL. {sessionId}, {cwd} and {project} are filled for each session, {<name>} from --param',
-          '--manifest <dir>': 'Add the add-on in <dir> from its addon.json (url, title, icon, run, agent, contract), run in <dir>. Its id names the entry, so a repeat add updates it',
+          '--manifest <dir>': 'Add the add-on in <dir> from its addon.json (url, title, icon, run, place, agent, contract), run in <dir>. Its id names the entry, so a repeat add updates it',
           '--offline': 'With --global: write the board\'s addons.json directly, with no board running and no terminal token. A running board picks the change up',
           '--title <text>': 'Rail and header title (default: the host)',
           '--icon <glyph>': 'One or two characters on the rail button (default: the first letter of the title)',
           '--param <k=v>': 'A value for {k} in the URL; repeat for each. `addon set` changes it for one session',
-          '--place <rail|pane>': '`rail` (default): a button beside the terminal. `pane`: a tab in the session\'s tab row, only when the user asks for a tab. A repeat add without it keeps the place',
+          '--place <rail|pane>': '`rail`: a button beside the terminal. `pane`: a tab in the session\'s tab row. The default is the manifest\'s place, else `rail`. Use it only when the user asks for a place. A repeat add without it keeps the place',
           '--global': 'Show it in every session. Use only when the user asks for every session',
+          '--from-sessions': 'With --global: take the add-on off the single sessions that have it, in the same write. Each keeps its values',
           '--run <cmd>': 'The command that starts the page\'s server. The board runs it when the page opens and its localhost port does not answer, with PORT, CCK_URL and CCK_ADDON_ID set',
           '--cwd <dir>': 'Absolute folder to run --run in (default: the board\'s folder)',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
@@ -249,9 +250,9 @@ const COMMANDS = {
         flags: {
           '--all': 'List every add-on of this config dir, also those of other sessions, each with the command that adds it to this session',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
-          '--json': 'Output JSON ({global, session, params: {<id>: {k: v}}}; with --all: {addons: [{title, places, global, sessions: [{id, name}], needs, here, add, agent?}]}, `here` the id it already has in this session)',
+          '--json': 'Output JSON ({global, session, params: {<id>: {k: v}}}; with --all: {addons: [{title, places, global, sessions: [{id, name}], needs, here, add, replaces?, agent?}]}, `here` the id it already has in this session, `replaces` the id of the add-on here that `add` would overwrite)',
         },
-        notes: 'NEEDS lists the values the add-on takes. Replace each <value> in the printed command before you run it. The values other sessions use are not shown, because they can be wrong here: ask the user for a value you do not know.',
+        notes: 'PLACE is where the add-on shows now. The printed command names no place: with --manifest the add-on goes where its addon.json says, else to the rail. Add --place to choose. NEEDS lists the values the add-on takes. Replace each <value> in the printed command before you run it. The values other sessions use are not shown, also those written in the address itself, because they can be wrong here or secret: ask the user for a value you do not know. The --run command, its --cwd folder and the path of the address are shown as they are, so put a secret in --param, never in those.',
         examples: ['claude-code-kanban addon list --all'],
         run: runAddonListCli,
       },
@@ -1399,10 +1400,10 @@ const addonTabs = async (sessionId) =>
   (await sessionAddons(sessionId)).filter((a) => a.place === 'pane').map(({ id, title, target }) => ({ id, kind: 'add-on', title, target }));
 
 // An id goes to the server as it is, so only a name costs a second request. Returns null after printing why.
-async function resolvePaneArg(sessionId, arg) {
+async function resolvePaneArg(sessionId, arg, addonHint = `Remove it with: claude-code-kanban addon rm ${arg}`) {
   if (arg === 'board' || isPaneId(arg)) return arg;
   if (isAddonId(arg)) {
-    console.error(`${arg} is an add-on. Remove it with: claude-code-kanban addon rm ${arg}`);
+    console.error(`${arg} is an add-on. ${addonHint}`);
     return null;
   }
   const { panes } = await cliGetJson(panesPath(sessionId), 'Pane list');
@@ -1475,7 +1476,7 @@ async function runPaneRenameCli(args, entry) {
     if (!out) return 1;
     console.log(`${paneId}  ${out.layout.panes.find((p) => p.id === paneId).title}`);
     return 0;
-  });
+  }, (sessionId, arg) => resolvePaneArg(sessionId, arg, 'Its tab keeps the add-on\'s title.'));
 }
 
 async function runPaneRmCli(args, entry) {
@@ -1628,18 +1629,20 @@ async function runAddonAddCli(args, entry) {
     const dir = path.resolve(manifestDir);
     const m = readAddonManifest(entry, dir);
     if (!m) return 1;
-    spec = { url: m.url, run: m.run, cwd: m.run && dir, title: m.title, icon: m.icon, key: m.id, agent: m.agent, contract: m.contract };
+    spec = { url: m.url, run: m.run, cwd: dir, title: m.title, icon: m.icon, key: m.id, defaultPlace: m.place, agent: m.agent, contract: m.contract };
   } else {
     const cwd = getArgValue(args, 'cwd');
     spec = { url: urlArg, run: getArgValue(args, 'run'), cwd: cwd && path.resolve(cwd) };
   }
-  const { url, run, cwd, key, agent, contract } = spec;
+  const { url, run, cwd, key, defaultPlace, agent, contract } = spec;
   const isGlobal = args.includes('--global');
   const params = addonParams(entry, argValues(args, 'param'));
   if (!params) return 1;
   const offline = args.includes('--offline');
   if (offline && !isGlobal) return usageError(entry, '--offline needs a global entry');
-  if (cwd && !run) return usageError(entry, '--cwd needs --run');
+  const fromSessions = args.includes('--from-sessions');
+  if (fromSessions && !isGlobal) return usageError(entry, '--from-sessions needs --global');
+  if (cwd && !run && !manifestDir) return usageError(entry, '--cwd needs --run');
   const needsToken = run && !offline;
   const token = needsToken ? readTerminalToken() : null;
   if (needsToken && !token) return 1;
@@ -1648,7 +1651,7 @@ async function runAddonAddCli(args, entry) {
   try {
     const icon = getArgValue(args, 'icon') || spec.icon;
     const title = getArgValue(args, 'title') || spec.title || '';
-    const fields = { ...(key && { key }), url, title, ...(icon && { icon }), params, ...(run && { run, ...(cwd && { cwd }) }), ...(place && { place }), ...(agent && { agent }), ...(contract !== undefined && { contract }) };
+    const fields = { ...(key && { key }), url, title, ...(icon && { icon }), params, ...(run && { run }), ...(cwd && { cwd }), ...(place && { place }), defaultPlace, ...(agent && { agent }), ...(contract !== undefined && { contract }), ...(fromSessions && { fromSessions }) };
     const out = offline
       ? offlineAddons().add(resolved.id, fields)
       : await cliPostJson('/api/addons', { scope: resolved.id, ...fields }, 'Add-on add', token ? { 'x-terminal-token': token } : undefined);
@@ -1696,7 +1699,7 @@ async function runAddonListAllCli(args, sessionId) {
     const users = [...(a.global ? ['every session'] : []), ...a.sessions.map((s) => s.name || s.id.slice(0, 8))];
     return [a.title, a.places.join(', '), a.needs.join(', ') || '-', users.join(', ')];
   });
-  const notes = addons.map((a) => `\n  ${a.add ?? `Already in this session as ${a.here}.`}${agentLine(a)}`);
+  const notes = addons.map((a) => `\n  ${a.add ?? `Already in this session as ${a.here}.`}${a.replaces ? `\n  This command would replace ${a.replaces}, which this session already has.` : ''}${agentLine(a)}`);
   printTable(['TITLE', 'PLACE', 'NEEDS', 'USED IN'], rows, notes);
   return 0;
 }

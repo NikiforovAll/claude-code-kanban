@@ -79,8 +79,10 @@ When the content follows files, the server watches them (`fs.watch`) and pushes 
 
 Put an `addon.json` in the folder. When an agent uses the add-on, give it an `agent` text: when to use the add-on, what to send, and what to do with the answers, or the skill that says so. It holds at most 600 characters and takes the URL's placeholders. `addon add` and `addon list` print it.
 
+`place` is where the add-on shows when it is first added: `rail` (the default) is a button beside the terminal, `pane` is a tab of the session. Use `pane` when the page needs the width of a tab. The user can move it, and a later add keeps that place.
+
 ```json
-{ "manifest": 1, "kind": "addon", "id": "review", "title": "Review", "url": "http://localhost:4100/?session={sessionId}", "run": "node server.js",
+{ "manifest": 1, "kind": "addon", "id": "review", "title": "Review", "url": "http://localhost:4100/?session={sessionId}", "run": "node server.js", "place": "pane",
   "agent": "Send each finding as one `finding`. When the user has answered, fix the accepted ones." }
 ```
 
@@ -149,4 +151,4 @@ A pass does not prove the page follows the theme. The check reads one file, so i
 1. Start the server where the user can see and stop it, such as a tmux window, or ask the user to start it.
 2. Check that it answers 200: `curl -s -o /dev/null -w '%{http_code}' http://localhost:4100/`.
 3. Register it with `claude-code-kanban addon add "<url>" --title <t> --run "<start command>" --cwd <server folder>`, so the board starts the server when the add-on opens, also after a restart. With an `addon.json`, use `claude-code-kanban addon add --manifest <folder>` instead. Add `--global` when the user asked for every session. The server reads its port from `PORT`. It also gets `CCK_URL`, the board's address for the CLI, and `CCK_ADDON_ID`, but not the board's terminal token.
-4. Stop the server you started in step 1, so the board's run owns the port, then tell the user it is on the rail.
+4. Stop the server you started in step 1, so the board's run owns the port, then tell the user where it is: on the rail, or in a tab.

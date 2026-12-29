@@ -135,6 +135,23 @@ describe('add-on store', () => {
     assert.throws(() => addons.add('s1', { url, place: 'dock' }), code('bad_place'));
   });
 
+  it('uses the default place for a new entry only, and a named place wins over it', () => {
+    const addons = memoryStore().open();
+    const manifest = { url: 'http://localhost:1/', key: 'k', defaultPlace: 'pane' };
+    for (const scope of ['s1', 'global']) {
+      const { addon } = addons.add(scope, manifest);
+      assert.equal(addon.place, 'pane');
+      assert.equal('defaultPlace' in addon, false);
+      addons.move(scope === 'global' ? null : scope, addon.id, 'rail');
+      assert.deepEqual([addons.add(scope, manifest).addon.place, addons.add(scope, { ...manifest, url: 'http://localhost:2/' }).addon.place], ['rail', 'rail']);
+      assert.equal(addons.add(scope, { ...manifest, place: 'pane' }).addon.place, 'pane');
+    }
+    assert.equal(addons.add('s2', { ...manifest, place: 'rail' }).addon.place, 'rail');
+    addons.add('s3', { url: manifest.url });
+    assert.equal(addons.add('s3', manifest).addon.place, 'rail', 'an entry that takes the key keeps its place');
+    for (const bad of ['dock', null, '']) assert.throws(() => addons.add('s4', { ...manifest, defaultPlace: bad }), code('bad_place'));
+  });
+
   it('keeps a session that has an add-on past the age limit, up to the cap', () => {
     const { open, clock } = memoryStore();
     const addons = open();
@@ -180,6 +197,8 @@ describe('add-on store', () => {
     assert.throws(() => addons.add('global', { url, run: 'node a.js\nrm -rf x' }), code('bad_run'));
     assert.throws(() => addons.add('global', { url, run: 'node a.js', cwd: 'rel/dir' }), code('bad_run'));
     assert.throws(() => addons.add('global', { url, cwd }), code('bad_run'));
+    assert.equal(memoryStore().open().add('global', { url, cwd, key: 'k' }).addon.cwd, cwd, 'the folder of a manifest with no run');
+    assert.throws(() => addons.add('global', { url, cwd: 'rel/dir', key: 'k' }), code('bad_run'));
     const first = addons.add('global', { url, run: 'node a.js', cwd });
     assert.equal(first.addon.run, 'node a.js');
     assert.equal(first.addon.cwd, cwd);
@@ -249,6 +268,35 @@ describe('add-on store', () => {
     assert.throws(() => add({ agent: { text: 'x' } }), code('bad_agent'));
     assert.equal('agent' in add({ key: 'files' }), false);
     assert.equal(fillAgent('{root} {id, title} {cwd}', { root: 'C:/a b', cwd: undefined }), 'C:/a b {id, title} {cwd}');
+  });
+
+  it('moves the session entries of an add-on to every session in one write, with their values and places', () => {
+    const { open } = memoryStore();
+    let writes = 0;
+    const addons = open(() => writes++);
+    const url = 'http://localhost:4100/?r={root}';
+    const at = (sid, root) => addons.add(sid, { url, key: 'daily', params: { root } }).addon;
+    const [a, b] = [at('s1', 'C:/one'), at('s2', 'C:/all')];
+    const other = addons.add('s1', { url: 'http://localhost:4300/' }).addon;
+    addons.setOrder('s1', [other.id, a.id]);
+    writes = 0;
+    assert.throws(() => addons.add('s1', { url, params: { root: 'x' }, fromSessions: true }), code('bad_scope'));
+    const g = addons.add('global', { url, key: 'daily', params: { root: 'C:/all' }, fromSessions: true }).addon;
+    assert.equal(writes, 1);
+    const [one, two] = [open().list('s1'), open().list('s2')];
+    assert.deepEqual([one.session.map((x) => x.id), one.order, one.params], [[other.id], [other.id, g.id], { [g.id]: { root: 'C:/one' } }]);
+    assert.deepEqual([two.session, two.params], [[], {}]);
+    assert.equal(addons.find(b.id), null);
+  });
+
+  it('copies an entry to another scope without its values', () => {
+    const addons = memoryStore().open();
+    const { addon } = addons.add('s1', { url: 'http://localhost:4100/?r={root}', title: 'Log', params: { root: 'C:/one' }, run: 'node a.js', cwd: 'C:/a' });
+    assert.throws(() => addons.copyTo('s2', addon.id), code('missing_param'));
+    const copied = addons.copyTo('s2', addon.id, { params: { root: 'C:/two' } }).addon;
+    assert.deepEqual([copied.title, copied.run, copied.params], ['Log', 'node a.js', { root: 'C:/two' }]);
+    assert.notEqual(copied.id, addon.id);
+    assert.equal(addons.copyTo('s2', 'a99'), null);
   });
 
   it('keeps a rail order per session, without duplicates or bad ids, and an empty order resets it', () => {

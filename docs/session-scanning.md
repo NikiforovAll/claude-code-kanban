@@ -204,7 +204,7 @@ JSONL is append-only: new tool_use / tool_result lines only appear at the end. S
 ```
 { mtimeMs, size, scannedOffset, birthtimeMs,
   wakeups[],
-  crons[] }   // { id: tool_use id, taskId: null until the result, recurring, nextFireAt, lastFiredAt, … }
+  crons[] }   // { id: tool_use id, taskId: null until the result, recurring, nextFireAt, maxAgeMs, lastFiredAt, … }
 ```
 
 Each call to `updateLoopInfo(path, prev)`:
@@ -222,7 +222,7 @@ Only `assistant` and `user` records hold tool calls to read. An `api-request-blo
 
 | Record | Effect |
 |---|---|
-| `CronCreate` result | sets `taskId` and `nextFireAt`; an error result removes the cron |
+| `CronCreate` result | sets `taskId`, `nextFireAt` and `maxAgeMs`; an error result removes the cron |
 | `CronDelete` call | removes the cron |
 | `scheduled_task_fire` | sets `lastFiredAt` of a recurring cron, removes a one-time cron |
 | `session_cron_carry` with `ended` (exit with "stop tasks") | removes the listed crons; an id that is no known cron is the pending wakeup |
@@ -247,9 +247,9 @@ Two gates run before `JSON.parse`:
 1. **Bytes.** `hasLoopMarker` tests the appended bytes with `Buffer.includes` for `"ScheduleWakeup"` / `"CronCreate"` / `"CronDelete"` / `"scheduled_task_fire"` / `"session_cron_carry"`, and for the id of each `CronCreate` call whose task id is still unknown. Bytes with no marker are never decoded: `scannedOffset` moves to the last `\n` and a partial last line waits for the next call. Most appends take this path.
 2. **Lines.** When the bytes hit, each complete line is checked for the same markers. A tool result is parsed only when it holds `"tool_use_id"` and the id of a pending `CronCreate`, because the scan needs no other result, and a result is always written after its `tool_use`. Other tool results, most lines of a transcript, are skipped.
 
-### 5-min fired-grace filter
+### Fired and expired schedules
 
-`filterActiveLoopInfo` (`lib/parsers.js`) hides wakeups and one-time crons whose fire time is more than `LOOP_FIRED_GRACE_MS` (5 min) in the past. Applied at consumption sites only (`getLoopInfoSummary`, `/api/sessions/:id/loop`), because it depends on the current time; the cached state does not.
+`filterActiveLoopInfo` (`lib/parsers.js`) hides wakeups and one-time crons whose fire time is more than `LOOP_FIRED_GRACE_MS` (5 min) in the past, and recurring crons older than the `maxAgeMs` of their create result: Claude Code deletes those and writes no record of it. A result with no `maxAgeMs` keeps the cron. Applied at consumption sites only (`getLoopInfoSummary`, `/api/sessions/:id/loop`), because it depends on the current time; the cached state does not.
 
 ### Cost summary
 
