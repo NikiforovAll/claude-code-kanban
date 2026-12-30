@@ -231,7 +231,7 @@ const COMMANDS = {
           '--global': 'Show it in every session. Use only when the user asks for every session',
           '--project [<dir>]': 'Show it in every session of the project in <dir> (default: the project of the calling session), with its worktrees. Use only when the user asks for the project. Kanban saves it privately, not in the repo',
           '--from-sessions': 'With --global: take the add-on off the projects and the single sessions that have it. With --project: off the sessions of that project only. Each session keeps its values',
-          '--run <cmd>': 'The command that starts the page\'s server. The board runs it when the page opens and its localhost port does not answer, with PORT, CCK_URL and CCK_ADDON_ID set',
+          '--run <cmd>': 'The command that starts the page\'s server. The board runs it when the page opens and its localhost port does not answer, with PORT, CCK_URL and CCK_ADDON_ID set. The server must listen on PORT: the port in <url> is a preference, and the board takes the next free one when another add-on or program has it',
           '--cwd <dir>': 'Absolute folder to run --run in (default: the board\'s folder)',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
           '--json': 'Output JSON (the add-on entry)',
@@ -254,7 +254,7 @@ const COMMANDS = {
           '--all': 'List every add-on of this config dir, also those of other sessions, each with the command that adds it to this session',
           '--project <dir>': 'List the global add-ons and the ones of the project in <dir>, also when the folder is gone',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
-          '--json': 'Output JSON ({global, project, projectPath, session, params: {<id>: {k: v}}}; with --all: {addons: [{title, places, global, projects, sessions: [{id, name}], needs, here, add, replaces?, agent?}]}, `here` the id it already has in this session, `replaces` the id of the add-on here that `add` would overwrite)',
+          '--json': 'Output JSON ({global, project, projectPath, session, params: {<id>: {k: v}}}, where `url` has the port in use, `authorUrl` is the one it was added with when they differ, and `conflict` names what else uses the port; with --all: {addons: [{title, places, global, projects, sessions: [{id, name}], needs, here, add, replaces?, agent?}]}, `here` the id it already has in this session, `replaces` the id of the add-on here that `add` would overwrite)',
         },
         notes: 'PLACE is where the add-on shows now. The printed command names no place: with --manifest the add-on goes where its addon.json says, else to the rail. Add --place to choose. NEEDS lists the values the add-on takes. Replace each <value> in the printed command before you run it. The values other sessions use are not shown, also those written in the address itself, because they can be wrong here or secret: ask the user for a value you do not know. The --run command, its --cwd folder and the path of the address are shown as they are, so put a secret in --param, never in those.',
         examples: ['claude-code-kanban addon list --all'],
@@ -1608,8 +1608,10 @@ function placeArg(entry, args) {
 // An agent has no use for the drawing, so the output names the file.
 const withIconName = ({ iconSvg, iconFile, ...addon }) => (iconSvg ? { ...addon, icon: iconFile } : addon);
 
-// With no board: the store writes addons.json itself, and a running board reads the change.
-function offlineAddons() {
+const addonPorts = () => require('./lib/addon-ports').createAddonPorts({ configDir: getClaudeDir() });
+
+// With no board: the store writes addons.json itself, and a running board reads the change. `ports` hears of each change.
+function offlineAddons({ ports } = {}) {
   const { createAddonStore } = require('./lib/addons');
   const { stampedJsonFile } = require('./lib/stamped-json-file');
   const { writeJsonAtomic } = require('./lib/write-json-atomic');
@@ -1618,6 +1620,7 @@ function offlineAddons() {
   return createAddonStore({
     ...stampedJsonFile(file('addons.json'), writeJsonAtomic),
     projectFile: stampedJsonFile(file('addon-projects.json'), writeJsonAtomic),
+    onChange: ports?.sync,
     onMove: createAddonRelay({ dir: file('addon-relay'), log: console.error }).move,
   });
 }
@@ -1693,7 +1696,7 @@ async function runAddonAddCli(args, entry) {
     const own = manifestDir ? [...(ownTitle ? ['title'] : []), ...(glyph ? ['icon'] : [])] : [];
     const fields = { ...(key && { key }), url, title, ...(icon && { icon }), ...(iconSvg && { iconSvg, iconFile }), params, ...(run && { run }), ...(cwd && { cwd }), ...(place && { place }), defaultPlace, ...(agent && { agent }), ...(contract !== undefined && { contract }), ...(own.length && { own }), ...(iconError && { keepIcon: true }), ...(fromSessions && { fromSessions }) };
     const out = offline
-      ? addOffline(scope, { ...fields, existing })
+      ? await addOffline(scope, { ...fields, existing })
       : await cliPostJson('/api/addons', { scope, ...fields, ...(manifestDir && { refresh: true }) }, 'Add-on add', token ? { 'x-terminal-token': token } : undefined);
     if (!out && existing) {
       console.log('Not in every session, so there is nothing to update.');
@@ -1713,13 +1716,16 @@ async function runAddonAddCli(args, entry) {
 }
 
 function addOffline(scope, fields) {
-  return require('./lib/addons').addAndRefresh(offlineAddons(), scope, fields, 'all');
+  const { addWithPort } = require('./lib/addon-ports');
+  const ports = addonPorts();
+  const addons = offlineAddons({ ports });
+  return addWithPort(addons, ports, scope, fields, (f) => require('./lib/addons').addAndRefresh(addons, scope, f, 'all'));
 }
 
 function refreshOffline(key, dir) {
   const { refreshNotes } = require('./lib/addons');
   try {
-    const result = offlineAddons().refresh({ key, dir, noRun: 'all' });
+    const result = offlineAddons({ ports: addonPorts() }).refresh({ key, dir, noRun: 'all' });
     for (const line of refreshNotes(result)) console.log(line);
     console.log(`Updated ${key} in ${result.updated.length} place${result.updated.length === 1 ? '' : 's'}.`);
     return 0;
@@ -1769,6 +1775,12 @@ async function runAddonListAllCli(args, sessionId) {
   return 0;
 }
 
+// A board from before the port check has no such route, and shows no conflict.
+async function addonConflicts(addons) {
+  const ids = addons.filter((a) => a.run).map((a) => a.id);
+  return ids.length ? cliGetJson(`/api/addons/conflicts?ids=${ids.join(',')}`, 'Port conflicts').catch(() => ({})) : {};
+}
+
 async function runAddonListCli(args, entry) {
   const resolved = await addonHolder(entry, args);
   if (!resolved) return 1;
@@ -1778,6 +1790,9 @@ async function runAddonListCli(args, entry) {
     const all = await withAgentText(visibleAddons(list), resolved.id, list.params);
     const SCOPES = ['global', 'project', 'session'].filter((s) => list[s]);
     for (const s of SCOPES) list[s] = all.splice(0, list[s].length);
+    const shown = SCOPES.flatMap((s) => list[s]);
+    const conflicts = await addonConflicts(shown);
+    for (const a of shown) if (conflicts[a.id]) a.conflict = conflicts[a.id];
     if (args.includes('--json')) {
       for (const s of SCOPES) list[s] = list[s].map(withIconName);
       console.log(JSON.stringify(list, null, 2));
@@ -1788,7 +1803,7 @@ async function runAddonListCli(args, entry) {
       return [a.id, scope, a.place, a.title, a.url, params];
     });
     if (!rows.length) console.log('No add-ons.');
-    else printTable(['ID', 'SCOPE', 'PLACE', 'TITLE', 'URL', 'PARAMS'], rows, SCOPES.flatMap((s) => list[s]).map(agentLine));
+    else printTable(['ID', 'SCOPE', 'PLACE', 'TITLE', 'URL', 'PARAMS'], rows, shown.map((a) => `${a.conflict ? `\n  Port conflict: ${a.conflict}. Open the add-on to give it another port` : ''}${agentLine(a)}`));
     if (list.project?.length) console.log(`\nProject: ${list.projectPath}`);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
@@ -1907,7 +1922,7 @@ async function runAddonRmCli(args, entry) {
   const resolved = offline ? {} : await addonHolder(entry, args);
   if (!resolved) return 1;
   try {
-    const store = offline ? offlineAddons() : null;
+    const store = offline ? offlineAddons({ ports: addonPorts() }) : null;
     if (store) {
       // Offline is how `ext` drops an extension's add-on, so the key goes from every scope.
       const found = key

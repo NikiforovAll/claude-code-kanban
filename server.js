@@ -92,7 +92,9 @@ const { createPaneStore, isOwnOrigin } = require('./lib/panes');
 const { createPageQuery, pickScreen, pickClosed, pickDockView } = require('./lib/screen');
 const { setTask } = require('./lib/md-tasks');
 const { pickerRows } = require('./lib/addon-catalog');
-const { createAddonStore, refreshNotes, addAndRefresh, sampleUrl } = require('./lib/addons');
+const { targetOf, addressOf, sampleUrl } = require('./lib/addon-address');
+const { createAddonPorts, addWithPort } = require('./lib/addon-ports');
+const { createAddonStore, refreshNotes, addAndRefresh } = require('./lib/addons');
 const { writeJsonAtomic } = require('./lib/write-json-atomic');
 const { createAddonRelay, formatPushMarkdown, openRequests } = require('./lib/addon-relay');
 const { createAddonRunner } = require('./lib/addon-runner');
@@ -4879,7 +4881,9 @@ function addonScope(scope) {
 
 // Stripped as for terminals: the board's env holds the terminal token and the hub's own vars.
 // CCK_ADDON_ID is the entry that started it; entries that start it the same way share it.
+const addonPorts = createAddonPorts({ configDir: CLAUDE_DIR });
 const addonRunner = createAddonRunner({
+  records: addonPorts,
   logDir: path.join(CCK_DIR, 'addons'),
   env: (entry) => ({ ...boardEnv(boardPort && `http://127.0.0.1:${boardPort}`), CCK_ADDON_ID: entry.id }),
 });
@@ -4892,6 +4896,7 @@ const addons = createAddonStore({
   onMove: addonRelay.move,
   onChange: (all) => {
     addonRunner.retain(all);
+    addonPorts.sync(all);
     broadcast({ type: 'addon:changed' });
   },
   isOwnOrigin: (url) => isOwnOrigin(url, { boardPort, boardHosts, hubUrl: process.env.HUB_URL }),
@@ -4915,7 +4920,7 @@ app.get('/api/addons', (req, res) => {
   res.json(addons.list(sessionId, projectQuery(req)));
 });
 
-app.post('/api/addons', (req, res) => {
+app.post('/api/addons', async (req, res) => {
   try {
     const { scope: asked, url, title, icon, iconSvg, iconFile, params, run, cwd, key, place, defaultPlace, agent, contract, own, keepIcon, fromSessions, refresh } = req.body || {};
     const scope = addonScope(asked);
@@ -4923,7 +4928,8 @@ app.post('/api/addons', (req, res) => {
     const mayRun = terminal.authorized(req.get('x-terminal-token'));
     if (run && !mayRun) return res.status(401).json({ error: 'invalid terminal token' });
     const fields = { url, title, icon, iconSvg, iconFile, params, run, cwd, key, place, defaultPlace, agent, contract, own, keepIcon, fromSessions };
-    const result = refresh === true ? addAndRefresh(addons, scope, fields, mayRun ? 'all' : 'safe') : addons.add(scope, fields);
+    const add = refresh === true ? (f) => addAndRefresh(addons, scope, f, mayRun ? 'all' : 'safe') : undefined;
+    const result = await addWithPort(addons, addonPorts, scope, fields, add);
     res.status(result.added ? 201 : 200).json({ ...result, ...(scope.project && { project: scope.project }) });
   } catch (error) {
     paneRouteError(res, error, 'POST /api/addons');
@@ -4975,11 +4981,40 @@ app.post('/api/addons/:id/start', async (req, res) => {
   const entry = addons.find(req.params.id)?.addon;
   if (!entry) return res.status(404).json({ error: `No add-on ${req.params.id}`, code: 'no_addon' });
   try {
-    const result = await addonRunner.ensure(entry);
+    const result = await addonRunner.ensure(entry, { anyway: req.body?.anyway === true });
     res.json({ ...result, startedAt: addonRunner.startedAt(entry) });
   } catch (error) {
     res.status(500).json({ state: 'failed', error: error.message });
   }
+});
+
+// Another port for an add-on whose port another program has. It changes no command, so it needs no terminal token.
+app.post('/api/addons/:id/port', async (req, res) => {
+  try {
+    const entry = addons.find(req.params.id)?.addon;
+    if (!entry?.run) throw previewError(404, `No add-on ${req.params.id} with a run command`, 'no_addon');
+    const { port } = await addonPorts.claim(entry, { usedBy: (p) => addons.portUser(p, entry), avoid: targetOf(entry)?.port });
+    const addon = addons.setPort(entry.id, port);
+    if (!addon) throw previewError(404, `No add-on ${req.params.id}`, 'no_addon');
+    res.json({ addon });
+  } catch (error) {
+    paneRouteError(res, error, 'POST /api/addons/:id/port');
+  }
+});
+
+// Only for `addon list`: it looks at the processes of the computer, so nothing polls it.
+app.get('/api/addons/conflicts', async (req, res) => {
+  const ids = String(req.query.ids ?? '').split(',');
+  const conflicts = {};
+  await Promise.all(
+    addons.entries().map((e) => e.addon).filter((a) => a.run && ids.includes(a.id)).map(async (a) => {
+      const port = targetOf(a)?.port;
+      const other = addons.portUser(port, a);
+      const error = (await addonRunner.conflictOf(a))?.error ?? (other && `${other} has port ${port} too`);
+      if (error) conflicts[a.id] = error;
+    }),
+  );
+  res.json(conflicts);
 });
 
 // The relay between a session and an add-on with a contract (lib/addon-relay.js).
@@ -5070,7 +5105,7 @@ app.get(LAUNCHER_ITEMS, async (_req, res) => {
       const session = scope === 'global' || project ? null : scope;
       let detail = a.url;
       try {
-        detail = new URL(sampleUrl(a.url)).host;
+        detail = new URL(sampleUrl(addressOf(a))).host;
       } catch {}
       if (project) detail += ` · project ${path.basename(project)}`;
       if (session) detail += ` · session ${session.slice(0, 8)}`;
@@ -5099,7 +5134,7 @@ app.post(`${LAUNCHER_ITEMS}/:id/restart`, async (req, res) => {
     if (entry.key) refreshAddons({ key: entry.key });
     const now = addons.find(entry.id)?.addon ?? entry;
     const result = await addonRunner.ensure(now);
-    if (result.state === 'failed') return res.status(409).json(result);
+    if (result.state === 'failed' || result.state === 'conflict') return res.status(409).json(result);
     const ids = addons.entries().map((x) => x.addon).filter((a) => addonRunner.sameServer(entry, a) || addonRunner.sameServer(now, a)).map((a) => a.id);
     broadcast({ type: 'addon:restarted', id: entry.id, ids });
     if (result.state === 'none') return res.json({ state: 'stopped', message: `Stopped ${now.title}: its addon.json has no start command now` });
@@ -5649,6 +5684,7 @@ async function prewarmCaches() {
   const onReady = (actualPort) => {
     boardPort = Number(actualPort);
     refreshAddons();
+    addonRunner.sweep(addons.entries().map((e) => e.addon)).catch((e) => console.warn(`[addons] ${e.message}`));
     terminal.setServerUrl(`http://127.0.0.1:${actualPort}`);
     // The port is configurable and falls back to a random one when taken, so the doorbell
     // mod cannot assume it -- publish the live one where it can read it.

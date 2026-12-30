@@ -64,7 +64,7 @@ describe('refresh from addon.json', () => {
       assert.deepEqual(addons.refresh(), { updated: [before.id], problems: [], icons: [] });
       assert.deepEqual(saved(before.id), {
         ...{ id: before.id, key: 'review', cwd: dir, params: { repo: 'x' }, place: 'pane', addedAt: 1000 },
-        ...{ title: 'New', url: 'http://localhost:4172/?r={repo}', run: 'node new.js', agent: 'New text', relay: true },
+        ...{ title: 'New', url: 'http://localhost:4172/?r={repo}', port: 4171, run: 'node new.js', agent: 'New text', relay: true },
         ...{ iconSvg: svg(2), iconFile: 'icon.svg' },
       });
       if (scope !== 'global') assert.equal(addons.list(scope).global.length, 0);
@@ -279,7 +279,7 @@ describe('refresh on a board', () => {
     return folder;
   }
 
-  it('refreshes at start, and Ctrl+R stops the server that runs when the address, the command and the title change', async (t) => {
+  it('refreshes at start, and Ctrl+R starts the new command on the port that the add-on has when the address, the command and the title change', async (t) => {
     const configDir = scratchConfigDir();
     const [port, next] = [await freePort(), await freePort()];
     const folder = boardFolder(port);
@@ -292,14 +292,14 @@ describe('refresh on a board', () => {
     folder.manifest({ ...V1, title: 'New', url: `http://127.0.0.1:${next}/`, run: 'node new.js' });
     assert.deepEqual(await post('/api/hub/launcher-items/a1/restart'), { state: 'running', message: 'Restarted New' });
     assert.throws(() => process.kill(pid, 0), 'the old server is gone');
-    assert.ok(await (await fetch(`http://127.0.0.1:${next}/`)).text());
+    assert.ok(await (await fetch(`http://127.0.0.1:${port}/`)).text());
     assert.deepEqual(titles(configDir), ['New', 'New', 'New', 'Old']);
     for (const id of ['a1', 'a2', 'a3', 'a4']) assert.ok(entries(configDir).includes(`"params":{"v":"${id}"},"place":"pane"`), id);
 
     const page = { kind: 'addon', id: 'review', title: 'Page now', url: `http://127.0.0.1:${next}/` };
     folder.manifest(page);
     assert.match((await post('/api/hub/launcher-items/a1/restart')).message, /^Stopped Page now/);
-    await assert.rejects(fetch(`http://127.0.0.1:${next}/`));
+    await assert.rejects(fetch(`http://127.0.0.1:${port}/`));
   });
 
   it('starts with the saved copy when addons.json cannot be written', { skip: process.platform !== 'win32' && 'a read-only file stops a rename on Windows only' }, async (t) => {

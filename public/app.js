@@ -17479,7 +17479,32 @@ function mountPaneUrlFrame(pane, view) {
 const paneWaitHtml = (text) =>
   `<div class="pane-card pane-wait"><div class="pane-card-box"><p>${escapeHtml(text)}</p></div></div>`;
 
-const requestAddonStart = (id) => paneRequest('POST', apiPath`/api/addons/${id}/start`);
+const requestAddonStart = (id, body) => paneRequest('POST', apiPath`/api/addons/${id}/start`, body);
+
+function portConflictHtml(pane, { port, by, error }) {
+  const anyway = by ? '' : `<button class="btn" data-addon-anyway="${escapeHtml(pane.id)}">Show anyway</button>`;
+  const extra = `<div class="pane-card-actions"><button class="btn btn-primary" data-addon-port="${escapeHtml(pane.id)}">Use another port</button>${anyway}</div>`;
+  const text = `${pane.title} can start on another port. Drafts and settings that its page saved in the browser stay behind on port ${port}.`;
+  return paneCardHtml(error, text, '', { extra });
+}
+
+document.addEventListener('click', async (e) => {
+  const button = e.target.closest('[data-addon-port], [data-addon-anyway]');
+  if (!button) return;
+  const { addonPort, addonAnyway } = button.dataset;
+  const id = addonPort || addonAnyway;
+  button.disabled = true;
+  const r = addonPort
+    ? await paneRequest('POST', apiPath`/api/addons/${id}/port`)
+    : await requestAddonStart(id, { anyway: true });
+  button.disabled = false;
+  if (r.error && !r.state) showToast(r.error, 'error');
+  // Another port changes the address in the list, and the new list loads the page.
+  if (addonPort || r.error) return;
+  reloadAddonTabs((view) => view.dataset.addon === id);
+  dropDockView(id);
+  renderDockRail();
+});
 
 // The board starts the page's server when its port does not answer (lib/addon-runner.js). Asked on
 // each load, because a server can go at any time. Resolves the failure card, or '' when the page can load.
@@ -17487,6 +17512,7 @@ async function startAddon(pane, retryAttr, view) {
   const r = await requestAddonStart(pane.id);
   if (view) view.serverStartedAt = r.startedAt;
   if (r.state === 'up' || r.state === 'none') return '';
+  if (r.state === 'conflict') return portConflictHtml(pane, r);
   const extra = r.log ? `<p>Log: <code>${escapeHtml(r.log)}</code></p>` : '';
   return paneCardHtml(`${pane.title} did not start`, r.error || 'No answer', 'Retry', { attr: retryAttr, extra });
 }
@@ -19667,8 +19693,13 @@ function sendHostKeys(frames, bridged) {
 
 const urlPaneFrames = () => [...paneViews.querySelectorAll('.pane-url-frame')];
 
-function isAddonOrigin(sid, origin) {
-  return allAddons(addonsOf(sid)).some((a) => URL.parse(a.url)?.origin === origin);
+// The server is asked each time, because another program can take the port of an add-on whose server ended.
+async function isAddonOrigin(sid, origin) {
+  for (const a of allAddons(addonsOf(sid))) {
+    if (URL.parse(a.url)?.origin !== origin) continue;
+    if (!a.run || (await requestAddonStart(a.id)).state === 'up') return true;
+  }
+  return false;
 }
 
 // The dock or URL pane frame a message came from, when the message's origin is that frame's page.
@@ -19680,12 +19711,12 @@ function pageFrameOf(e) {
 
 // An add-on page asks the board to open a local path (`cck-addon:open` {path, pane?, reveal?}):
 // the preview modal, with `pane` a pane of the session, with `reveal` the file manager.
-window.addEventListener('message', (e) => {
+window.addEventListener('message', async (e) => {
   const { type, path: target, reveal, pane } = e.data || {};
   if (type !== 'cck-addon:open' || typeof target !== 'string' || !isLocalHref(target)) return;
   const { dock, frame } = pageFrameOf(e);
   const sid = dock ? dockSid : paneSessionId();
-  if (!frame || !isAddonOrigin(sid, e.origin)) return;
+  if (!frame || !(await isAddonOrigin(sid, e.origin))) return;
   if (reveal === true) revealPath(target);
   else if (pane === true) addPane(target, { sid, show: true });
   else openPreviewByPath(target, undefined, undefined, sid);

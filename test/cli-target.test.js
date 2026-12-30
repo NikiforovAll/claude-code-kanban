@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -27,7 +28,7 @@ function runCli(args, env) {
   delete clean.CLAUDE_DIR;
   delete clean.CCK_URL;
   return new Promise((resolve) => {
-    execFile(process.execPath, [SERVER, ...args], { env: { ...clean, ...env } }, (err, stdout, stderr) => {
+    execFile(process.execPath, [SERVER, ...args], { env: { ...clean, ...(env.CLAUDE_CONFIG_DIR && { CCK_ADDON_PORTS_FILE: path.join(env.CLAUDE_CONFIG_DIR, 'addon-ports.json') }), ...env } }, (err, stdout, stderr) => {
       resolve({ code: err ? err.code : 0, stdout, stderr });
     });
   });
@@ -588,7 +589,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
 
   it('addon verbs call the add-on routes, with the session or the global scope', async () => {
     const seen = [];
-    const global = { id: 'a1', url: 'http://localhost:4200/{sessionId}', title: 'Notes', params: {}, place: 'rail' };
+    const global = { id: 'a1', url: 'http://localhost:4200/{sessionId}', run: 'node server.js', title: 'Notes', params: {}, place: 'rail' };
     const own = { id: 'a2', url: 'http://localhost:4100/?cwd={cwd}&r={repo}', title: 'Changes', params: { repo: 'cck' }, place: 'rail' };
     const srv = http.createServer((req, res) => {
       let raw = '';
@@ -597,6 +598,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
         seen.push(`${req.method} ${req.url} ${raw}`.trim());
         res.setHeader('Content-Type', 'application/json');
         if (req.url.startsWith('/api/session/resolve')) return res.end('{"id":"abcdef12-full"}');
+        if (req.url.startsWith('/api/addons/conflicts')) return res.end('{"a1":"Review uses port 4200"}');
         if (req.method === 'POST') return res.end(JSON.stringify({ addon: own, added: true }));
         if (req.method === 'DELETE') return res.end(JSON.stringify({ addon: own, scope: 'abcdef12-full' }));
         res.end(JSON.stringify({ global: [global], session: [own], params: { a2: { repo: 'kanban' } } }));
@@ -615,6 +617,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       assert.equal((await run(['add', 'http://localhost:4200/{sessionId}', '--from-sessions'])).code, 1);
       const list = await run(['list']);
       assert.match(list.stdout, /a1 +global +rail +Notes +http:\/\/localhost:4200\/\{sessionId\}/);
+      assert.match(list.stdout, /Port conflict: Review uses port 4200/);
       assert.match(list.stdout, /a2 +session +rail +Changes .*repo=kanban/);
       assert.equal((await run(['set', 'a2', 'repo=hub'])).code, 0);
       assert.equal((await run(['rm', 'a2'])).code, 0);
@@ -624,6 +627,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
         'POST /api/addons {"scope":"global","url":"http://localhost:4200/{sessionId}","title":"","params":{}}',
         'POST /api/addons {"scope":"global","url":"http://localhost:4200/{sessionId}","title":"","params":{},"fromSessions":true}',
         'GET /api/addons?session=abcdef12-full',
+        'GET /api/addons/conflicts?ids=a1',
         'PATCH /api/addons/a2 {"session":"abcdef12-full","params":{"repo":"hub"}}',
         'DELETE /api/addons/a2?session=abcdef12-full',
       ]);
@@ -965,7 +969,11 @@ describe('CLI argument parsing', { concurrency: true }, () => {
   it('addon add --manifest --offline writes the global entry from addon.json with no board, and a repeat updates it', async () => {
     const configDir = tempConfigDir();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cck-addon-'));
-    const manifest = { manifest: 1, kind: 'addon', id: 'git-changes', title: 'Changes', icon: '±', url: 'http://localhost:4117/?cwd={cwd}', run: 'node server.js' };
+    const probe = net.createServer().listen(0, '127.0.0.1');
+    await new Promise((r) => probe.once('listening', r));
+    const { port } = probe.address();
+    await new Promise((r) => probe.close(r));
+    const manifest = { manifest: 1, kind: 'addon', id: 'git-changes', title: 'Changes', icon: '±', url: `http://localhost:${port}/?cwd={cwd}`, run: 'node server.js' };
     fs.writeFileSync(path.join(dir, 'addon.json'), JSON.stringify(manifest));
     const cliEnv = { CLAUDE_CONFIG_DIR: configDir, PORT: '1' };
     const first = await runCli(['addon', 'add', '--manifest', dir, '--global', '--offline'], cliEnv);
@@ -976,7 +984,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
     const file = JSON.parse(fs.readFileSync(path.join(configDir, '.cck', 'addons.json'), 'utf8'));
     assert.deepEqual(
       file.global.map(({ addedAt, ...e }) => e),
-      [{ id: 'a1', key: 'git-changes', url: 'http://localhost:4118/?cwd={cwd}', title: 'Changes', icon: '±', run: 'node server.js', cwd: path.resolve(dir), params: {}, place: 'rail' }],
+      [{ id: 'a1', key: 'git-changes', url: 'http://localhost:4118/?cwd={cwd}', title: 'Changes', icon: '±', run: 'node server.js', cwd: path.resolve(dir), params: {}, port, place: 'rail' }],
     );
     const url = await runCli(['addon', 'add', 'http://localhost:1/', '--manifest', dir], cliEnv);
     assert.equal(url.code, 1);

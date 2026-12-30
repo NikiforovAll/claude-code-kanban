@@ -295,7 +295,7 @@ describe('the add-on relay routes and CLI', () => {
     return { status: res.status, ...(await res.json()) };
   };
   const cli = (args, { input, session = S1 } = {}) => new Promise((resolve) => {
-    const env = { ...process.env, CLAUDE_CONFIG_DIR: dir, CCK_URL: base, CLAUDE_CODE_SESSION_ID: session };
+    const env = { ...process.env, CLAUDE_CONFIG_DIR: dir, CCK_ADDON_PORTS_FILE: path.join(dir, 'addon-ports.json'), CCK_URL: base, CLAUDE_CODE_SESSION_ID: session };
     for (const k of ['PREVIEW_SESSION', 'PORT', 'CLAUDE_DIR']) delete env[k];
     const child = execFile(process.execPath, [path.join(__dirname, '..', 'server.js'), 'addon', ...args], { env }, (e, out, err) => resolve({ code: e?.code ?? 0, out, err }));
     child.stdin.end(input ?? '');

@@ -25,7 +25,7 @@ function startServer(extraArgs) {
   // under one (fs-event.c), which kills the server the first time it writes to .cck.
   const dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'cck-term-')));
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), ...extraArgs], {
-    env: { ...process.env, PORT: '0', CLAUDE_CONFIG_DIR: dir, CCK_TERMINAL_TOKEN: TOKEN, CLAUDE_HUB: '', HUB_APP_SETTINGS: '' },
+    env: { ...process.env, PORT: '0', CLAUDE_CONFIG_DIR: dir, CCK_ADDON_PORTS_FILE: path.join(dir, 'addon-ports.json'), CCK_TERMINAL_TOKEN: TOKEN, CLAUDE_HUB: '', HUB_APP_SETTINGS: '' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const port = new Promise((resolve, reject) => {

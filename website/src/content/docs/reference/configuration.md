@@ -36,6 +36,7 @@ When the dir is not `~/.claude`, the installer runs the `claude` CLI with `CLAUD
 | `CCK_TERMINAL` | | JSON config for the embedded terminal. See [Terminal config](#terminal-config). |
 | `CCK_TERMINAL_SHELL` | `--terminal-shell <value>` | Shell for the embedded terminal. |
 | `CCK_TERMINALS_FILE` | | File that keeps the terminals to resume, in place of `<config-dir>/.cck/terminals.json`. Every server on a config dir rewrites that file, so a second server, such as a test board, sets this to its own path. The server does not clean it up. |
+| `CCK_ADDON_PORTS_FILE` | | File that keeps the ports of the add-ons and their servers, in place of `~/.claude-code-kanban/addon-ports.json`. All boards of the user share that file, so a test board sets its own path. When only `CCK_TERMINALS_FILE` is set, the file is `addon-ports.json` in the same folder. |
 | `CCK_TERMINAL_TOKEN` | | Fixed token for the terminal WebSocket. When unset, the server makes a random token on each start. |
 | `CCK_PRIORITY_BOOST` | | Windows only. With the terminal on, the server, each terminal's console host, and the process you type into in an attached terminal run at above-normal priority, so typing stays responsive while other work loads the CPU. Tools those processes start still run at normal priority. Set `0` to turn it off. The hub reads it too. |
 | `MARKETPLACE_URL` | `--marketplace-url <url>` | URL of Claude Code Marketplace that the board links to. |

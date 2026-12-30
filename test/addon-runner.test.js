@@ -3,7 +3,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createAddonRunner, urlPort } = require('../lib/addon-runner');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { urlPort } = require('../lib/addon-address');
+const { createAddonPorts } = require('../lib/addon-ports');
+const { createAddonRunner } = require('../lib/addon-runner');
+const { listeners, startTime, parseNetstat, parseSs } = require('../lib/port-owner');
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cck-addon-runner-'));
 
@@ -14,11 +19,11 @@ describe('add-on runner', () => {
     assert.deepEqual(urlPort('http://[::1]:5000/'), { host: '::1', port: 5000 });
   });
 
-  it('starts nothing for an entry with no run, or when the port answers', async () => {
+  it('starts nothing for an entry with no run, or when another program answers the port', async () => {
     const logDir = tmpDir();
     const runner = createAddonRunner({ logDir, probe: async () => true });
     assert.deepEqual(await runner.ensure({ id: 'a1', url: 'http://localhost:4117/' }), { state: 'none' });
-    assert.deepEqual(await runner.ensure({ id: 'a1', url: 'http://localhost:4117/', run: 'node -e "process.exit(1)"' }), { state: 'up' });
+    assert.deepEqual(await runner.ensure({ id: 'a1', url: 'http://localhost:4117/', run: 'node -e "process.exit(1)"' }), { state: 'conflict', port: 4117, error: 'Another program uses port 4117' });
     assert.equal(fs.existsSync(path.join(logDir, 'a1.log')), false);
   });
 
@@ -183,5 +188,172 @@ describe('add-on runner', () => {
     assert.equal(runner.sameServer(entry, { ...entry, id: 'a6', url: 'http://localhost:4131/?s=2' }), true);
     assert.equal(runner.sameServer(entry, { ...entry, id: 'a7', run: 'node other.js' }), false);
     assert.equal(runner.sameServer({ id: 'a8', url: entry.url }, { id: 'a9', url: entry.url }), false);
+  });
+});
+
+describe('the server on the port of an add-on', () => {
+  const DEAD = 2 ** 31 - 2;
+  const listen = `require('net').createServer().listen(+process.env.PORT, '127.0.0.1')`;
+  const run = `node -e "${listen}"`;
+  const freePort = () =>
+    new Promise((resolve) => {
+      const srv = require('node:net').createServer().listen(0, '127.0.0.1', () => {
+        const { port } = srv.address();
+        srv.close(() => resolve(port));
+      });
+    });
+  const until = async (test) => {
+    for (let i = 0; i < 100; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.fail(`timed out: ${test}`);
+  };
+
+  // Boards on the config dirs of one user, with a count of the process queries. `boardPid` of one that is "killed" is dead.
+  function computer(t) {
+    const root = tmpDir();
+    const calls = { listeners: 0, startTime: 0 };
+    const owner = {
+      listeners: (port) => (calls.listeners++, listeners(port)),
+      startTime: (pid) => (calls.startTime++, startTime(pid)),
+    };
+    const board = (dir = 'a', boardPid = process.pid) => {
+      fs.mkdirSync(path.join(root, dir), { recursive: true });
+      const records = createAddonPorts({ configDir: path.join(root, dir), file: path.join(root, 'ports.json') });
+      const runner = createAddonRunner({ logDir: path.join(root, dir, 'logs'), records, owner, boardPid });
+      t.after(() => runner.shutdown());
+      return { ...runner, records, recorded: () => until(() => records.servers().some((r) => r.pid && r.boardPid === boardPid)) };
+    };
+    return { board, calls };
+  }
+
+  // A server that no board knows, as a developer starts it.
+  async function foreign(t, port) {
+    const child = spawn(process.execPath, ['-e', listen], { env: { ...process.env, PORT: String(port) }, stdio: 'ignore' });
+    t.after(() => child.kill());
+    await until(async () => (await listeners(port))?.length);
+    return child;
+  }
+
+  it('reads who listens from the tools of each system', () => {
+    const netstat = ['  TCP    127.0.0.1:4172     0.0.0.0:0      LISTENING    77', '  TCP    [::1]:4172     [::]:0      ABHÖREN    78', '  TCP    [::1]:4172    [::1]:9    ESTABLISHED    79', '  TCP    0.0.0.0:14172     0.0.0.0:0      LISTENING    80'];
+    assert.deepEqual(parseNetstat(netstat.join('\r\n'), 4172), [77, 78]);
+    assert.deepEqual(parseSs('LISTEN 0 511 127.0.0.1:4172 0.0.0.0:* users:(("node",pid=77,fd=18))'), [77]);
+  });
+
+  it('shows no page of another program, until the user says so, and only on that board', async (t) => {
+    const { board, calls } = computer(t);
+    const port = await freePort();
+    const entry = { id: 'a1', title: 'Review', url: `http://127.0.0.1:${port}/`, port, run };
+    await foreign(t, port);
+    const one = board();
+    const conflict = { state: 'conflict', port, error: `Another program uses port ${port}` };
+    assert.deepEqual(await one.ensure(entry), conflict);
+    assert.deepEqual(await one.conflictOf(entry), conflict);
+    assert.deepEqual(await one.ensure(entry, { anyway: true }), { state: 'up' });
+    assert.deepEqual(await one.ensure(entry), { state: 'up' });
+    assert.equal(await one.conflictOf(entry), null);
+    assert.equal((await board('a', process.ppid).ensure(entry)).state, 'conflict');
+    assert.equal(calls.startTime, 0, 'an unknown program costs no PowerShell');
+  });
+
+  it('names another add-on on the port, and never shows it', async (t) => {
+    const { board } = computer(t);
+    const port = await freePort();
+    const mine = { id: 'a1', title: 'Review', url: `http://127.0.0.1:${port}/`, run };
+    const other = { ...mine, id: 'a2', title: 'Notes', cwd: os.tmpdir() };
+    const one = board();
+    await one.ensure(mine);
+    await one.recorded();
+    assert.deepEqual(await one.ensure(other, { anyway: true }), { state: 'conflict', port, by: 'Review', error: `Review uses port ${port}` });
+    assert.equal((await one.ensure(mine)).state, 'up');
+  });
+
+  it("shares the server of another board of its config dir, and of another dir only without a port of its own", async (t) => {
+    const { board, calls } = computer(t);
+    const port = await freePort();
+    const entry = { id: 'a1', title: 'Review', url: `http://127.0.0.1:${port}/`, port, run };
+    const one = board('a');
+    await one.ensure(entry);
+    await one.recorded();
+    const asked = { ...calls };
+    await one.ensure(entry);
+    assert.deepEqual(calls, asked, 'its own server costs no process query');
+    const second = board('a', process.ppid);
+    assert.deepEqual(await second.ensure(entry), { state: 'up' });
+    assert.deepEqual(await second.ensure(entry), { state: 'up' });
+    assert.equal(calls.startTime - asked.startTime, 1, 'the start time is asked once for a process');
+    const other = board('b', process.ppid);
+    assert.match((await other.ensure(entry)).error, /^Review in .* uses port/);
+    assert.deepEqual(await other.ensure({ ...entry, port: undefined }), { state: 'up' });
+    for (const b of [second, other]) {
+      await b.sweep([]);
+      b.retain([]);
+      b.shutdown();
+    }
+    assert.equal(await one.status(entry), 'running');
+    assert.equal((await listeners(port)).length, 1);
+  });
+
+  it('knows its server after the shell has ended, and stops it', async (t) => {
+    const { board } = computer(t);
+    const port = await freePort();
+    const dir = tmpDir();
+    fs.writeFileSync(path.join(dir, 'server.js'), listen);
+    fs.writeFileSync(path.join(dir, 'start.js'), `require('child_process').spawn(process.execPath, ['server.js'], { detached: true, stdio: 'ignore' }).unref(); setTimeout(() => process.exit(), 1500)`);
+    const entry = { id: 'a1', title: 'Review', url: `http://127.0.0.1:${port}/`, port, run: 'node start.js', cwd: dir };
+    const one = board();
+    assert.deepEqual(await one.ensure(entry), { state: 'up' });
+    await one.recorded();
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.deepEqual(await one.ensure(entry), { state: 'up' });
+    assert.deepEqual([one.owns(entry), await one.status(entry)], [true, 'running']);
+    assert.equal(await one.stop(entry), null);
+    assert.deepEqual([await one.status(entry), one.records.servers()], ['stopped', []]);
+  });
+
+  // What a board that was killed leaves: its server, and the record with the pid of a board that is gone.
+  async function leftover(t, records, port, more) {
+    const child = await foreign(t, port);
+    const record = { port, pid: child.pid, startedAt: await startTime(child.pid), run, cwd: '', title: 'Review', boardPid: DEAD, ...more };
+    records.putServer(record);
+    return child;
+  }
+
+  it('starts the server of a killed board again on the same port', async (t) => {
+    const { board } = computer(t);
+    const port = await freePort();
+    const entry = { id: 'a1', title: 'Review', url: `http://127.0.0.1:${port}/`, port, run };
+    const one = board();
+    const old = await leftover(t, one.records, port);
+    const gone = once(old, 'exit');
+    await one.sweep([entry]);
+    assert.equal(old.exitCode, null, 'an entry needs it, so it waits for the open');
+    assert.deepEqual(await one.ensure(entry), { state: 'up' });
+    await gone;
+    assert.equal(one.owns(entry), true);
+  });
+
+  it('stops the server of a killed board that no entry needs, and never one it cannot be sure of', async (t) => {
+    const { board } = computer(t);
+    const one = board();
+    const ports = [await freePort(), await freePort(), await freePort()];
+    const mine = await leftover(t, one.records, ports[0]);
+    const otherStart = await leftover(t, one.records, ports[1], { startedAt: 1000 });
+    const otherDir = await leftover(t, board('b').records, ports[2]);
+    const gone = once(mine, 'exit');
+    await one.sweep([]);
+    await gone;
+    assert.deepEqual([otherStart.exitCode, otherDir.exitCode], [null, null]);
+    const entry = { id: 'a1', title: 'Review', url: `http://127.0.0.1:${ports[1]}/`, port: ports[1], run };
+    assert.equal((await one.ensure(entry)).error, `Another program uses port ${ports[1]}`);
+  });
+
+  it('names the PORT rule when the server listens on another port', async () => {
+    let time = 0;
+    const runner = createAddonRunner({ logDir: tmpDir(), probe: async () => false, now: () => (time += 5000) });
+    const r = await runner.ensure({ id: 'a1', url: 'http://127.0.0.1:4140/', run: 'node -e "setInterval(() => {}, 1000)"' });
+    assert.match(r.error, /^No answer on port 4140 in 20 s\. The server must listen on the port in the PORT variable$/);
   });
 });

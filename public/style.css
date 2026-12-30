@@ -6187,6 +6187,13 @@ body.show-resizing iframe {
   font-size: 12px;
 }
 
+.pane-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
 .modal.pane-pop-dialog {
   display: flex;
   flex-direction: column;

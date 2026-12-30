@@ -147,6 +147,9 @@ A pass does not prove the page follows the theme. The check reads one file, so i
 
 1. Start the server where the user can see and stop it, such as a tmux window, or ask the user to start it.
 2. Check that it answers 200: `curl -s -o /dev/null -w '%{http_code}' http://localhost:4100/`.
-3. Register it with `claude-code-kanban addon add "<url>" --title <t> --run "<start command>" --cwd <server folder>`, so the board starts the server when the add-on opens, also after a restart. With an `addon.json`, use `claude-code-kanban addon add --manifest <folder>` instead. Add `--global` when the user asked for every session. The server reads its port from `PORT`. It also gets `CCK_URL`, the board's address for the CLI, and `CCK_ADDON_ID`, but not the board's terminal token.
+3. Stop the server you started in step 1. A port that answers is taken, so the add-on would get another one.
+4. Register it with `claude-code-kanban addon add "<url>" --title <t> --run "<start command>" --cwd <server folder>`, so the board starts the server when the add-on opens, also after a restart. With an `addon.json`, use `claude-code-kanban addon add --manifest <folder>` instead. Add `--global` when the user asked for every session. The server must listen on the port in `PORT`: the port in `url` is only the one the add-on prefers, and when it is taken, the board gives the add-on the next free one and the command prints it. A page that needs its own address reads `location`. The server also gets `CCK_URL`, the board's address for the CLI, and `CCK_ADDON_ID`, but not the board's terminal token.
    After a change to `addon.json` or the icon file, run the same command again: it updates the add-on in every session and project that has it. A restart of its server from the hub's app launcher does so too.
-4. Stop the server you started in step 1, so the board's run owns the port, then tell the user where it is: on the rail, or in a tab.
+5. Tell the user where it is: on the rail, or in a tab.
+
+To work on the server by hand after that, start it on the port that `addon list` prints. The board then shows "Another program uses port 4100", and **Show anyway** loads your server until the board stops.
