@@ -432,7 +432,7 @@ describe('the add-on relay routes and CLI', () => {
       assert.equal((await cli(['add', url, '--global', '--offline', '--existing'])).out, 'Not in every session, so there is nothing to update.\n');
       assert.equal((await cli(['rm', id])).code, 0);
     } finally {
-      fs.rmdirSync(link);
+      fs.unlinkSync(link);
     }
   });
 
