@@ -11542,6 +11542,7 @@ function onDockFrameLoad(id, frame) {
 
 function openFolderInAddon(dir, addon) {
   closeSidePanels();
+  dropRailPeek();
   if (dockActivePane()?.id !== addon.id) {
     saveRail(railOwner(), { open: addon.id });
     renderShow();
@@ -19334,6 +19335,7 @@ function toggleShowFocus() {
     return;
   }
   if (!railWanted()) return;
+  dropRailPeek();
   const items = dockItems();
   const pick = itemToFocus(railOf(railOwner()), railIds(items));
   if (!pick) return;
@@ -21320,6 +21322,11 @@ const addonRequests = new Map();
 let dockRailHtml = '';
 let dockRailClaimed = false;
 let dockObserver = null;
+// The item that the panel shows while the pointer is on the rail. It is not open and not saved.
+let railPeek = null;
+// The flags of the card that a peek at it changes, as they were.
+let railPeekCard = null;
+let railPeekTimer = null;
 
 function takeOldRails() {
   const taken = railsFromMaps(...OLD_RAIL_KEYS.map((key) => store.readJson(key, {})));
@@ -21353,14 +21360,16 @@ const cardPlaced = () =>
   wantsTerminal() || ((showState.docked || showState.away) && !showState.collapsed && !showState.held);
 
 // In Tab style the rail's panel and a side panel of the window take turns in one place.
-const railPanelBeside = () => hasTerminalTab() && railBox.classList.contains('show-docked');
+const railPanelBeside = () => hasTerminalTab() && !railPeek && railBox.classList.contains('show-docked');
 
 function closeRailPanel() {
+  if (endRailPeek()) return;
   saveRail(railOwner(), { open: null });
   renderShow();
 }
 
 function yieldRailPanel() {
+  endRailPeek();
   if (!railPanelBeside() || showState.pty !== currentSessionId) return;
   if (paneLog.parentNode === paneSplitBox && !detailPanel.classList.contains('visible')) return;
   const focused = dockItemHasFocus();
@@ -21368,10 +21377,16 @@ function yieldRailPanel() {
   if (focused) leavePanel();
 }
 
+function sidePanels() {
+  const beside = hasTerminalTab();
+  return {
+    log: beside && messagePanelOpen && paneLog.parentNode !== paneSplitBox,
+    details: beside && detailPanel.matches('.visible:not(.expanded)'),
+  };
+}
+
 function closeSidePanels() {
-  if (!hasTerminalTab()) return false;
-  const log = messagePanelOpen && paneLog.parentNode !== paneSplitBox;
-  const details = detailPanel.matches('.visible:not(.expanded)');
+  const { log, details } = sidePanels();
   if (log) toggleMessagePanel();
   if (details) closeDetailPanel();
   return log || details;
@@ -21405,7 +21420,7 @@ function focusShowBody() {
 const SHOW_KEY_COMMANDS = { 'alt+Enter': 'expand', 'alt+shift+Enter': 'dock', 'alt+w': 'close' };
 
 // Docked, the card is a dock item, so it shares the dock's expand with the add-ons.
-const showExpanded = () => (showState.docked ? dockExpanded : showState.expanded);
+const showExpanded = () => (showState.docked ? panelExpanded() : showState.expanded);
 
 const expandTitle = (on, home) => (on ? `Back to the ${home} · Alt+Enter or Esc` : 'Fill the page · Alt+Enter');
 
@@ -21499,7 +21514,7 @@ function setShowView(tid, { collapsed, expanded, docked, away, marked }, post) {
 }
 
 function saveShowView() {
-  setShowView(showState.terminalId, showState, showState.posts[showState.idx]?.id);
+  setShowView(showState.terminalId, { ...showState, ...railPeekCard }, showState.posts[showState.idx]?.id);
 }
 
 function resetShowPosts() {
@@ -21529,6 +21544,7 @@ function syncShowCard() {
   railTab = tab;
   if (drawn === railDrawn && !covers) return;
   railDrawn = drawn;
+  dropRailPeek();
   if (onTerminal) showState.held = false;
   if (pty === showState.pty && tid === showState.terminalId) {
     renderShow();
@@ -21559,7 +21575,7 @@ async function loadShowPosts(tid, { shownId } = {}) {
   showState.idx = at < 0 ? Math.max(0, showState.posts.length - 1) : at;
   const opened = showState.posts.findIndex((p) => p.id === showState.opening);
   showState.opening = null;
-  if (opened >= 0 && !isAddonOpen(railOf(tid))) {
+  if (opened >= 0 && !railPeek && !isAddonOpen(railOf(tid))) {
     showState.idx = opened;
     openShowCard();
     showState.held = !wantsTerminal();
@@ -21651,7 +21667,8 @@ function showHeaderHtml(p) {
   const i = showState.idx;
   const key = p.key ? `<span class="show-sep">·</span><span class="show-key">${escapeHtml(p.key)}</span>` : '';
   const btn = (...args) => showBtnHtml('show', ...args);
-  const { collapsed, docked } = showState;
+  const { collapsed } = showState;
+  const { docked } = railPeekCard ?? showState;
   // Collapsed, the header is all there is, so it carries the mark of its own card too.
   const mark = Object.keys(showState.marked).some((id) => collapsed || id !== p.id);
   const expanded = showExpanded();
@@ -21674,7 +21691,7 @@ function showTicksHtml() {
 }
 
 const hasShowMarks = () => Object.keys(showState.marked).length > 0;
-const cardChosen = () => railOf(railOwner()).open === RAIL_CARD;
+const cardChosen = () => railOnScreen().open === RAIL_CARD;
 const cardOpen = () => cardChosen() && showState.posts.length > 0;
 
 // The card as one of the rail's items: all that the rail reads of it. A docked card keeps its space while its posts
@@ -22065,7 +22082,7 @@ function fitDockWidth() {
   const w = dockHostWidth();
   if (w <= 0) return;
   const room = dockRoom(w);
-  railBox.classList.toggle('panel-over', !room || dockExpanded);
+  railBox.classList.toggle('panel-over', !room || panelLiesOver());
   setShowDockWidth(showDockWidth(showDockW, w, room));
 }
 
@@ -22128,6 +22145,7 @@ function addonItems(sid, place) {
     project: project.includes(a) ? projectPath : null,
     place: a.place,
     run: !!a.run,
+    cwd: a.cwd,
     hasSettings: !!a.settings?.length,
     unsettled: list.unsettled?.[a.id] || 0,
   }));
@@ -22244,7 +22262,7 @@ function refetchAddons() {
 }
 
 function dockActivePane(items = dockItems()) {
-  const { open } = railOf(railOwner());
+  const { open } = railOnScreen();
   return items.find((p) => p.id === open) || null;
 }
 
@@ -22262,7 +22280,7 @@ const railIds = (items) =>
   );
 
 function dockOnScreen(items = dockItems()) {
-  const id = shownItem(railOf(railOwner()), railIds(items));
+  const id = shownItem(railOnScreen(), railIds(items));
   return id === RAIL_CARD && !cardPlaced() ? null : id;
 }
 
@@ -22290,7 +22308,9 @@ function renderDockRail() {
   if (pendingDockAddon?.sid === sid && addons.some((p) => p.id === pendingDockAddon.id)) {
     saveRail(railOwner(), { open: pendingDockAddon.id });
     pendingDockAddon = null;
+    if (dropRailPeek()) drawShowCard();
   }
+  if (railPeek && !railIds(addons).includes(railPeek)) dropRailPeek();
   // The address of an add-on with settings is known only from the session's own list.
   const waits = sid && !addonLists.has(sid);
   for (const [id, view] of dockFrames) {
@@ -22304,13 +22324,15 @@ function renderDockRail() {
   const card = cardItem();
   const active = dockActivePane(addons);
   const onScreen = dockOnScreen(addons);
-  if (onScreen) saveRail(railOwner(), { last: onScreen });
+  if (onScreen && !railPeek) saveRail(railOwner(), { last: onScreen });
   railBox.classList.toggle('dock-rail-on', on);
   railBox.classList.toggle('terminal-on', wantsTerminal());
   sessionView.classList.toggle('rail-tabs', on);
   document.querySelector('.app').classList.toggle('rail-beside', on && tabStyle);
   rail.hidden = !on;
   const docked = !!active || card.takesSpace;
+  // Before fitDockWidth measures: the terminal would get the narrow width for a moment, and blink.
+  if (docked && panelLiesOver()) railBox.classList.add('panel-over');
   railBox.classList.toggle('show-docked', docked);
   railBox.classList.toggle('addon-docked', !!active);
   if (!docked) railBox.classList.remove('panel-over');
@@ -22376,12 +22398,12 @@ function renderDockAddon(pane) {
     open.setAttribute('aria-label', open.title);
     panel.querySelector('[data-dock="pane"]').hidden = !pane.addon;
     panel.querySelector('[data-dock="settings"]').hidden = !pane.hasSettings;
-    panel.classList.toggle('expanded', dockExpanded);
+    panel.classList.toggle('expanded', panelExpanded());
     panel.style.setProperty('--show-term-font', `${currentTerminalFontSize()}px`);
     const expand = panel.querySelector('[data-dock="expand"]');
-    const label = expandTitle(dockExpanded, 'dock');
+    const label = expandTitle(panelExpanded(), 'dock');
     if (expand.title !== label) {
-      expand.innerHTML = showIcon(dockExpanded ? 'restore' : 'expand');
+      expand.innerHTML = showIcon(panelExpanded() ? 'restore' : 'expand');
       expand.title = label;
       expand.setAttribute('aria-label', label);
     }
@@ -22480,6 +22502,7 @@ function saveDockExpanded(on) {
 }
 
 function setDockExpanded(on) {
+  keepRailPeek();
   saveDockExpanded(on);
   renderShow();
 }
@@ -22493,8 +22516,8 @@ function dockHeadKey(e) {
   if (combo === 'alt+w') {
     closeRailPanel();
     leavePanel();
-  } else if (combo === 'alt+Enter') setDockExpanded(!dockExpanded);
-  else if (combo === 'Escape' && dockExpanded) setDockExpanded(false);
+  } else if (combo === 'alt+Enter') setDockExpanded(!panelExpanded());
+  else if (combo === 'Escape' && panelExpanded()) setDockExpanded(false);
   else leavePanel();
   return true;
 }
@@ -22567,6 +22590,7 @@ function focusDockFrame(frame) {
 }
 
 function openShowCard(tid = railOwner(), view = showState) {
+  if (view === showState) dropRailPeek();
   if (view.collapsed || railOf(tid).open !== RAIL_CARD) view.away = false;
   saveRail(tid, { open: RAIL_CARD });
   view.collapsed = false;
@@ -22587,6 +22611,7 @@ function handleDockView({ terminalId, sessionId, item, action, target, place }) 
   const show = action === 'show';
   if (live) showState.opening = null;
   if (live && show) closeSidePanels();
+  if (live) endRailPeek();
   const before = live && { on: dockOnScreen(), post: showState.rendered?.id, focused: dockItemHasFocus() };
   if (item === 'addon') {
     if (show) saveRail(tid, { open: target });
@@ -22627,7 +22652,7 @@ function dockItemHasFocus() {
 // Ctrl+` from the panel. An expanded item covers the terminal, so it goes back to its size first.
 function leaveDockItem() {
   if (dockActivePane()) {
-    if (dockExpanded) setDockExpanded(false);
+    if (panelExpanded()) setDockExpanded(false);
   } else if (showExpanded() && !showState.collapsed) showCommand('expand');
   if (wantsTerminal()) focusTerminalPane();
   else {
@@ -22643,21 +22668,32 @@ function moveDockFocus({ on, post }) {
   else if (now === RAIL_CARD && showState.rendered?.id !== post) focusShowBody();
 }
 
+// A collapsed card is only a bar, so it does not count.
+function itemShowing() {
+  const id = dockOnScreen();
+  return id === RAIL_CARD && showState.collapsed ? null : id;
+}
+
+function openRailItem(id) {
+  if (id === RAIL_CARD) openCardHere();
+  else saveRail(railOwner(), { open: id });
+}
+
 // Show and each add-on take the dock in turn; the one on screen hides it.
 // A side panel of the window lies over the panel, so the first click only takes it away.
 function dockRailCommand(id) {
   const covered = closeSidePanels();
-  const open = dockOnScreen() === id && !(id === RAIL_CARD && showState.collapsed);
-  if (open) {
+  dropRailPeek();
+  if (itemShowing() === id) {
     if (!covered) closeRailPanel();
     return;
   }
-  if (id === RAIL_CARD) openCardHere();
-  else saveRail(railOwner(), { open: id });
+  openRailItem(id);
   renderShow();
 }
 
 function stepDockRail(dir) {
+  endRailPeek();
   const items = railIds(dockItems());
   const cur = dockOnScreen();
   const next = stepItem(items, cur, dir);
@@ -22762,8 +22798,94 @@ function startDockRailDrag(e, rail) {
   window.addEventListener('pointercancel', end);
 }
 
+// The pointer on the empty part of the rail shows the last panel over the page, as the collapsed sidebar does.
+function railOnScreen() {
+  const rail = railOf(railOwner());
+  return railPeek ? { ...rail, open: railPeek } : rail;
+}
+
+const panelExpanded = () => dockExpanded && !railPeek;
+const panelLiesOver = () => dockExpanded || !!railPeek;
+
+function setRailPeekTimer(run, ms) {
+  clearTimeout(railPeekTimer);
+  railPeekTimer = run
+    ? setTimeout(() => {
+        railPeekTimer = null;
+        run();
+      }, ms)
+    : null;
+}
+
+function openRailPeek() {
+  const { log, details } = sidePanels();
+  if (railPeek || log || details || itemShowing()) return;
+  const id = itemToPeek(railOf(railOwner()), railIds(dockItems()));
+  if (!id) return;
+  railPeek = id;
+  if (id === RAIL_CARD) {
+    const { collapsed, docked, held } = showState;
+    railPeekCard = { collapsed, docked, held };
+    Object.assign(showState, { collapsed: false, docked: true, held: false });
+  }
+  railBox.classList.add('rail-peek');
+  renderShow();
+}
+
+// Without a render, for what draws the rail next.
+function dropRailPeek() {
+  if (!railPeek) return false;
+  setRailPeekTimer(null);
+  Object.assign(showState, railPeekCard);
+  railPeek = null;
+  railPeekCard = null;
+  railBox.classList.remove('rail-peek');
+  return true;
+}
+
+function endRailPeek() {
+  const ended = dropRailPeek();
+  if (ended) renderShow();
+  return ended;
+}
+
+// The item becomes really open, in the way it was last used. The caller draws it.
+function keepRailPeek() {
+  const id = railPeek;
+  if (dropRailPeek()) openRailItem(id);
+}
+
+const RAIL_PEEK_PARTS = '#dock-rail, #dock-addon, #show-card';
+
+function closeRailPeek() {
+  if (!railPeek || railBox.querySelector(`:is(${RAIL_PEEK_PARTS}):hover`)) return;
+  if (focusArea() === 'panel' || document.body.classList.contains('show-resizing'))
+    setRailPeekTimer(closeRailPeek, SIDEBAR_PEEK_CLOSE_MS);
+  else endRailPeek();
+}
+
+function initRailPeek(rail) {
+  // Not pointerover: it also fires when the icons are drawn again under a pointer that rests, such as after Alt+W.
+  rail.addEventListener('pointermove', (e) => {
+    if (railPeek || railPeekTimer || e.target !== rail || e.pointerType !== 'mouse' || e.buttons) return;
+    if (railBox.classList.contains('show-docked')) return;
+    if (e.clientY > rail.lastElementChild?.getBoundingClientRect().bottom)
+      setRailPeekTimer(openRailPeek, SIDEBAR_PEEK_OPEN_MS);
+  });
+  rail.addEventListener('pointerover', (e) => {
+    if (e.target !== rail) setRailPeekTimer(null);
+  });
+  for (const part of railBox.querySelectorAll(RAIL_PEEK_PARTS)) {
+    part.addEventListener('pointerenter', () => railPeek && setRailPeekTimer(null));
+    part.addEventListener('pointerleave', () =>
+      setRailPeekTimer(railPeek ? closeRailPeek : null, SIDEBAR_PEEK_CLOSE_MS),
+    );
+  }
+}
+
 function initDockRail() {
   const rail = document.getElementById('dock-rail');
+  initRailPeek(rail);
   rail.addEventListener('pointerdown', (e) => startDockRailDrag(e, rail));
   rail.addEventListener('click', (e) => {
     if (dockRailDragged) return;
@@ -22780,7 +22902,7 @@ function initDockRail() {
     const pane = dockActivePane();
     if (!pane) return;
     if (e.target.closest('[data-dock="close"]')) closeRailPanel();
-    else if (e.target.closest('[data-dock="expand"]')) setDockExpanded(!dockExpanded);
+    else if (e.target.closest('[data-dock="expand"]')) setDockExpanded(!panelExpanded());
     else if (e.target.closest('[data-dock="remove"]')) removeDockItem(pane);
     else if (e.target.closest('[data-dock="pane"]')) addPane(pane.target, { sid: dockSid, show: true });
     else if (e.target.closest('[data-dock="settings"]')) openAddonSettings(dockSid, pane.id);
@@ -22808,6 +22930,7 @@ function openAddonMenu(x, y, item, sid) {
     `<div class="addon-menu-head" title="${escapeHtml(item.project || item.target)}"><b>${escapeHtml(item.title)}</b>${addonInstalledText(item)}</div>` +
       (item.hasSettings ? row('settings', 'Settings…') : '') +
       row('copy', 'Copy URL') +
+      (item.cwd ? row('copyPath', 'Copy source path') : '') +
       row('open', 'Open in new tab') +
       row('reload', 'Reload') +
       row('move', item.place === 'rail' ? 'Move to a tab' : 'Move to the rail') +
@@ -22819,6 +22942,9 @@ function openAddonMenu(x, y, item, sid) {
     },
   );
 }
+
+// `--cwd C:/tools` is kept as it was typed.
+const osPath = (p) => (/^[a-z]:/i.test(p) ? p.replaceAll('/', '\\') : p);
 
 const addonSite = (item) => URL.parse(item.target)?.origin;
 const addonZoomLabel = (item) => zoomLabel(pageZooms.get(addonSite(item)) ?? 1);
@@ -22838,6 +22964,7 @@ const ADDON_ACTIONS = {
   zoom: zoomAddon,
   settings: (item, sid) => openAddonSettings(sid, item.id),
   copy: (item) => copyText(item.target, 'URL'),
+  copyPath: (item) => copyText(osPath(item.cwd), 'path'),
   open: (item) => hub.openExternal(item.target),
   reload: (item) => (item.place === 'rail' ? reloadDockItem(item.id) : reloadPane(item.id)),
   move: moveAddon,
@@ -23285,6 +23412,9 @@ function showCommand(cmd) {
     openShowInPane();
     return;
   }
+  if (railPeek && cmd === 'collapse') cmd = 'close';
+  const expand = !showExpanded();
+  if (cmd === 'dock' || cmd === 'expand') keepRailPeek();
   if (cmd === 'prev' || cmd === 'next') {
     const i = showState.idx + (cmd === 'prev' ? -1 : 1);
     if (i < 0 || i >= showState.posts.length) return;
@@ -23297,8 +23427,8 @@ function showCommand(cmd) {
     showState.away = !wantsTerminal();
   } else if (cmd === 'expand') {
     showState.collapsed = false;
-    if (showState.docked) return setDockExpanded(!dockExpanded);
-    showState.expanded = !showState.expanded;
+    if (showState.docked) return setDockExpanded(expand);
+    showState.expanded = expand;
   } else if (cmd === 'close') return closeRailPanel();
   else if (cmd === 'remove') {
     const id = showState.posts[showState.idx]?.id;

@@ -51,6 +51,10 @@ const shownItem = (rail, items) => (items.includes(rail.open) ? rail.open : null
 
 const itemToFocus = (rail, items) => (items.includes(rail.last) ? rail.last : (items[0] ?? null));
 
+// The user asks for a panel, so an add-on comes before a card that was never on screen.
+const itemToPeek = (rail, items) =>
+  items.includes(rail.last) ? rail.last : (items.find((id) => id !== RAIL_CARD) ?? items[0] ?? null);
+
 // With nothing in the panel, down starts at the first item and up at the last.
 function stepItem(items, current, dir) {
   const i = items.indexOf(current);
@@ -72,6 +76,7 @@ if (typeof module === 'object' && module.exports) {
     railItems,
     shownItem,
     itemToFocus,
+    itemToPeek,
     stepItem,
   };
 }

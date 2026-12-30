@@ -396,7 +396,7 @@ describe('Ctrl+` with a dock item open', () => {
     const log = [];
     appFunction('leaveDockItem', {
       dockActivePane: () => addon,
-      dockExpanded: expanded,
+      panelExpanded: () => expanded,
       showExpanded: () => expanded,
       showState: { docked, collapsed },
       setDockExpanded: (on) => log.push(`dock ${on}`),
@@ -690,7 +690,7 @@ describe('show chart palette', () => {
 
 describe('card and addon commands on the page', () => {
   const POSTS = [{ id: 'p1' }, { id: 'p2' }];
-  const FNS = ['saveRail', 'setShowView', 'saveShowView', 'loadShowPosts', 'onShowPosted', 'postOpensCard', 'rememberShowPost', 'markShowPost', 'showCardInView', 'resetShowPosts', 'openShowCard', 'handleDockView', 'drawDockView', 'moveDockFocus', 'railOwner'];
+  const FNS = ['saveRail', 'setShowView', 'saveShowView', 'loadShowPosts', 'onShowPosted', 'postOpensCard', 'rememberShowPost', 'markShowPost', 'showCardInView', 'resetShowPosts', 'openShowCard', 'handleDockView', 'drawDockView', 'moveDockFocus', 'railOwner', 'railOnScreen'];
 
   function page({ live = true, view = { collapsed: true }, addon, focused = false, posts = POSTS, loading = false } = {}) {
     const lists = [];
@@ -708,6 +708,10 @@ describe('card and addon commands on the page', () => {
       closeSidePanels: () => false,
       dockOnScreen: () => rail.shownItem(ctx.rails.t1, rail.railItems(['a1'], ctx.showState.posts.length > 0)),
       dockItemHasFocus: () => focused,
+      railPeek: null,
+      railPeekCard: null,
+      endRailPeek() {},
+      dropRailPeek() {},
       renderShow: () => {
         ctx.renders++;
         ctx.saveShowView();

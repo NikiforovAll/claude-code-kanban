@@ -81,13 +81,15 @@ The rail is at the outer edge of the page, with one icon for the card and one fo
 
 Click an icon to put it in the dock. Click the icon on screen to hide the dock and give the page its width back. In the **Tab** style the dock takes turns with the session log and the task details: when you open one, the other closes. On a narrow window the dock lies over the page.
 
+To look at a panel without opening it, rest the pointer on the empty part of the rail, below the icons. The panel you used last shows over the page, and hides when you move the pointer away from it. It stays while you work in it. Click its icon to keep it open.
+
 The card's icon opens the card in the way you used it last, floating or docked. In the **Tab** style you can also open a floating card on the board or a pane: it is at the top right of the page and stays when you change the tab, until you close it. A floating card that you opened over the terminal stays with the terminal.
 
  Drag an add-on icon up or down to reorder the rail for this session; the card icon stays first. <kbd>Alt+↑</kbd> and <kbd>Alt+↓</kbd> move to the previous or next icon while the terminal or the card has focus, and focus goes to the card or the add-on's header, so <kbd>Alt+Enter</kbd> expands it next. A dot on the card's icon means that a card is new or changed. A short line below an add-on's icon means that items in it wait for you: hold the pointer on the icon to see how many. On a tab, the number is after the name, such as **Judgment Calls (2)**. Only an add-on that counts its items shows this. See [When Claude posts a card](#when-claude-posts-a-card).
 
 Ask Claude to open or close an add-on, and it runs [`addon show`](/claude-code-kanban/reference/cli/#addon-show) or `addon hide`.
 
-Right-click an add-on's icon, or its tab, for its menu. With the focus on the icon, in the dock or in the add-on's tab, press <kbd>Shift+F10</kbd> or the <kbd>Menu</kbd> key. The menu says where the add-on is installed, and has **Settings…** (only for an add-on with settings), **Copy URL**, **Open in new tab**, **Reload**, **Move to a tab** or **Move to the rail**, **Remove from…**, and **Zoom** (only for a tab).
+Right-click an add-on's icon, or its tab, for its menu. With the focus on the icon, in the dock or in the add-on's tab, press <kbd>Shift+F10</kbd> or the <kbd>Menu</kbd> key. The menu says where the add-on is installed, and has **Settings…** (only for an add-on with settings), **Copy URL**, **Copy source path** (the folder of the add-on, only when it has one), **Open in new tab**, **Reload**, **Move to a tab** or **Move to the rail**, **Remove from…**, and **Zoom** (only for a tab).
 
 **Settings…** opens a window with each setting and its value for this session, for this project and for every session, then the default. The value in use is marked. **Set** or **Change** opens a field, <kbd>Enter</kbd> saves it, and **Clear** takes the value away, so the next one in the list is in use. <kbd>Esc</kbd> saves the open field and closes the window. If the value is not valid, the window stays open and says why, and a second <kbd>Esc</kbd> closes it without the value.
 

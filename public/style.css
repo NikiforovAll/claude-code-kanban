@@ -4394,6 +4394,11 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
   --dock-panel-w: 0px;
 }
 
+/* Over the page, as the sidebar's peek. */
+.rail-box.rail-peek {
+  --panel-shadow: -4px 0 24px rgba(0, 0, 0, 0.18);
+}
+
 .rail-box > .pane-split {
   min-width: 0;
   margin-left: var(--dock-start);
@@ -5115,6 +5120,9 @@ body.show-resizing iframe {
   --rail-start: var(--dock-rail-w);
   --rail-end: 0px;
   --panel-shadow: 1px 0 12px rgba(0, 0, 0, 0.04);
+}
+.sidebar-right .rail-box.rail-peek {
+  --panel-shadow: 4px 0 24px rgba(0, 0, 0, 0.18);
 }
 .sidebar-right .rail-box.show-docked {
   --dock-start: calc(var(--dock-panel-w) + var(--rail-start));

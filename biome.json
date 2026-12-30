@@ -97,6 +97,7 @@
           "railItems",
           "shownItem",
           "itemToFocus",
+          "itemToPeek",
           "stepItem",
           "inbox",
           "textMatch"

@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { cleanRail, railsFromMaps, sessionOwner, addonsOfRail, staleSessionRails, railItems, shownItem, itemToFocus, stepItem } = require('../public/rail');
+const { cleanRail, railsFromMaps, sessionOwner, addonsOfRail, staleSessionRails, railItems, shownItem, itemToFocus, itemToPeek, stepItem } = require('../public/rail');
 
 describe('the record of the rail', () => {
   it('leaves out what is not set, and has the same key order for the same content', () => {
@@ -56,6 +56,14 @@ describe('the items of the rail', () => {
     assert.equal(itemToFocus({ last: 'a2' }, ['show', 'a1', 'a2']), 'a2');
     assert.equal(itemToFocus({ last: 'gone' }, ['show', 'a1']), 'show');
     assert.equal(itemToFocus({}, []), null);
+  });
+
+  it('peeks at the last item, else at the first add-on, else at the card', () => {
+    assert.equal(itemToPeek({ last: 'a2' }, ['show', 'a1', 'a2']), 'a2');
+    assert.equal(itemToPeek({ last: 'show' }, ['show', 'a1']), 'show');
+    assert.equal(itemToPeek({ last: 'gone' }, ['show', 'a1']), 'a1');
+    assert.equal(itemToPeek({}, ['show']), 'show');
+    assert.equal(itemToPeek({}, []), null);
   });
 
   it('steps round, from either end when nothing is open', () => {

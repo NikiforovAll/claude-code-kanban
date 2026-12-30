@@ -1,6 +1,7 @@
 // The menu of an add-on and its Settings window, with the keyboard only, in both terminal styles.
 // Run by hand: npm run test:e2e (needs Chrome and playwright-core, see board.mjs).
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { startBoard, wait, waitFor } from './board.mjs';
 
@@ -112,6 +113,30 @@ for (const [name, style] of Object.entries(STYLES)) {
     afterEach(async () => {
       await page?.context().close();
       assert.deepEqual(errors, []);
+    });
+
+    it('copies the folder of an add-on that has one, from its icon and from its tab', async () => {
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: board.url });
+      const folder = board.cwd.replaceAll('\\', '/');
+      const id = await board.addAddon(sid, 'keys', 'Keys', { run: 'node server.js', cwd: folder });
+      const copied = async () => {
+        assert.deepEqual((await menu()).slice(1, 4), ['Copy URL', 'Copy source path', 'Open in new tab']);
+        await page.evaluate(() => navigator.clipboard.writeText(''));
+        await choose('Copy source path');
+        await waitFor(() => page.evaluate(() => navigator.clipboard.readText()), 'the copy');
+        assert.equal(await page.evaluate(() => navigator.clipboard.readText()), path.normalize(folder));
+        await waitFor(() => page.getByText('Copied path').first().isVisible(), 'the toast');
+      };
+      await waitFor(async () => (await page.locator('#dock-rail [data-rail]').count()) === 3, 'the icon');
+      await railFocus('Keys');
+      await press('Shift+F10');
+      await copied();
+      await board.call('PUT', `/api/addons/${id}/place`, { session: sid, place: 'pane' });
+      const tab = page.locator(`.pane-tab[data-pane="${id}"]`).first();
+      await tab.waitFor({ state: 'attached' });
+      if (style === 'quake') await press('Control+Backquote');
+      await tab.click({ button: 'right' });
+      await copied();
     });
 
     it('has one menu for the icon and the tab, with Settings only for an add-on that has some', async () => {

@@ -13,8 +13,8 @@ const constSource = (name) => new RegExp(`^const ${name} =[\\s\\S]*?;$`, 'm').ex
 const FUNCTIONS = [
   'onShowPosted', 'postOpensCard', 'rememberShowPost', 'markShowPost', 'showCardInView', 'seeShowCard', 'loadShowPosts', 'setShowView',
   'saveShowView', 'resetShowPosts', 'dropShowPost', 'onShowRemoved', 'onShowCleared', 'syncShowCard', 'renderShow', 'drawShowCard',
-  'showTicksHtml', 'openShowCard', 'openCardHere', 'saveRail', 'cardItem', 'dockActivePane', 'dockRailCommand', 'closeRailPanel', 'dockOnScreen', 'railOwner',
-  'leaveRailTo', 'takeSessionRail', 'rememberTerminalIds', 'forgetEndedTerminals',
+  'showTicksHtml', 'openShowCard', 'openCardHere', 'saveRail', 'cardItem', 'dockActivePane', 'itemShowing', 'openRailItem', 'dockRailCommand', 'closeRailPanel', 'dockOnScreen', 'railOwner',
+  'railOnScreen', 'setRailPeekTimer', 'openRailPeek', 'dropRailPeek', 'endRailPeek', 'keepRailPeek', 'leaveRailTo', 'takeSessionRail', 'rememberTerminalIds', 'forgetEndedTerminals',
 ];
 
 function element() {
@@ -72,6 +72,9 @@ async function board({ view, posts = ['p1', 'p2'], terminals = { s1: 't1', s2: '
     shownPaneSplit: () => null,
     placeShowCard() {},
     paneSplitBox: null,
+    railBox: element(),
+    sidePanels: () => ({}),
+    clearTimeout,
     closeSidePanels: () => false,
     dockItems: () => ctx.addons,
     getJson: async (url) => structuredClone(server[/terminals\/(\w+)\//.exec(url)[1]]),
@@ -90,10 +93,10 @@ async function board({ view, posts = ['p1', 'p2'], terminals = { s1: 't1', s2: '
   });
   vm.runInContext(
     [
-      'let showHostObserver = null;',
+      'let showHostObserver = null, railPeek = null, railPeekCard = null, railPeekTimer = null;',
       ...['railOf', 'railIds', 'cardChosen', 'cardOpen', 'cardPlaced', 'railWanted', 'hasShowMarks'].map(constSource),
       ...FUNCTIONS.map(fnSource),
-      'this.dockOnScreen = dockOnScreen;',
+      'Object.assign(this, { dockOnScreen, openRailPeek, endRailPeek, keepRailPeek });',
     ].join('\n'),
     ctx,
   );
@@ -509,5 +512,37 @@ describe('the rail on a tab without the terminal, Tab style', () => {
     b.ctx.rememberTerminalIds([]);
     await go(b, false);
     assert.deepEqual([b.savedView('s:s1').open, b.ctx.dockOnScreen()], [null, null]);
+  });
+});
+
+describe('a peek at the card from the rail', () => {
+  const view = { open: null, last: 'show', post: 'p1', collapsed: true };
+
+  it('docks the card without a change of its record', async () => {
+    const b = await board({ view });
+    const before = b.savedView('t1');
+    b.ctx.openRailPeek();
+    assert.deepEqual([b.ctx.dockOnScreen(), b.state.docked, b.state.collapsed, b.bodies], ['show', true, false, ['p1']]);
+    assert.deepEqual(b.savedView('t1'), before);
+    b.ctx.endRailPeek();
+    assert.deepEqual([b.ctx.dockOnScreen(), b.state.docked, b.state.collapsed], [null, false, true]);
+    assert.deepEqual(b.savedView('t1'), before);
+  });
+
+  it('only marks a new card', async () => {
+    const b = await board({ view });
+    b.ctx.openRailPeek();
+    await b.post('p3');
+    assert.deepEqual([b.selected(), b.marks()], ['p1', { p3: 'new' }]);
+    b.ctx.endRailPeek();
+    assert.equal(b.ctx.dockOnScreen(), null);
+  });
+
+  it('opens it for real in the way it was last used', async () => {
+    const b = await board({ view });
+    b.ctx.openRailPeek();
+    b.ctx.keepRailPeek();
+    b.ctx.renderShow();
+    assert.deepEqual(b.flags(), NOTHING);
   });
 });
