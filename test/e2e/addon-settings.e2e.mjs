@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
-import { startBoard, wait, waitFor } from './board.mjs';
+import { focusOf, startBoard, wait, waitFor } from './board.mjs';
 
 const STYLES = { 'Tab style': 'tab', 'Quake style': 'quake' };
 const SETTINGS = [
@@ -134,7 +134,11 @@ for (const [name, style] of Object.entries(STYLES)) {
       await board.call('PUT', `/api/addons/${id}/place`, { session: sid, place: 'pane' });
       const tab = page.locator(`.pane-tab[data-pane="${id}"]`).first();
       await tab.waitFor({ state: 'attached' });
-      if (style === 'quake') await press('Control+Backquote');
+      if (style === 'quake') {
+        await press('Control+Backquote');
+        await waitFor(async () => (await focusOf(page)) === 'terminal', 'the focus in the terminal');
+        await press('Control+Backquote');
+      }
       await tab.click({ button: 'right' });
       await copied();
     });
@@ -162,7 +166,7 @@ for (const [name, style] of Object.entries(STYLES)) {
         const tab = document.querySelector(`[role="tab"][data-pane="${id}"]`) || document.querySelector(`[data-pane="${id}"]`);
         tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 80 }));
       }, ids.settings);
-      assert.deepEqual(await menu(), [...items, 'Move to the rail', 'Remove from this session', '−', '100%', '+']);
+      assert.deepEqual(await menu(), [...items, 'Move to the rail', 'Close tab', 'Remove from this session', '−', '100%', '+']);
       const zoom = () => page.evaluate(() => document.querySelector('.pane-menu-zoom [data-arg="0"]')?.textContent);
       await page.locator('.pane-menu-zoom [aria-label="Larger"]').click();
       await page.locator('.pane-menu-zoom [aria-label="Larger"]').click();

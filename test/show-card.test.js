@@ -351,6 +351,7 @@ const shortcut = appFunction('terminalShortcut', {
   currentSessionId: 's1',
   hubModDown: appFunction('hubModDown'),
   paneNumberOf: () => 0,
+  bracketStep: () => 0,
   zoomDelta: () => undefined,
   matchKey: () => false,
 });
@@ -369,16 +370,17 @@ describe('Ctrl+Alt+` focuses the show card', () => {
 });
 
 describe('Ctrl+` with a dock item open', () => {
-  const toggleTerminal = () => {};
+  const terminalKey = () => {};
   const leaveDockItem = () => {};
   const openTerminalManager = () => {};
   const map = ({ dock, terminal = true, ...mods }) =>
     appFunction('terminalShortcut', {
-      toggleTerminal,
+      terminalKey,
       leaveDockItem,
       openTerminalManager,
       hubModDown: () => false,
       paneNumberOf: () => 0,
+      bracketStep: () => 0,
       zoomDelta: () => undefined,
       matchKey: () => false,
       focusArea: () => (dock ? 'panel' : 'content'),
@@ -386,9 +388,9 @@ describe('Ctrl+` with a dock item open', () => {
       terminalInView: () => terminal,
     })(press('`', { code: 'Backquote', ctrlKey: true, getModifierState: () => false, ...mods }));
 
-  it('goes to the terminal from the item, and toggles the terminal from anywhere else', () => {
+  it('goes to the terminal from the item, and runs the terminal key from anywhere else', () => {
     assert.equal(map({ dock: true }), leaveDockItem);
-    assert.equal(map({ dock: false }), toggleTerminal);
+    assert.equal(map({ dock: false }), terminalKey);
     assert.equal(map({ dock: true, terminal: false }), leaveDockItem);
     assert.equal(map({ dock: true, shiftKey: true }), openTerminalManager);
   });

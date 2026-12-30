@@ -8141,6 +8141,9 @@ const SHORTCUT_TABS = [
             label: 'Go to tab or group N, from the terminal too',
           },
           { keys: ['Alt', '[ / ]'], combo: true, label: 'Previous / next tab, from a shell or the Terminal tab too' },
+          { keys: ['Ctrl', 'Alt', '['], combo: true, hubMod: true, label: 'Move the tab left', cmd: 'tabs.moveLeft' },
+          { keys: ['Ctrl', 'Alt', ']'], combo: true, hubMod: true, label: 'Move the tab right', cmd: 'tabs.moveRight' },
+          { keys: ['Ctrl', 'Enter'], combo: true, label: 'In the @ list: show the tab beside the current one' },
           { keys: ['|'], label: 'Split with the tab before it / unsplit (or drag a tab onto a side)' },
           { keys: ['Alt', '|'], combo: true, label: 'Split / unsplit, from a shell or the Terminal tab too' },
           { keys: ['Ctrl', 'Click'], combo: true, label: 'Open a file link as a pane beside the current tab' },
@@ -8192,7 +8195,7 @@ const SHORTCUT_TABS = [
         title: 'Session',
         rows: [
           { keys: ['P'], label: 'Open plan' },
-          { keys: ['Ctrl', 'Shift', 'P'], combo: true, label: 'Session picker' },
+          { keys: ['Ctrl', 'Shift', 'P'], combo: true, label: 'Session picker (@ for tabs, > for commands)' },
           {
             keys: ['Ctrl', 'Alt', 'Shift', 'P'],
             combo: true,
@@ -8239,7 +8242,7 @@ const SHORTCUT_TABS = [
       {
         title: 'Terminal',
         rows: [
-          { keys: ['Ctrl', '`'], combo: true, label: 'Show / hide terminal' },
+          { keys: ['Ctrl', '`'], combo: true, label: 'Go to the terminal, or leave it' },
           { keys: ['Alt', '`'], combo: true, label: 'Focus sidebar / content' },
           { keys: ['Ctrl', 'Alt', '`'], combo: true, hubMod: true, label: 'Focus terminal / show card' },
           { keys: ['Alt', 'Shift', '`'], combo: true, label: 'End terminal' },
@@ -9704,7 +9707,7 @@ document.addEventListener('keydown', (e) => {
   }
   const altOnly = e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
   // The Alt forms work from a shell pane and the Terminal tab, which type the plain [ ] { } |.
-  const bracket = e.code === 'BracketLeft' ? -1 : e.code === 'BracketRight' ? 1 : 0;
+  const bracket = bracketStep(e);
   if (altOnly && bracket) {
     if (cyclePaneStrip(bracket)) {
       e.preventDefault();
@@ -14858,7 +14861,9 @@ let spPeekTimer = null;
 let spPeekToken = 0;
 let spPeekedId = null;
 let spFromTerminal = false;
+let spReturnFocus = null;
 let spRenderedQuery = null;
+let spTabsHtml = '';
 // Rows ranked by the caller for the query the picker opened with; the first edit drops them.
 let spRanked = null;
 // Per-open cache: spSource is frozen while the picker is up, so a fetched log stays valid.
@@ -14868,10 +14873,12 @@ const spPeekCache = new Map();
 let spScope = 'board';
 let spRecent = { rows: [], limit: 0, hasMore: true, loading: false };
 let spRowEls = [];
-// A query that starts with '>' lists commands in place of sessions. A command runs on the session
-// that was current when the picker opened; `when` hides it when that session cannot run it.
+// A query that starts with '>' lists commands in place of sessions, and one with '@' the tabs of the open session.
+// A command runs on the session that was current when the picker opened; `when` hides it when that session cannot
+// run it.
 // A command's key comes from the shortcut help row whose `opens` or `cmd` is the command's id.
-let spCommandMode = false;
+const SP_MODES = { '>': 'commands', '@': 'tabs' };
+let spMode = 'sessions';
 let spTarget = null;
 const SP_COMMANDS = [
   {
@@ -14929,6 +14936,24 @@ const SP_COMMANDS = [
     when: (s) => !!s && !!forkableSession(s.id),
     run: (s, opts) => forkSessionWithName(s.id, opts),
   },
+  {
+    id: 'tabs.go',
+    title: 'Go to tab…',
+    when: () => !!paneSessionId(),
+    query: '@',
+  },
+  ...[
+    ['tabs.moveLeft', 'Move tab left', -1],
+    ['tabs.moveRight', 'Move tab right', 1],
+  ].map(([id, title, step]) => ({
+    id,
+    title,
+    when: () => !!tabStep(step),
+    run: () => {
+      moveTab(step);
+      focusActivePane();
+    },
+  })),
   {
     id: 'agents.map',
     title: 'Show agent map',
@@ -15020,7 +15045,7 @@ function spSetScope(scope) {
 
 // Also run after each load: a page too short to scroll gives no scroll event.
 function spLoadMoreNearEnd() {
-  if (!spCommandMode && spScope === 'all')
+  if (spMode === 'sessions' && spScope === 'all')
     loadMoreIfNearEnd(document.getElementById('session-picker-list'), spLoadRecent);
 }
 
@@ -15030,6 +15055,7 @@ const spSearch = sessionSearch(() => {
 
 function openSessionPicker({ query = '', ranked = null } = {}) {
   spFromTerminal = terminalPaneFocused();
+  spReturnFocus = pickerReturnFocus();
   const input = document.getElementById('session-picker-input');
   input.value = query;
   spRanked = ranked;
@@ -15048,7 +15074,19 @@ function openSessionPicker({ query = '', ranked = null } = {}) {
 function closeSessionPicker({ refocus = true } = {}) {
   spSetPeeking(false);
   hideModalOverlay('session-picker-modal');
-  if (refocus && spFromTerminal && wantsTerminal()) focusTerminalPane();
+  const back = spReturnFocus;
+  spReturnFocus = null;
+  if (refocus) back?.();
+}
+
+function pickerReturnFocus() {
+  if (dockFrameFocused()) {
+    const frame = dockFocusFrame;
+    return () => (frame.isConnected ? focusDockFrame(frame) : leavePanel());
+  }
+  if (isShowCardFocused()) return focusShowBody;
+  const origin = exactFocusOrigin();
+  return () => (origin !== 'terminal' || wantsTerminal()) && returnFocusTo(origin);
 }
 
 function isSessionPickerOpen() {
@@ -15177,6 +15215,118 @@ function spPinHtml(session) {
   return '<span class="sp-pin"></span>';
 }
 
+function spTargetHtml(session) {
+  if (!session) return '<div class="sp-target">No current session</div>';
+  const project = session.project ? ` · ${escapeHtml(pathBasename(session.project))}` : '';
+  return `<div class="sp-target">Session: <b>${escapeHtml(sessionDisplayName(session))}</b>${project}</div>`;
+}
+
+const SP_RAIL = 'On the rail';
+const SP_CLOSED = 'Closed';
+const SP_PARTS = ['', SP_RAIL, SP_CLOSED];
+
+// What '@' lists: the tabs in the order of the row, the rail's items, then the closed tabs. The terminal of Quake
+// style has no tab, so it goes first.
+function pickerTabs(sid) {
+  const inView = terminalCovers() ? ['terminal'] : tabsInView(sid);
+  const panes = new Map(tabPanes(sid).map((p) => [p.id, p]));
+  const paneRow = (p) => ({
+    id: p.id,
+    title: p.title,
+    detail: p.addon || paneLabel(p) === p.title ? '' : paneLabel(p),
+    icon: paneIconHtml(p),
+    count: p.unsettled,
+  });
+  const tab = (id) => {
+    const row = { id, part: '', onScreen: inView.includes(id) };
+    if (id === 'terminal') return { ...row, title: 'Terminal', icon: terminalIconHtml(sid) };
+    if (id === 'board') return { ...row, title: 'Board', icon: PANE_ICONS.board, count: currentTasks.length };
+    return { ...paneRow(panes.get(id)), ...row };
+  };
+  const quake = terminalAvailable() && !hasTerminalTab();
+  const railItems = railWanted() ? dockItems() : [];
+  const railId = dockOnScreen(railItems);
+  return [
+    ...[...(quake ? ['terminal'] : []), ...paneTabIds(sid)].map(tab),
+    ...railItems.map((p) => ({ ...paneRow(p), part: SP_RAIL, onScreen: p.id === railId })),
+    ...closedTabItems(sid).map((p) => ({
+      id: p.id,
+      part: SP_CLOSED,
+      title: p.title,
+      icon: paneIconHtml(p),
+      dot: closedTabHasNews(sid, p),
+    })),
+  ];
+}
+
+// The tab used before this one, so '@' and Enter go back and forth between two tabs. An idle terminal would start Claude.
+function pickerTabStart(sid, rows) {
+  const current = terminalSelected() ? 'terminal' : getActivePaneId(sid);
+  const canStart = (r) => !isIdleTerminal(sid, r.id);
+  const tabs = rows.filter((r) => !r.part && r.id !== current && canStart(r)).map((r) => r.id);
+  const last = lastSeenTab(sid, tabs);
+  const start = rows.findIndex((r) => (last ? r.id === last : !r.onScreen && canStart(r)));
+  return start < 0 ? rows.findIndex((r) => r.id === current) : start;
+}
+
+function renderPickerTabs(list, query) {
+  const sid = paneSessionId();
+  const renderKey = `@${query}`;
+  const keptIdx = renderKey === spRenderedQuery ? spIdx : -1;
+  const keptId = spRows[keptIdx]?.id;
+  spRenderedQuery = renderKey;
+  const shown = (sid ? pickerTabs(sid) : [])
+    .map((r) => ({ r, m: textMatch.fuzzyScore(r.title, query) }))
+    .filter(({ m }) => m);
+  shown.sort((a, b) => SP_PARTS.indexOf(a.r.part) - SP_PARTS.indexOf(b.r.part) || b.m.score - a.m.score);
+  spRows = shown.map(({ r }) => r);
+  const rows = shown
+    .map(({ r, m }, i) => {
+      const section = r.part && r.part !== spRows[i - 1]?.part ? `<div class="sp-section">${r.part}</div>` : '';
+      const mark = r.dot ? '<span class="sp-dot"></span>' : r.count || '';
+      return `${section}<button class="sp-row" data-idx="${i}"><span class="sp-tab-icon">${r.icon}</span><span class="sp-name">${highlightHits(r.title, m.hits)}</span><span class="sp-project">${escapeHtml(r.detail || '')}</span>${r.onScreen ? '<span class="sp-count">on screen</span>' : ''}<span class="sp-count sp-mark">${mark}</span></button>`;
+    })
+    .join('');
+  const session = sid && (sessions.find((s) => s.id === sid) ?? { id: sid });
+  const html = spTargetHtml(session) + (rows || (sid ? '<div class="sp-empty">No tab matches</div>' : ''));
+  const at = spRows.findIndex((r) => r.id === keptId);
+  // The board refreshes often: a redraw with no change would scroll the list back to the cursor, and lose a click.
+  if (at >= 0 && at === keptIdx && html === spTabsHtml) return;
+  spTabsHtml = html;
+  list.innerHTML = html;
+  spRowEls = list.querySelectorAll('.sp-row');
+  spIdx = -1;
+  if (at >= 0) spSelect(at);
+  else if (keptIdx >= 0 && !isIdleTerminal(sid, spRows[Math.min(keptIdx, spRows.length - 1)]?.id)) spSelect(keptIdx);
+  else spSelect(query ? 0 : pickerTabStart(sid, spRows));
+}
+
+// The tabs and the rail can change while the list is open.
+function refreshPickerTabs() {
+  if (spMode === 'tabs' && isSessionPickerOpen()) renderSessionPicker();
+}
+
+// `beside` splits with the current tab. A rail item is beside it already.
+function openPickerTab({ id, part }, beside) {
+  const sid = paneSessionId();
+  const current = selectedTabId(sid);
+  const splits = beside && part !== SP_RAIL && canSplit(id, current);
+  const stays = splits && id === current;
+  closeSessionPicker({ refocus: stays });
+  if (stays) return;
+  if (splits) {
+    splitFills.delete(sid);
+    if (!inSplit(sid, id, current)) changeTabRow(sid, { kind: 'beside', id, beside: current });
+  }
+  if (part === SP_RAIL) {
+    dropRailPeek();
+    showDockItem(id);
+    return;
+  }
+  selectTab(id);
+  if (id !== 'terminal') focusActivePane();
+}
+
 function renderPickerCommands(list, query) {
   const selectedId = spRows[spIdx]?.id;
   const shown = SP_COMMANDS.filter((c) => c.when(spTarget))
@@ -15185,9 +15335,6 @@ function renderPickerCommands(list, query) {
   shown.sort((a, b) => !!a.c.general - !!b.c.general || b.m.score - a.m.score);
   spRows = shown.map((r) => r.c);
   const firstGeneral = spRows.findIndex((c) => c.general);
-  const target = spTarget
-    ? `<div class="sp-target">Session: <b>${escapeHtml(sessionDisplayName(spTarget))}</b>${spTarget.project ? ` · ${escapeHtml(pathBasename(spTarget.project))}` : ''}</div>`
-    : '<div class="sp-target">No current session</div>';
   const rows = shown
     .map(({ c, m }, i) => {
       const keyRow = SP_COMMAND_KEYS.get(c.id);
@@ -15196,7 +15343,7 @@ function renderPickerCommands(list, query) {
       return `${section}<button class="sp-row" data-idx="${i}"><span class="sp-name">${highlightHits(c.title, m.hits)}</span>${keys}</button>`;
     })
     .join('');
-  list.innerHTML = target + (rows || '<div class="sp-empty">No command matches</div>');
+  list.innerHTML = spTargetHtml(spTarget) + (rows || '<div class="sp-empty">No command matches</div>');
   spRowEls = list.querySelectorAll('.sp-row');
   spIdx = -1;
   spSelect(
@@ -15210,13 +15357,17 @@ function renderPickerCommands(list, query) {
 function renderSessionPicker() {
   const list = document.getElementById('session-picker-list');
   const raw = document.getElementById('session-picker-input').value.trimStart();
-  const commandMode = raw.startsWith('>');
-  if (commandMode !== spCommandMode) {
-    spCommandMode = commandMode;
-    if (commandMode) spSetPeeking(false);
-    _modalEl('session-picker-modal').classList.toggle('commands', commandMode);
+  const mode = SP_MODES[raw[0]] ?? 'sessions';
+  if (mode !== spMode) {
+    spMode = mode;
+    if (mode !== 'sessions') spSetPeeking(false);
+    _modalEl('session-picker-modal').dataset.mode = mode;
   }
-  if (commandMode) {
+  if (mode === 'tabs') {
+    renderPickerTabs(list, raw.slice(1).trim());
+    return;
+  }
+  if (mode === 'commands') {
     spRenderedQuery = null;
     renderPickerCommands(list, raw.slice(1).trim());
     return;
@@ -15281,24 +15432,33 @@ function spSelect(idx) {
   row?.classList.add('selected');
   row?.scrollIntoView({ block: 'nearest' });
   spSchedulePeek();
-  if (!spCommandMode && spScope === 'all' && spIdx >= spRows.length - 5) spLoadRecent();
+  if (spMode === 'sessions' && spScope === 'all' && spIdx >= spRows.length - 5) spLoadRecent();
 }
 
-async function spOpen(idx) {
-  if (spCommandMode) {
-    const command = spRows[idx];
-    if (!command) return;
+async function spOpen(idx, { beside = false } = {}) {
+  const row = spRows[idx];
+  if (!row) return;
+  if (spMode === 'tabs') {
+    openPickerTab(row, beside);
+    return;
+  }
+  if (spMode === 'commands') {
+    if (row.query) {
+      const input = document.getElementById('session-picker-input');
+      input.value = row.query;
+      input.focus();
+      renderSessionPicker();
+      return;
+    }
     const back = spFromTerminal && wantsTerminal() ? 'terminal' : null;
     closeSessionPicker({ refocus: false });
-    command.run(spTarget, { returnFocus: back });
+    row.run(spTarget, { returnFocus: back });
     if (back && !isAnyModalOpen()) focusTerminalPane();
     return;
   }
-  const session = spRows[idx];
-  if (!session) return;
   closeSessionPicker({ refocus: false });
   if (spFromTerminal) termState.focusNext = true;
-  await revealSession(session.id);
+  await revealSession(row.id);
 }
 
 // Vimium eats Escape inside a text input and only blurs it, so the page never sees the key.
@@ -15329,11 +15489,11 @@ function initSessionPicker() {
     if (e.key === 'Escape') closeSessionPicker();
     else if (matchKey(e, 'ArrowDown') || comboIs(e, 'ctrl+n', 'ctrl+shift+n')) spSelect(spIdx + 1);
     else if (matchKey(e, 'ArrowUp') || comboIs(e, 'ctrl+p')) spSelect(spIdx - 1);
-    else if (e.key === 'Enter') spOpen(spIdx);
+    else if (e.key === 'Enter') spOpen(spIdx, { beside: e.ctrlKey || e.metaKey });
     else if (e.ctrlKey && e.code === 'Space') {
-      if (!spCommandMode) spSetPeeking(!spIsPeeking());
+      if (spMode === 'sessions') spSetPeeking(!spIsPeeking());
     } else if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-      if (!spCommandMode) spSetScope(spScope === 'all' ? 'board' : 'all');
+      if (spMode === 'sessions') spSetScope(spScope === 'all' ? 'board' : 'all');
     } else return;
     e.preventDefault();
     e.stopPropagation();
@@ -17001,8 +17161,7 @@ function setGroupClosed(sid, groupId, closed) {
 // A selected tab shows, so its group expands.
 function openGroupOf(sid, id) {
   if (!closedGroups[sid]) return;
-  const pair = pairOf(sid, id);
-  const group = groupOfTabs(getPaneGroups(sid), pair ? [pair.l, pair.r] : [id]);
+  const group = itemWith(paneStripStops(sid), id)?.group;
   if (group) setGroupClosed(sid, group.id, false);
 }
 
@@ -17033,10 +17192,14 @@ function unpairPanes(sid, pair, keep) {
   syncTabs();
 }
 
+// In Quake style the terminal covers the row, so no tab in it is the one on screen.
+const terminalHidesRow = () => wantsTerminal() && !hasTerminalTab();
+const selectedTabId = (sid) => (terminalSelected() ? 'terminal' : activeTabId(sid));
+
 // Returns false when the panes are not on screen, so the key keeps its other meaning.
 function togglePaneSplit() {
   const sid = paneSessionId();
-  if (!sid || (wantsTerminal() && !hasTerminalTab())) return false;
+  if (!sid || terminalHidesRow()) return false;
   const active = activeTabId(sid);
   const split = shownPaneSplit();
   if (split) {
@@ -17048,7 +17211,7 @@ function togglePaneSplit() {
     showToast(tabPanes(sid).length ? 'No free tab to split with' : 'Add a pane to split the board with');
     return true;
   }
-  changeTabRow(sid, { kind: 'split', ...pair });
+  changeTabRow(sid, { kind: 'split', ...pair, home: active });
   setActiveTab(sid, active);
   syncTabs();
   if (splitPaneFrameFocused()) focusFrame(document.activeElement);
@@ -17087,6 +17250,14 @@ function terminalInView() {
   return !side || split[side] === 'terminal';
 }
 
+// The tabs that show when the terminal does not cover them.
+function tabsInView(sid) {
+  const split = getPaneSplit(sid);
+  if (!split) return [getActivePaneId(sid)];
+  const fill = splitFillSide(sid, split);
+  return fill ? [split[fill]] : [split.l, split.r];
+}
+
 function toggleSplitFill() {
   const sid = paneSessionId();
   const split = shownPaneSplit();
@@ -17122,7 +17293,8 @@ function dropPaneOnSide(id, side) {
     partner = pair && partnerIn(pair, id);
   }
   if (!partner) return;
-  changeTabRow(sid, { kind: 'split', [side]: id, [other]: partner });
+  const home = shownId === id ? id : partner;
+  changeTabRow(sid, { kind: 'split', [side]: id, [other]: partner, home });
   setActiveTab(sid, id);
   syncTabs();
 }
@@ -17136,9 +17308,11 @@ function selectBeside(sid, id, partner, selected) {
 
 const unsplitTab = (sid, id) => pairOf(sid, id) && changeTabRow(sid, { kind: 'unsplit', id });
 
-// Quake style has no split with the terminal, so there the tab shows alone.
+// Quake style has no split with the terminal.
+const canSplit = (...ids) => hasTerminalTab() || !ids.includes('terminal');
+
 function placeTab(sid, id, beside) {
-  if (beside && (beside !== 'terminal' || hasTerminalTab())) changeTabRow(sid, { kind: 'beside', id, beside });
+  if (beside && canSplit(beside)) changeTabRow(sid, { kind: 'beside', id, beside });
   else unsplitTab(sid, id);
 }
 
@@ -17318,7 +17492,16 @@ const hasTerminalTab = () => sessionView.classList.contains('terminal-tab') && t
 
 let paneStopCount = 0;
 
+const paneIconHtml = (p) =>
+  p.addon ? addonIconHtml(p) : PANE_ICONS[p.id === 'board' ? 'board' : p.kind] || PANE_ICONS.file;
+
+function terminalIconHtml(sid) {
+  const mark = terminalMark(sid);
+  return mark ? `<span class="kind tab-mark ${escapeHtml(mark)}">${TERMINAL_MARKS[mark]}</span>` : PANE_ICONS.shell;
+}
+
 function renderPaneTabs(sid) {
+  refreshPickerTabs();
   const stops = paneStripStops(sid);
   // The terminal hands back only the number keys that have a tab.
   if (paneStopCount !== stops.length) {
@@ -17348,11 +17531,10 @@ function renderPaneTabs(sid) {
     }
     if (id === 'terminal') {
       const running = runningTerminals.has(sid);
-      const mark = terminalMark(sid);
       return tab(
         'terminal',
         running ? 'pinned' : 'pinned idle',
-        `${mark ? `<span class="kind tab-mark ${escapeHtml(mark)}">${TERMINAL_MARKS[mark]}</span>` : PANE_ICONS.shell}<span class="pane-title">Terminal</span>`,
+        `${terminalIconHtml(sid)}<span class="pane-title">Terminal</span>`,
         terminalTabTip(sid),
       );
     }
@@ -17370,7 +17552,7 @@ function renderPaneTabs(sid) {
     return tab(
       p.id,
       '',
-      `${PANE_ICONS[p.kind] || PANE_ICONS.file}<span class="pane-title">${escapeHtml(p.title)}</span><span class="state ${escapeHtml(frame)}" title="${escapeHtml(frameTip)}"></span>${closeHtml(p.id, 'pane')}`,
+      `${paneIconHtml(p)}<span class="pane-title">${escapeHtml(p.title)}</span><span class="state ${escapeHtml(frame)}" title="${escapeHtml(frameTip)}"></span>${closeHtml(p.id, 'pane')}`,
       paneLabel(p),
     );
   };
@@ -17420,12 +17602,14 @@ function closedTabItems(sid) {
   return closed.flatMap((id) => (id === 'board' ? { id, title: 'Board' } : addons.find((a) => a.id === id) || []));
 }
 
+const closedTabHasNews = (sid, p) => !!p.unsettled || !!closedNews[sid]?.includes(p.id);
+
 function closedTabsHtml(sid) {
   return closedTabItems(sid)
     .map((p) => {
-      const news = p.unsettled || closedNews[sid]?.includes(p.id);
+      const news = closedTabHasNews(sid, p);
       const tip = `${p.title}${unsettledText(p)} · closed${news && !p.unsettled ? ', has new data' : ''} · click to bring it back`;
-      return `<button class="pane-closed-btn${news ? ' dot' : ''}" data-reopen="${escapeHtml(p.id)}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${p.addon ? addonIconHtml(p) : PANE_ICONS.board}</button>`;
+      return `<button class="pane-closed-btn${news ? ' dot' : ''}" data-reopen="${escapeHtml(p.id)}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${paneIconHtml(p)}</button>`;
     })
     .join('');
 }
@@ -17481,7 +17665,11 @@ function terminalTabTip(sid) {
 // Runs on each session update; the tip differs for each mark, so an equal tip means nothing to draw.
 function syncTerminalTab() {
   const sid = paneSessionId();
-  if (!sid || !hasTerminalTab()) return;
+  if (!sid) return;
+  if (!hasTerminalTab()) {
+    refreshPickerTabs();
+    return;
+  }
   const tab = paneStrip.querySelector('[data-pane="terminal"]');
   if (tab?.title === terminalTabTip(sid)) return;
   renderPaneTabs(sid);
@@ -18087,7 +18275,7 @@ function selectPaneByNumber(n) {
 
 function cyclePaneStrip(step) {
   const sid = paneSessionId();
-  if (!sid || (wantsTerminal() && !hasTerminalTab())) return false;
+  if (!sid || terminalHidesRow()) return false;
   const active = activeTabId(sid);
   const items = openStripItems(sid).filter(
     (it) => it.ids.includes(active) || it.pair || !isIdleTerminal(sid, it.ids[0]),
@@ -18095,6 +18283,19 @@ function cyclePaneStrip(step) {
   const i = items.findIndex((it) => it.ids.includes(active));
   selectStripItem(items[(i + step + items.length) % items.length]);
   return true;
+}
+
+function tabStep(step) {
+  const sid = paneSessionId();
+  if (!sid || terminalHidesRow()) return null;
+  return stepMove(paneStripStops(sid), activeTabId(sid), step);
+}
+
+function moveTab(step) {
+  const change = tabStep(step);
+  if (!change) return;
+  changeTabRow(paneSessionId(), change);
+  syncPanes();
 }
 
 // `to` is a group id, 'new', or null to take the tab out of its group. A split moves as one.
@@ -18618,8 +18819,7 @@ async function openLinkPane(sid, target, place) {
   }
   applyPaneLayout(sid, res.layout);
   if (sid !== paneSessionId()) return;
-  const shown = terminalSelected() ? 'terminal' : activeTabId(sid);
-  placeTab(sid, res.pane.id, place === 'beside' ? shown : null);
+  placeTab(sid, res.pane.id, place === 'beside' ? selectedTabId(sid) : null);
   selectTab(res.pane.id);
   focusActivePane();
 }
@@ -19294,9 +19494,17 @@ function toggleTerminal() {
   if (!wantsTerminal()) focusActivePane();
 }
 
+// The button and the menu row toggle from any focus. The key first brings the focus to the terminal on screen.
+function terminalKey() {
+  const area = focusArea();
+  if (contentTarget() === 'terminal' && area !== 'content' && !isAnyModalOpen()) focusContent(area);
+  else toggleTerminal();
+}
+
 function selectTerminal() {
   const onScreen = wantsTerminal();
   setActiveTab(currentSessionId, 'terminal');
+  setTerminalMode(currentSessionId, true);
   closePanePop();
   if (!onScreen) termState.focusNext = true;
   syncTerminal();
@@ -19328,6 +19536,8 @@ function inPageField(e) {
   return !!field && !field.closest('#terminal-pane, #show-card');
 }
 
+const bracketStep = (e) => ({ BracketLeft: -1, BracketRight: 1 })[e.code] ?? 0;
+
 // `probe` asks which keys the terminal frame hands back, and the frame sees keys only while it has focus.
 function terminalShortcut(e, probe = false) {
   const ctrlAlt = hubModDown(e);
@@ -19349,6 +19559,9 @@ function terminalShortcut(e, probe = false) {
     const hasTab = probe ? paneNumber <= paneStopCount : paneStop(paneNumber) && !(inPageField(e) || isAnyModalOpen());
     if (hasTab && wantsTerminal()) return () => selectPaneByNumber(paneNumber);
   }
+  // Taken at the end of the row too: the terminal would send Esc to Claude.
+  const step = ctrlAlt && bracketStep(e);
+  if (step) return !probe && (inPageField(e) || isAnyModalOpen()) ? null : () => moveTab(step);
   if ((ctrlAlt || ctrlAltShift) && e.code === 'KeyT' && terminalAvailable()) {
     return () => toggleShellDrawer(!e.shiftKey);
   }
@@ -19387,7 +19600,7 @@ function terminalShortcut(e, probe = false) {
     if (area === 'panel') return leaveDockItem;
   }
   if (ctrlAlt) return toggleShowFocus;
-  if (e.ctrlKey && !e.altKey) return e.shiftKey ? openTerminalManager : toggleTerminal;
+  if (e.ctrlKey && !e.altKey) return e.shiftKey ? openTerminalManager : terminalKey;
   if (e.altKey && !e.ctrlKey && !e.shiftKey) return toggleSidebarFocus;
   if (!e.altKey || !e.shiftKey || e.ctrlKey) return null;
   if (termState.attached && wantsTerminal()) return () => closeTerminalSession();
@@ -19483,6 +19696,12 @@ function toggleSidebarFocus() {
   leaveTerminalPane();
 }
 
+function showDockItem(id) {
+  closeSidePanels();
+  if (dockOnScreen() !== id) dockRailCommand(id);
+  focusDockItem(id);
+}
+
 function toggleShowFocus() {
   if (focusArea() === 'panel') {
     leavePanel();
@@ -19493,13 +19712,12 @@ function toggleShowFocus() {
   const items = dockItems();
   const pick = itemToFocus(railOf(railOwner()), railIds(items));
   if (!pick) return;
-  closeSidePanels();
-  const onScreen = dockOnScreen(items);
   if (pick !== RAIL_CARD) {
-    if (onScreen !== pick) dockRailCommand(pick);
-    focusDockItem(pick);
+    showDockItem(pick);
     return;
   }
+  closeSidePanels();
+  const onScreen = dockOnScreen(items);
   if (onScreen !== RAIL_CARD || showState.collapsed) {
     openCardHere();
     renderShow();
@@ -19611,6 +19829,12 @@ function focusTerminalPane() {
 // hides, so the focus leaves it first.
 function focusOrigin() {
   return terminalPaneFocused() ? 'terminal' : document.activeElement;
+}
+
+// focusOrigin counts the dock as part of the terminal; this one keeps the page or the button in it.
+function exactFocusOrigin() {
+  const active = document.activeElement;
+  return active.closest('#dock-addon, #dock-rail') ? active : focusOrigin();
 }
 
 function returnFocusTo(origin) {
@@ -19826,6 +20050,8 @@ const TERMINAL_PROBE_KEYS = [
   ...[...'abcdefghijklmnopqrstuvwxyz'].map((k) => [`Key${k.toUpperCase()}`, k, k.toUpperCase()]),
   ...[...')!@#$%^&*('].map((s, n) => [`Digit${n}`, String(n), s]),
   ['Backquote', '`', '~'],
+  ['BracketLeft', '[', '{'],
+  ['BracketRight', ']', '}'],
   ['Equal', '=', '+'],
   ['Minus', '-', '_'],
   ['Period', '.', '>'],
@@ -22493,6 +22719,7 @@ function renderDockRail() {
   const card = cardItem();
   const active = dockActivePane(addons);
   const onScreen = dockOnScreen(addons);
+  refreshPickerTabs();
   if (onScreen && !railPeek) saveRail(railOwner(), { last: onScreen });
   railBox.classList.toggle('dock-rail-on', on);
   railBox.classList.toggle('terminal-on', wantsTerminal());
@@ -23249,10 +23476,7 @@ function openAddonSettings(sid, id, { key } = {}) {
   }
   const item = addonItems(sid).find((a) => a.id === id);
   if (!item?.hasSettings) return;
-  const active = document.activeElement;
-  // focusOrigin counts the dock as part of the terminal; this window goes back to the page or the button in it.
-  const origin = active.closest('#dock-addon, #dock-rail') ? active : focusOrigin();
-  addonSettings = { sid, id, origin };
+  addonSettings = { sid, id, origin: exactFocusOrigin() };
   document.getElementById('addon-settings-title').textContent = `${item.title}: Settings`;
   document.getElementById('addon-settings-installed').textContent = addonInstalledText(item);
   settingsBody.replaceChildren();
@@ -23510,8 +23734,6 @@ function handlePaneShowEvent({ sessionId: sid, paneId, title, beside, alone }) {
 function screenSnapshot() {
   const sid = paneSessionId();
   const rail = railWanted();
-  const split = sid ? getPaneSplit(sid) : null;
-  const fill = splitFillSide(sid, split);
   const dockId = rail ? dockOnScreen() : null;
   const task = detailPanel.classList.contains('visible') && currentTasks.find((t) => t.id === selectedTaskId);
   return {
@@ -23519,7 +23741,7 @@ function screenSnapshot() {
     focusedAt: lastFocusAt,
     session: sid ? sessionCardOf(sid) : null,
     terminal: terminalInView() ? (terminalCovers() ? 'shown' : 'split') : sid && terminalAvailable() ? 'hidden' : null,
-    shown: fill ? [split[fill]] : split ? [split.l, split.r] : sid ? [getActivePaneId(sid)] : [],
+    shown: sid ? tabsInView(sid) : [],
     panes: sid
       ? tabPanes(sid).map((p) => ({ id: p.id, kind: p.addon ? 'add-on' : p.kind, title: p.title, target: p.target }))
       : [],

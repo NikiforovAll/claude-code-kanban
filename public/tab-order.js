@@ -2,7 +2,8 @@
 // plain script and by the server through require, so a drag and `pane move` change the row by the same rules.
 //
 // `order` lists tab ids and is empty until a move. A group is `{id, name, color, ids}` and holds panes only; it shows at
-// the place of its first tab. A split is `{l, r}`, and a tab is in one at most.
+// the place of its first tab. A split is `{l, r}`, and a tab is in one at most. With its tabs in two groups, `home` is
+// the tab whose group the split shows in.
 // `closed` lists the board and the add-ons that the user closed; they keep their place in `order`.
 // `tabs` is what the session has now: `ids` in the default order, in `hidden` the ids with no tab on screen, which keep
 // their place and their splits, and `idle` when its terminal does not run.
@@ -39,7 +40,7 @@ function cleanRow(raw) {
       })),
     splits: list(raw?.splits)
       .filter((p) => typeof p?.l === 'string' && typeof p.r === 'string')
-      .map(({ l, r }) => ({ l, r })),
+      .map(({ l, r, home }) => ({ l, r, ...(home === l || home === r ? { home } : {}) })),
     closed: ids(raw?.closed).filter(comesBack),
   };
 }
@@ -103,9 +104,11 @@ function openRow(row, tabs) {
 const canClose = (row, tabs, id) =>
   comesBack(id) && tabs.ids.includes(id) && (id !== 'board' || boardCanGo(liveRow(row, tabs.ids), tabs));
 
-// A split is in the group of either side, and a split with a tab that joins no group is in none.
-function groupOfTabs(groups, ids) {
-  return ids.some(joinsNoGroup) ? null : groups.find((g) => ids.some((t) => g.ids.includes(t))) || null;
+// A split is in the group of either side, its `home` first, and a split with a tab that joins no group is in none.
+function groupOfTabs(groups, ids, home) {
+  if (ids.some(joinsNoGroup)) return null;
+  const withTab = (tabs) => groups.find((g) => tabs.some((t) => g.ids.includes(t)));
+  return withTab([home]) || withTab(ids) || null;
 }
 
 // The row as the number keys count it, {group, items}: a group is one stop, open or collapsed. An item is
@@ -119,7 +122,7 @@ function rowStops({ order, groups, splits }) {
     if (pair && seen.has(pair)) continue;
     if (pair) seen.add(pair);
     const ids = pair ? [pair.l, pair.r] : [id];
-    const group = groupOfTabs(groups, ids);
+    const group = groupOfTabs(groups, ids, pair?.home);
     const item = { ids, pair, group };
     const stop = group && groupStops.get(group.id);
     if (stop) stop.items.push(item);
@@ -133,6 +136,37 @@ function rowStops({ order, groups, splits }) {
 
 const itemWith = (stops, id) => stops.flatMap((s) => s.items).find((it) => it.ids.includes(id));
 
+// The change that moves the tab `id` one step in the row on screen, or null at its end. The edge of an open group is a
+// step of its own, and a collapsed one (`closed`) is passed. It names the neighbor, so it can be applied twice.
+function stepMove(stops, id, step) {
+  const item = itemWith(stops, id);
+  if (!item) return null;
+  const at = stops.findIndex((s) => s.items.includes(item));
+  const { group, items } = stops[at];
+  const after = step > 0;
+  const next = stops[at + step];
+  if (group) {
+    const i = items.indexOf(item);
+    const inside = items[i + step];
+    if (inside) return { kind: 'move', id, near: inside.ids[0], after };
+    if (items.length === 1) return { kind: 'group', ids: [id], to: null };
+    return { kind: 'move', id, near: items[i - step].ids[0], after, past: true };
+  }
+  if (!next) return null;
+  const near = next.items.at(after ? 0 : -1).ids[0];
+  if (next.group && !next.group.closed && !item.ids.some(joinsNoGroup))
+    return { kind: 'move', id, near, after: !after };
+  return { kind: 'move', id, near, after, past: !!next.group };
+}
+
+// `home` is saved only when the tabs are in two groups. The same split on other sides keeps its own.
+function splitOf({ groups, splits }, { l, r }, home) {
+  const same = splits.find((p) => splitSideOf(p, l) && splitSideOf(p, r));
+  const [a, b] = [l, r].map((id) => groups.find((g) => g.ids.includes(id)));
+  const tab = same ? same.home : home;
+  return { l, r, ...(a && b && a !== b && (tab === l || tab === r) ? { home: tab } : {}) };
+}
+
 const regroup = (groups, ids, to) =>
   groups.map((g) => {
     const rest = g.ids.filter((id) => !ids.includes(id));
@@ -145,14 +179,14 @@ const opened = ({ closed }, ...ids) => closed.filter((id) => !ids.includes(id));
 // cannot be made. A closed tab is no tab here, but a split opens it.
 const ROW_CHANGES = {
   // A split moves as one. A pane joins the group it lands in or leaves its own; a tab that joins no group
-  // goes past the whole group.
-  move({ shown, isTab }, { id, near, after }) {
+  // goes past the whole group, and so does any tab with `past`.
+  move({ shown, isTab }, { id, near, after, past }) {
     if (!isTab(id) || !isTab(near) || id === near || typeof after !== 'boolean') return null;
     const before = rowStops(shown);
     const from = itemWith(before, id);
     const target = itemWith(before, near);
     if (from === target) return {};
-    const group = from.ids.some(joinsNoGroup) ? null : (target.group?.id ?? null);
+    const group = past || from.ids.some(joinsNoGroup) ? null : (target.group?.id ?? null);
     const regrouped = (from.group?.id ?? null) !== group;
     const groups = regrouped ? regroup(shown.groups, from.ids, group) : shown.groups;
     // Without the moved tab, because a group shows at its first one.
@@ -166,9 +200,10 @@ const ROW_CHANGES = {
     return order.join() === shown.order.join() ? {} : { order };
   },
 
-  split({ live, canShow }, { l, r }) {
+  // `home` is the tab the user was on.
+  split({ live, canShow }, { l, r, home }) {
     if (!canShow(l) || !canShow(r) || l === r) return null;
-    return { splits: [...withoutTabs(live.splits, l, r), { l, r }], closed: opened(live, l, r) };
+    return { splits: [...withoutTabs(live.splits, l, r), splitOf(live, { l, r }, home)], closed: opened(live, l, r) };
   },
 
   // `beside` keeps its side when it is in a split, and else goes left.
@@ -178,7 +213,10 @@ const ROW_CHANGES = {
     if (pair && splitSideOf(pair, id)) return {};
     const side = pair ? splitSideOf(pair, beside) : 'l';
     return {
-      splits: [...withoutTabs(live.splits, id, beside), { [side]: beside, [otherSide(side)]: id }],
+      splits: [
+        ...withoutTabs(live.splits, id, beside),
+        splitOf(live, { [side]: beside, [otherSide(side)]: id }, beside),
+      ],
       closed: opened(live, id, beside),
     };
   },
@@ -260,6 +298,7 @@ if (typeof module === 'object' && module.exports) {
     cleanRow,
     openRow,
     rowStops,
+    stepMove,
     changeRow,
   };
 }

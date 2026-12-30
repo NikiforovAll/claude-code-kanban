@@ -10942,11 +10942,38 @@ select.form-input option:checked {
   font-size: 11px;
 }
 
-.modal.session-picker.commands .sp-scope,
-.modal.session-picker.commands .sp-peek,
-.modal.session-picker.commands .sp-hint-sessions,
-.modal.session-picker:not(.commands) .sp-hint-commands {
+.modal.session-picker:not([data-mode='sessions']) :is(.sp-scope, .sp-peek, .sp-hint-sessions),
+.modal.session-picker:not([data-mode='commands']) .sp-hint-commands,
+.modal.session-picker:not([data-mode='tabs']) .sp-hint-tabs {
   display: none;
+}
+
+.sp-tab-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.sp-tab-icon svg,
+.sp-tab-icon .kind {
+  width: 13px;
+  height: 13px;
+}
+
+.sp-mark {
+  min-width: 18px;
+  text-align: right;
+}
+
+.sp-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 .sp-target {

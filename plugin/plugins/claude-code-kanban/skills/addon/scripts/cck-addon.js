@@ -96,7 +96,7 @@ globalThis.CckAddon = {
     let board = null;
     const sigs = (e) => {
       const mods = ['ctrlKey', 'altKey', 'shiftKey', 'metaKey'].filter((m) => e[m]).join('+');
-      return [e.code && `${mods}|c:${e.code}`, e.key && e.key !== 'Unidentified' && `${mods}|k:${e.key.toLowerCase()}`];
+      return [e.code && !e.getModifierState?.('AltGraph') && `${mods}|c:${e.code}`, e.key && e.key !== 'Unidentified' && `${mods}|k:${e.key.toLowerCase()}`];
     };
     const isPlain = (e) => !e.ctrlKey && !e.altKey && !e.metaKey;
 

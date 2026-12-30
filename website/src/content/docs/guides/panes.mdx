@@ -33,6 +33,30 @@ The Scratchpads app runs one scratch browser viewer per pad, and the pane frames
 - Right-click a tab, or press <kbd>Shift+F10</kbd> or the <kbd>Menu</kbd> key for the tab that has focus, to copy its URL or path, open it in a new browser tab, rename it, reload it or close it. To rename, type the new title and press <kbd>Enter</kbd>, or press <kbd>Esc</kbd> to cancel. An empty title gives the pane its default title back. A file opens in the Preview dialog instead of a browser tab. The buttons at the right of the strip reload or open the pane on screen.
 - The menu of the Board tab has **Delete completed tasks** and **Delete all tasks**. Each asks you to confirm, and the delete cannot be undone.
 
+## Go to a tab by name
+
+Press <kbd>Ctrl+Shift+P</kbd> and type `@`. The list has everything you can open in the current session: its tabs in the order of the row, then the add-ons on the rail, then the closed tabs. Type a part of a name and press <kbd>Enter</kbd>. The command **Go to tab…** in the `>` list opens the same list.
+
+- A tab comes on screen and gets the focus. In a [split](#split-view), the focus goes to its side, and both sides show.
+- An add-on on the rail opens its panel. When the panel is open already, only the focus moves.
+- A closed tab comes back to its old place.
+- <kbd>Ctrl+Enter</kbd> shows the tab beside the one you are on, see [Split view](#split-view). An add-on on the rail opens its panel, as with <kbd>Enter</kbd>.
+- The list starts on the tab you used before this one, so <kbd>Ctrl+Shift+P</kbd>, `@`, <kbd>Enter</kbd> goes back and forth between two tabs.
+- A row has the number or the dot of its tab, and **on screen** when you see it now.
+- <kbd>Esc</kbd> closes the list, and the focus goes back to where it was.
+
+In Quake style, the list also has the terminal, and it has the rail only while the terminal shows.
+
+## Move a tab
+
+Press <kbd>Ctrl+Alt+[</kbd> or <kbd>Ctrl+Alt+]</kbd> to move the tab you are on one step to the left or right, also from the terminal. The tab stays on screen and keeps the focus. At the end of the row nothing happens. The commands **Move tab left** and **Move tab right** do the same: press <kbd>Ctrl+Shift+P</kbd> and type `>move tab`. You can also drag a tab.
+
+- A split moves as one tab, and a tab goes past a split, not into it.
+- A file or web page goes through a [group](#tab-groups): it joins at the edge, moves inside, and leaves at the other edge.
+- The board, the terminal and an add-on go past the whole group in one step, and every tab goes past a collapsed group.
+- In Quake style, the keys move the tabs only while the terminal is hidden.
+- The keys use the key positions of a US keyboard.
+
 ## Closed tabs
 
 When you close the board or an add-on's tab, it leaves the row and shows as a dim icon at the right end of the tabs. Click the icon to bring the tab back to its old place. The message that shows when you close it has an **Undo** button, which also brings back its split.
@@ -48,7 +72,7 @@ When you close the board or an add-on's tab, it leaves the row and shows as a di
 The terminal has two styles:
 
 - **Tab** is the default. Terminal is one of the session tabs, and the tabs stay on screen in the terminal.
-- **Quake style**: the terminal covers the whole session view, and <kbd>Ctrl+`</kbd> shows and hides it. The tabs show when you hide it.
+- **Quake style**: the terminal covers the whole session view, and <kbd>Ctrl+`</kbd> shows it, and hides it when it has the focus. The tabs show when you hide it.
 
 To change the style, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, type `>toggle terminal style` and press <kbd>Enter</kbd>. In Claude Code Hub you can also set **Terminal style** on the **Kanban** page of the settings. The choice applies to all sessions and browsers on the same config dir, and the server [keeps it on disk](/claude-code-kanban/reference/configuration/#terminal-style-config).
 
@@ -56,7 +80,7 @@ With the Tab style:
 
 - **Terminal** starts as the first tab, so <kbd>Ctrl+Alt+1</kbd> goes to the terminal, <kbd>Ctrl+Alt+2</kbd> to the board and the next numbers to the panes. Drag the tab to change its place in this session, and the numbers follow.
 - You can show the terminal beside the board or a pane, see [Split view](#split-view).
-- <kbd>Ctrl+`</kbd> goes to the terminal and back to the tab you came from. From the show card or an add-on in the dock, it goes to the terminal, and the tab stays. When that tab is beside the terminal, only the focus moves.
+- <kbd>Ctrl+`</kbd> goes to the terminal, and from the terminal back to the tab you came from. From the sidebar or the top bar, with the terminal on screen, it moves only the focus. From the show card or an add-on in the dock, it goes to the terminal, and the tab stays. When that tab is beside the terminal, only the focus moves.
 - <kbd>[</kbd> and <kbd>]</kbd> stop at the terminal while it runs. In the terminal they type the character.
 - You cannot close the tab or put it in a group. It shows only when the [terminal is available](/claude-code-kanban/guides/embedded-terminal/), and it replaces the terminal button in the board header.
 - A dimmed tab means that the session has no running terminal. Click it, or press its number, to resume the session in the terminal.
@@ -86,13 +110,14 @@ Show two tabs side by side, for example the board next to a report Claude is wri
 <Shot themed="13b-split-view" alt="The session view split in two: the board with pending, in progress and completed tasks on the left, and an HTML pane with a Kanagawa theme preview on the right" />
 
 - Press <kbd>|</kbd> or click the split button at the right of the tab strip. The tab on screen and the tab before it show side by side. Press <kbd>|</kbd> again to end the split.
+- Press <kbd>Ctrl+Shift+P</kbd>, type `@` and a part of the name, and press <kbd>Ctrl+Enter</kbd>. Your tab stays on its side, and the other tab shows beside it with the focus. In a split, the tab takes the place of the other side, which goes back to the row.
 - Drag a tab onto a side to show it there.
 - <kbd>Ctrl</kbd>+click (<kbd>Cmd</kbd> on macOS) a file link to open the file beside the current tab. With <kbd>Shift</kbd> too, the file opens in a pane on its own. The keyboard goes to the file.
 - Ask Claude to show a file next to the terminal. It runs [`pane add --beside terminal`](/claude-code-kanban/reference/cli/#pane-add).
 - Drag the divider to resize the sides, or to an edge to end the split. Double-click it to reset.
 - <kbd>Alt+←</kbd> and <kbd>Alt+→</kbd> move focus to the left or right side, also from the terminal. On macOS, use <kbd>&#123;</kbd> and <kbd>&#125;</kbd>, which work on every system.
 - Press <kbd>Alt+Enter</kbd> to fill the split with the side that has focus, the terminal too, and again to show both sides at the same widths. While a split is on screen, <kbd>Alt+Enter</kbd> does not start a new line in Claude Code: press <kbd>Ctrl+J</kbd> for that. Going to the hidden side, with its tab or with <kbd>Alt+←</kbd> or <kbd>Alt+→</kbd>, shows both sides again.
-- <kbd>[</kbd> and <kbd>]</kbd> treat a split as one tab.
+- <kbd>[</kbd> and <kbd>]</kbd> treat a split as one tab, and so do the [move keys](#move-a-tab).
 - With <kbd>Alt</kbd>, <kbd>[</kbd>, <kbd>]</kbd>, <kbd>&#123;</kbd> and <kbd>&#125;</kbd> also work while you type in a shell pane or in the terminal in the Tab style.
 - With the terminal in the **Tab** [style](#terminal-tab), it can be a side of a split too. When the terminal ends, the other side shows alone, and the split comes back when the terminal runs again.
 
@@ -111,7 +136,7 @@ Put related tabs under a colored label, and collapse the group to make room in t
 - <kbd>Ctrl+Alt+1</kbd> to <kbd>Ctrl+Alt+9</kbd> count a group as one tab, open or collapsed. The key shows the group's last used tab and expands the group.
 - Ask Claude for a tab by its number. [`screen`](/claude-code-kanban/reference/cli/#screen) gives it the same numbers.
 - <kbd>[</kbd> and <kbd>]</kbd> go through the tabs of an open group and skip a collapsed one. Collapsing the group of the tab on screen shows the next tab.
-- A split is in the group of its tabs.
+- A split shows in the group of its tabs, and each tab goes back to its own group when the split ends. With tabs of two groups, it shows in the group of the tab you were on. With the board, the terminal or an add-on, it shows outside the groups. A group with no other tab hides its label until then.
 - Ask Claude to open files in a named group, and it adds them with `pane add --show --group <name>`.
 
 The server stores the groups of each session, so every browser shows them. Your browser keeps which groups are collapsed.

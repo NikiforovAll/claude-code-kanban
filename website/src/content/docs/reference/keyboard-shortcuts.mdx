@@ -59,6 +59,8 @@ In the sidebar, <kbd>Esc</kbd> removes the keyboard cursor.
 | <kbd>&#123;</kbd> or <kbd>&#125;</kbd> | Move focus to the left or right side of a split |
 | <kbd>Alt+←</kbd> or <kbd>Alt+→</kbd> | The same, also from the terminal and from a shell pane. Only while a split is on screen: at other times the keys go to the terminal. Not on macOS, where they move by word. |
 | <kbd>Alt+Enter</kbd> | Fill the split with the side that has focus, or show both sides again. Only while a split is on screen, also from the terminal, where <kbd>Ctrl+J</kbd> starts a new line in Claude Code. |
+| <kbd>Ctrl+Alt+[</kbd> or <kbd>Ctrl+Alt+]</kbd> | [Move the tab](/claude-code-kanban/guides/panes/#move-a-tab) one step to the left or right, also from the terminal. They use the key positions of a US keyboard. On macOS they are <kbd>⌃⌥[</kbd> and <kbd>⌃⌥]</kbd>. |
+| <kbd>Ctrl+Enter</kbd> | In the `@` list of the session picker, show the tab beside the one you are on. |
 | <kbd>Ctrl</kbd>+click | Open a file link in a pane beside the current tab. <kbd>Ctrl+Shift</kbd>+click opens the pane on its own. |
 | <kbd>Alt+[</kbd> or <kbd>Alt+]</kbd>, <kbd>Alt+&#123;</kbd> or <kbd>Alt+&#125;</kbd>, <kbd>Alt+&#124;</kbd> | The same as the key without <kbd>Alt</kbd>, also from a shell pane and from the terminal in the [Tab style](/claude-code-kanban/guides/panes/#terminal-tab). They use the key positions of a US keyboard. |
 | <kbd>Alt+W</kbd> | Close the tab that has focus. The board and an add-on's tab become an [icon at the right end of the tabs](/claude-code-kanban/guides/panes/#closed-tabs). It does nothing on the terminal, or on the board while no other tab can show. |
@@ -100,7 +102,7 @@ These keys act on the session under the sidebar cursor, or on the open session.
 | Keys | Action |
 | --- | --- |
 | <kbd>P</kbd> | Open the session plan |
-| <kbd>Ctrl+Shift+P</kbd> | Open or close the session picker. It works when the terminal has focus. |
+| <kbd>Ctrl+Shift+P</kbd> | Open or close the session picker. It works when the terminal has focus. Type `@` to list the [tabs of the open session](/claude-code-kanban/guides/panes/#go-to-a-tab-by-name), or `>` to list commands. |
 | <kbd>Ctrl+Alt+Shift+P</kbd> | Open or close the [Session Inbox](#session-inbox). It works when the terminal has focus. On macOS it is <kbd>⌃⌥⇧P</kbd>. |
 | <kbd>Shift+P</kbd> | Open the project picker of this board |
 | <kbd>I</kbd> | Open session info |
@@ -149,7 +151,7 @@ These keys work anywhere on the page, also from inside the terminal. See [Embedd
 
 | Keys | Action |
 | --- | --- |
-| <kbd>Ctrl+&#96;</kbd> | Show or hide the terminal. From the show card or an add-on in the dock, go to the terminal: the item stays open, and an expanded one goes back to its size. |
+| <kbd>Ctrl+&#96;</kbd> | Go to the terminal. With the focus in the terminal, go back to the last tab, or hide the terminal in Quake style. From the show card or an add-on in the dock, go to the terminal: the item stays open, and an expanded one goes back to its size. |
 | <kbd>Alt+&#96;</kbd> | Move focus between the sidebar and what is on screen beside it: the terminal, a pane or the board. The tab stays the same. |
 | <kbd>Ctrl+Alt+&#96;</kbd> | Move focus between the tab on screen and the dock item you used last: the show card or an add-on. In the **Tab** style it works on every tab of a session. In an add-on, focus goes to its page when the page gives the board its keys back, else to its header. A closed or collapsed card opens first. With no item used yet, it goes to the card, else to the first add-on. |
 | <kbd>Alt+Shift+&#96;</kbd> | End the terminal session and close it. This works in the session view whenever the session has a running terminal, also when the terminal is hidden. |

@@ -126,6 +126,31 @@ export const is = async (read, want) => {
   assert.deepEqual(await read(), want);
 };
 
+// Where the keys go: an add-on in the rail reports its focus, because the board's activeElement can stay behind.
+export const focusOf = (page) =>
+  page.evaluate(() => {
+    if (dockFrameFocused()) return 'rail';
+    const el = document.activeElement;
+    if (el.closest('#dock-addon')) return 'rail header';
+    if (el === termFrame.el) return 'terminal';
+    return el.closest('.pane-view')?.dataset.key.split('/')[1] ?? (el.id || 'page');
+  });
+
+// The board on a session, once its row, its add-ons and its terminal state are there. `closePage` fails on a page error.
+export async function openPage(board, sid, viewport = { width: 1300, height: 800 }) {
+  const page = await (await board.browser.newContext({ viewport })).newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(`${board.url}/?session=${sid}#t=${board.token}`);
+  await waitFor(() => page.evaluate((s) => currentSessionId === s && addonLists.has(s) && !addonRequests.has(s) && paneLayouts.has(s) && runningTerminals.has(s), sid), 'the session');
+  const closePage = async () => {
+    await page.context().close();
+    assert.deepEqual(errors, []);
+  };
+  return { page, closePage };
+}
+
 export async function startBoard() {
   // os.tmpdir() can be an 8.3 short path on Windows, and a watcher under one crashes the server.
   const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'cck-rail-e2e-'));
@@ -206,12 +231,12 @@ export async function startBoard() {
       fs.writeFileSync(path.join(projectDir, `${id}.jsonl`), transcriptLine(id, cwd));
       return id;
     },
-    async addDocument(sid) {
-      const file = path.join(cwd, 'notes.md');
+    async addDocument(sid, name = 'notes.md') {
+      const file = path.join(cwd, name);
       fs.writeFileSync(file, '# Notes\n\ntext\n');
       await call('POST', `/api/panes/${sid}`, { target: file });
       const { panes } = await call('GET', `/api/panes/${sid}`);
-      return panes.find((p) => p.target.endsWith('notes.md')).id;
+      return panes.find((p) => p.target.endsWith(name)).id;
     },
     addAddon: async (scope, page, title, more) => (await call('POST', '/api/addons', { url: `${pages.url}/${page}`, title, scope, ...more })).addon.id,
   };

@@ -245,6 +245,26 @@ for (const [name, style] of Object.entries(STYLES)) {
       await sees('Keys', 'terminal');
     });
 
+    it('Ctrl+` goes from the sidebar to the terminal, then leaves the terminal', async () => {
+      const onTerminal = () => page.evaluate(() => terminalSelected());
+      await clickTerminal();
+      await press(SIDEBAR);
+      await sees('card collapsed', 'sidebar');
+      await press(TERMINAL);
+      await sees('card collapsed', 'terminal');
+      assert.equal(await onTerminal(), true);
+      await press(TERMINAL);
+      await waitFor(async () => !(await onTerminal()), 'the terminal to go');
+      await press(TERMINAL);
+      await waitFor(onTerminal, 'the terminal');
+      await sees('card collapsed', 'terminal');
+      await press(SIDEBAR);
+      await sees('card collapsed', 'sidebar');
+      await press(TERMINAL);
+      await press(TERMINAL);
+      await waitFor(async () => !(await onTerminal()), 'the double press to leave the terminal');
+    });
+
     for (const [name, key] of Object.entries({ 'Ctrl+`': TERMINAL, 'Alt+`': SIDEBAR })) {
       it(`${name} opens a closed terminal again`, async () => {
         const sid = await board.startSession('Closed');
@@ -309,6 +329,15 @@ for (const [name, style] of Object.entries(STYLES)) {
       const typed = board.keysLog().length;
       await press('q');
       await waitFor(() => board.keysLog().slice(typed).includes('q'), 'the key in claude');
+      await press(TERMINAL);
+      assert.equal(await terminalShown(), false);
+    });
+
+    it('Ctrl+` leaves the terminal after a click from an add-on into it', async () => {
+      await click('Keys');
+      await addonPage('keys').click();
+      await sees('Keys', 'page');
+      await clickTerminal();
       await press(TERMINAL);
       assert.equal(await terminalShown(), false);
     });

@@ -62,7 +62,7 @@ describe('help dialog keys', () => {
 
   it('macOS: Kanban\'s own keys, with symbols', () => {
     assert.deepEqual(helpKeys(row('Jump to memory'), MAC), ['⌃', 'M']);
-    assert.deepEqual(helpKeys(row('Show / hide terminal'), MAC), ['⌃', '`']);
+    assert.deepEqual(helpKeys(row('Go to the terminal, or leave it'), MAC), ['⌃', '`']);
     assert.deepEqual(helpKeys(row('End terminal'), MAC), ['⌥', '⇧', '`']);
   });
 
@@ -79,7 +79,7 @@ describe('help dialog keys', () => {
     const hub = SHORTCUT_TABS.filter((t) => t.hub).flatMap((t) => t.groups);
     assert.ok(hub.length > 0);
     for (const r of hub.flatMap((g) => g.rows).filter((r) => r.keys.includes('Alt'))) assert.equal(r.hubMod, true, r.label);
-    assert.equal(row('Show / hide terminal').hubMod, undefined);
+    assert.equal(row('Go to the terminal, or leave it').hubMod, undefined);
     assert.equal(row('Jump to memory').hubMod, undefined);
   });
 

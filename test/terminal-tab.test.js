@@ -39,8 +39,8 @@ describe('terminal style config', () => {
   });
 });
 
-const CONSTS = ['pairOf', 'splitFills', 'partnerIn', 'paneTabIds', 'getPanePairs', 'getPaneGroups', 'withClosed', 'addonsOf', 'allAddons', 'addonsLoaded', 'paneViewKey', 'lastSeenTab', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems', 'unsplitTab', 'inSplit', 'terminalModeOn', 'TAB_HISTORY_CAP'];
-const FNS = ['tabList', 'savedTabRow', 'openClosedTab', 'canCloseTab', 'takeTabOff', 'closeTab', 'setClosedNews', 'noteClosedNews', 'closedTabItems', 'tabRow', 'tabPanes', 'withRowChange', 'changeTabRow', 'holdTab', 'leaveGoneTab', 'applyPaneLayout', 'applyAddons', 'addonItems', 'fillAddonUrl', 'closeFocusedPane', 'closePane', 'focusedPaneId', 'activePane', 'paneById', 'paneLayout', 'setGroupClosed', 'openGroupOf', 'openGrownGroups', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'noteTab', 'leaveTerminalSplit', 'showTerminalSplit', 'setTerminalTab', 'noteRunningTerminals', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'selectBeside', 'leaveTab', 'handlePaneShowEvent', 'handleTerminalShowEvent', 'offerTab', 'revealPane', 'togglePaneGroup', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'paneDropAction', 'wantsTerminal', 'wantsTerminalFor', 'setTerminalMode'];
+const CONSTS = ['pairOf', 'splitFills', 'partnerIn', 'paneTabIds', 'getPanePairs', 'getPaneGroups', 'withClosed', 'addonsOf', 'allAddons', 'addonsLoaded', 'paneViewKey', 'lastSeenTab', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems', 'unsplitTab', 'inSplit', 'terminalHidesRow', 'selectedTabId', 'canSplit', 'bracketStep', 'terminalModeOn', 'TAB_HISTORY_CAP'];
+const FNS = ['tabList', 'savedTabRow', 'openClosedTab', 'canCloseTab', 'takeTabOff', 'closeTab', 'setClosedNews', 'noteClosedNews', 'closedTabItems', 'tabRow', 'tabPanes', 'withRowChange', 'changeTabRow', 'holdTab', 'leaveGoneTab', 'applyPaneLayout', 'applyAddons', 'addonItems', 'fillAddonUrl', 'closeFocusedPane', 'closePane', 'focusedPaneId', 'activePane', 'paneById', 'paneLayout', 'setGroupClosed', 'openGroupOf', 'openGrownGroups', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'noteTab', 'leaveTerminalSplit', 'showTerminalSplit', 'setTerminalTab', 'noteRunningTerminals', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'selectBeside', 'leaveTab', 'handlePaneShowEvent', 'handleTerminalShowEvent', 'offerTab', 'revealPane', 'togglePaneGroup', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'terminalKey', 'contentTarget', 'focusContent', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'paneDropAction', 'wantsTerminal', 'wantsTerminalFor', 'setTerminalMode'];
 
 // A page with one session, 's', and a stand-in for the server, which keeps the row in `served`. `mode` is whether the
 // terminal is on screen, and `f: 'r'` in a split says that its right side was selected last.
@@ -88,7 +88,7 @@ function board({ tab = true, panes = ['p1', 'p2'], order = [], running = true, a
     splitPaneFrameFocused: () => false, syncTabs() {}, syncPanes() {}, syncTerminal() {}, closePanePop() {},
     focusActivePane: () => log.push('focus pane'),
     focusTerminalPane: () => log.push('focus terminal'),
-    terminalPaneFocused: () => ctx.wantsTerminalFor('s'), zoomDelta: () => undefined, matchKey: () => false, IS_MAC: false, inPageField: () => false, isAnyModalOpen: () => false,
+    terminalPaneFocused: () => ctx.wantsTerminalFor('s'), shellDrawerEl: () => ({ hidden: !ctx.drawer }), shellDrawer: { frame: { el: 'drawer' } }, activePaneView: () => null, paneFocusTarget: () => null, document: { activeElement: { blur() {} } }, dropSidebarZone: () => log.push('leave sidebar'), zoomDelta: () => undefined, matchKey: () => false, IS_MAC: false, inPageField: () => false, isAnyModalOpen: () => !!ctx.modal,
     PANE_ACTIVE_KEY: '', CLOSED_GROUPS_KEY: '', TAB_HISTORY_KEY: '', TERMINAL_SHOWN_KEY: '', TERMINAL_MODES_KEY: '',
   };
   vm.createContext(ctx);
@@ -116,6 +116,53 @@ function board({ tab = true, panes = ['p1', 'p2'], order = [], running = true, a
 const settled = () => new Promise(setImmediate);
 const digit = (n) => ({ ctrlKey: true, altKey: true, key: String(n), code: `Digit${n}`, target: null });
 const TB = { l: 'terminal', r: 'board', f: 'l' };
+
+describe('Ctrl+`', () => {
+  const key = { ctrlKey: true, altKey: false, shiftKey: false, metaKey: false, key: '`', code: 'Backquote', target: null };
+  const press = (b, area) => {
+    b.log.length = 0;
+    b.focusArea = () => area;
+    b.terminalShortcut(key)();
+    return [b.wantsTerminal(), ...b.log];
+  };
+  const REACH = [true, 'leave sidebar', 'focus terminal'];
+
+  for (const tab of [true, false]) {
+    it(`goes to the terminal on screen from outside it, then leaves it, ${tab ? 'Tab' : 'Quake'} style`, () => {
+      for (const from of ['sidebar', null]) {
+        const b = board({ tab, mode: true, active: 'p1' });
+        if (tab) b.selectTab('terminal');
+        assert.deepEqual(press(b, from), REACH);
+        assert.equal(b.terminalSelected(), true);
+        assert.deepEqual(press(b, 'content'), [false, 'focus pane']);
+        assert.equal(b.now().tab, 'p1');
+      }
+    });
+
+    it(`opens a terminal that is not on screen, ${tab ? 'Tab' : 'Quake'} style`, () => {
+      const b = board({ tab, active: 'p1' });
+      press(b, 'sidebar');
+      assert.equal(b.terminalSelected(), true);
+    });
+  }
+
+  it('goes to the terminal of a split from the sidebar and from the other side', () => {
+    const b = board({ mode: true, active: 'terminal', pairs: [TB] });
+    assert.deepEqual(press(b, 'sidebar'), REACH);
+    b.selectTab('board');
+    press(b, 'content');
+    assert.deepEqual([b.now(), b.log.at(-1)], [{ tab: 'terminal', shown: ['terminal', 'board'] }, 'focus terminal']);
+  });
+
+  it('does not go to a terminal behind a dialog or the shell drawer', () => {
+    for (const over of ['modal', 'drawer']) {
+      const b = board({ mode: true, active: 'p1' });
+      b.selectTab('terminal');
+      b[over] = true;
+      assert.deepEqual(press(b, 'sidebar'), [false, 'focus pane']);
+    }
+  });
+});
 
 describe('Alt+Left and Alt+Right', () => {
   const arrow = (d) => ({ altKey: true, key: `Arrow${d}`, code: `Arrow${d}`, target: null });
@@ -573,7 +620,7 @@ describe('the strip', () => {
       panePin: {}, paneClosed: {}, paneTabs: { querySelector: () => null }, paneDragId: null, stripRename: null, paneTabsHtml: '', paneClosedHtml: '',
       pushTerminalClaims() {}, paneTitle: (p) => p.id, escapeHtml: String, PANE_ICONS: { shell: '', board: '' }, TERMINAL_MARKS: {}, terminalMark: () => null, terminalTabTip: () => (b.runningTerminals.has('s') ? 'Terminal' : 'Resume in terminal'), currentTasks: [], updateScrollFades() {},
     });
-    vm.runInContext([fn('renderPaneTabs'), fn('closedTabsHtml')].join('\n'), b);
+    vm.runInContext([fn('renderPaneTabs'), fn('closedTabsHtml'), fn('terminalIconHtml'), 'function refreshPickerTabs() {}'].join('\n'), b);
     b.renderPaneTabs('s', b.paneLayout());
     const html = b.panePin.innerHTML;
     return { html, tabs: [...html.matchAll(/class="(pane-tab[^"]*)"[^>]*data-pane="([^"]*)"/g)].map((m) => [m[2], m[1].replace(/\s+/g, ' ').trim()]) };
@@ -599,6 +646,120 @@ describe('the strip', () => {
 
   it('has no Terminal tab in Quake style', () => {
     assert.doesNotMatch(strip({ panes: [], tab: false }).html, /data-pane="terminal"/);
+  });
+});
+
+describe('the @ list of the session picker', () => {
+  // `rail` is what the rail shows, and `open` its item on screen.
+  function picker({ rail = [], open = null, news = [], names = {}, ...opts } = {}) {
+    const b = board(opts);
+    const textMatch = require('../public/text-match');
+    Object.assign(b, {
+      textMatch, sessions: [{ id: 's' }], currentTasks: [1, 2], closedNews: { s: news }, terminalMark: () => null, escapeHtml: (t) => String(t).replace(/</g, '&lt;'),
+      PANE_ICONS: { shell: '', board: '', file: '' }, TERMINAL_MARKS: {}, addonIconHtml: () => '', paneLabel: (p) => p.target ?? p.title, highlightHits: (t) => b.escapeHtml(t),
+      spTargetHtml: (session) => (session ? 'Session' : 'No current session'), railWanted: () => true, dockItems: () => rail, dockOnScreen: () => open,
+      spMode: 'tabs', spRows: [], spIdx: 0, spRowEls: [], spRenderedQuery: null, spTabsHtml: '', spSelect: (i) => { b.spIdx = Math.min(Math.max(i, 0), b.spRows.length - 1); },
+    });
+    vm.runInContext([...['SP_RAIL', 'SP_CLOSED', 'SP_PARTS', 'paneIconHtml', 'closedTabHasNews'].map(line), ...['tabsInView', 'splitFillSide', 'terminalIconHtml', 'pickerTabs', 'pickerTabStart', 'renderPickerTabs'].map(fn)].join('\n'), b);
+    const panes = b.tabPanes;
+    b.tabPanes = (sid) => panes(sid).map((p) => ({ title: names[p.id] ?? p.id, ...p }));
+    const list = { querySelectorAll: () => [] };
+    b.type = (query) => {
+      b.renderPickerTabs(list, query);
+      b.html = list.innerHTML;
+      return { rows: b.spRows.map((r) => r.id).join(' '), on: b.spRows[b.spIdx]?.id };
+    };
+    b.inView = () => b.spRows.filter((r) => r.onScreen).map((r) => r.id).join(' ');
+    return b;
+  }
+  const global = [addon('a1'), addon('a2')];
+  const rail = [{ id: 'a7', title: 'Changes', addon: true, unsettled: 3 }, { id: 'a8', title: 'Files', addon: true }];
+
+  it('has the tabs in the order of the row, then the rail, then the closed tabs, with their marks', () => {
+    const b = picker({ addons: { global, unsettled: { a1: 2 } }, order: ['p2', 'terminal', 'board', 'a1', 'a2', 'p1'], closedTabs: ['a2'], news: ['a2'], rail, open: 'a7', active: 'p1' });
+    assert.equal(b.type('').rows, 'p2 terminal board a1 p1 a7 a8 a2');
+    assert.deepEqual([...b.html.matchAll(/sp-section">([^<]+)/g)].map((m) => m[1]), ['On the rail', 'Closed']);
+    const marks = Object.fromEntries(b.spRows.map((r) => [r.id, r.dot ? 'dot' : r.count || '']));
+    assert.deepEqual(marks, { p2: '', terminal: '', board: 2, a1: 2, p1: '', a7: 3, a8: '', a2: 'dot' });
+    assert.equal(b.inView(), 'p1 a7');
+  });
+
+  it('filters by the name, the best match first in each part', () => {
+    const b = picker({ names: { p1: 'my files', p2: 'files' }, rail });
+    assert.deepEqual(b.type('files'), { rows: 'p2 p1 a8', on: 'p2' });
+    assert.equal(b.type('zzz').rows, '');
+    assert.match(b.html, /No tab matches/);
+  });
+
+  it('starts on the tab used before this one', () => {
+    const b = picker({ active: 'p1' });
+    b.tabHistory = { s: ['board', 'terminal', 'p2', 'p1'] };
+    assert.equal(b.type('').on, 'p2');
+    b.tabHistory = { s: ['board', 'terminal', 'p1'] };
+    b.spRenderedQuery = null;
+    assert.equal(b.type('').on, 'terminal');
+  });
+
+  it('starts on the first row off screen with no earlier tab, and never on a terminal that does not run', () => {
+    assert.equal(picker({ active: 'board' }).type('').on, 'terminal');
+    const b = picker({ active: 'board', running: false });
+    assert.equal(b.type('').on, 'p1');
+    b.tabHistory = { s: ['terminal', 'board'] };
+    b.spRenderedQuery = null;
+    assert.equal(b.type('').on, 'p1');
+  });
+
+  it('stays on the open tab when the only other row would start Claude', () => {
+    const b = picker({ panes: [], active: 'board', running: false });
+    assert.deepEqual(b.type(''), { rows: 'terminal board', on: 'board' });
+    assert.equal(picker({ panes: [], active: 'board', running: false, tab: false }).type('').on, 'board');
+  });
+
+  it('keeps the cursor on its row when a tab goes, and near its place when the row itself goes', () => {
+    const b = picker({ panes: ['p1', 'p2', 'p3'] });
+    b.type('');
+    b.spIdx = 3;
+    b.setPanes(['p2', 'p3']);
+    assert.equal(b.type('').on, 'p2');
+    b.setPanes(['p3']);
+    assert.equal(b.type('').on, 'p3');
+  });
+
+  it('draws again only when a row changed', () => {
+    const b = picker();
+    let draws = 0;
+    const list = { querySelectorAll: () => [], set innerHTML(_) { draws++; } };
+    b.renderPickerTabs(list, '');
+    b.renderPickerTabs(list, '');
+    assert.equal(draws, 1);
+    b.setPanes(['p1']);
+    b.renderPickerTabs(list, '');
+    assert.equal(draws, 2);
+  });
+
+  it('marks both sides of a split, or the one that fills it', () => {
+    const b = picker({ mode: true, active: 'board', pairs: [TB] });
+    b.type('');
+    assert.equal(b.inView(), 'terminal board');
+    b.splitFills.set('s', { ...TB, id: 'board' });
+    b.type('');
+    assert.equal(b.inView(), 'board');
+  });
+
+  it('has the terminal in Quake style too, but not when it is off', () => {
+    const quake = picker({ tab: false, mode: true });
+    assert.equal(quake.type('').rows, 'terminal board p1 p2');
+    assert.equal(quake.inView(), 'terminal');
+    assert.equal(picker({ available: false }).type('').rows, 'board p1 p2');
+  });
+
+  it('escapes the names, and says when no session is open', () => {
+    const b = picker({ names: { p1: '<img src=x>' }, rail: [{ id: 'a7', title: '<b>x', addon: true }] });
+    b.type('');
+    assert.doesNotMatch(b.html, /<img|<b>/);
+    b.paneSessionId = () => null;
+    assert.equal(b.type('').rows, '');
+    assert.equal(b.html, 'No current session');
   });
 });
 

@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { cleanRow, openRow, rowStops, changeRow, defaultTabs } = require('../public/tab-order');
+const { cleanRow, openRow, rowStops, stepMove, changeRow, defaultTabs } = require('../public/tab-order');
 
 const group = (id, ids, over) => ({ id, name: id, color: 'blue', ids, ...over });
 const row = (over) => ({ order: [], groups: [], splits: [], closed: [], ...over });
@@ -130,6 +130,125 @@ describe('a change of the tab row', () => {
   it('is null when it names no tab, a hidden one, or an unknown kind', () => {
     const quake = tabs(['p1', 'p2'], [], ['terminal']);
     for (const c of [undefined, {}, { kind: 'constructor' }, move('p9', 'p1', true), move('p1', 'p1', true), move('p1', 'p2'), move('p1', 'terminal', true), { kind: 'split', l: 'p1', r: 'terminal' }, { kind: 'unsplit' }]) assert.equal(changeRow(undefined, quake, c), null);
+  });
+});
+
+describe('one step of a tab', () => {
+  // The rows after each press. `closed` names the collapsed groups.
+  const walk = (r, id, steps, { t = P, closed = [] } = {}) => {
+    const rows = [];
+    for (const step of steps) {
+      const open = openRow(r, t);
+      const change = stepMove(rowStops({ ...open, groups: open.groups.map((g) => ({ ...g, closed: closed.includes(g.id) })) }), id, step);
+      if (!change) rows.push(null);
+      else {
+        r = changeRow(r, t, change);
+        assert.deepEqual(changeRow(r, t, change) ?? r, r, 'a change that is applied twice gives the same row');
+        rows.push(strip(r, t).join(' '));
+      }
+    }
+    return rows;
+  };
+  const G = (...ids) => ({ groups: [group('g', ids)] });
+
+  it('changes place with the neighbor, and stops at the ends', () => {
+    assert.deepEqual(walk(undefined, 'p3', [1, 1]), ['terminal board p1 p2 p4 p3', null]);
+    assert.deepEqual(walk(undefined, 'board', [-1, -1]), ['board terminal p1 p2 p3 p4', null]);
+  });
+
+  it('moves a split as one from either side, and goes past a split', () => {
+    const r = row({ splits: [{ l: 'p2', r: 'p3' }] });
+    for (const id of ['p2', 'p3']) assert.deepEqual(walk(r, id, [1, -1, -1]), ['terminal board p1 p4 p2|p3', 'terminal board p1 p2|p3 p4', 'terminal board p2|p3 p1 p4']);
+    assert.deepEqual(walk(r, 'p1', [1, -1]), ['terminal board p2|p3 p1 p4', 'terminal board p1 p2|p3 p4']);
+  });
+
+  it('joins a group, walks through it and leaves it, both ways', () => {
+    const r = row(G('p2', 'p3'));
+    const right = ['p1@g p2@g p3@g p4', 'p2@g p1@g p3@g p4', 'p2@g p3@g p1@g p4', 'p2@g p3@g p1 p4', 'p2@g p3@g p4 p1'].map((s) => `terminal board ${s}`);
+    assert.deepEqual(walk(r, 'p1', [1, 1, 1, 1, 1, 1]), [...right, null]);
+    const back = walk(r, 'p1', [1, 1, 1, 1, 1, -1, -1, -1, -1, -1]).slice(5);
+    assert.deepEqual(back, [...right.slice(0, 4).reverse(), 'terminal board p1 p2@g p3@g p4']);
+  });
+
+  it('leaves a group at the end or the start of the row', () => {
+    assert.deepEqual(walk(row(G('p3', 'p4')), 'p4', [1, 1]), ['terminal board p1 p2 p3@g p4', null]);
+    const first = row({ order: ['p1', 'p2', 'terminal', 'board', 'p3', 'p4'], ...G('p1', 'p2') });
+    assert.deepEqual(walk(first, 'p1', [-1, -1]), ['p1 p2@g terminal board p3 p4', null]);
+  });
+
+  it('puts the board, the terminal and an add-on past the whole group', () => {
+    const t = tabs(['p1', 'p2', 'p3'], ['a1']);
+    const r = row({ ...G('p1', 'p2') });
+    assert.deepEqual(walk(r, 'a1', [1, -1], { t }), ['terminal board p1@g p2@g a1 p3', 'terminal board a1 p1@g p2@g p3']);
+    assert.deepEqual(walk(row({ order: ['terminal', 'a1', 'board', 'p1', 'p2', 'p3'], ...G('p1', 'p2') }), 'board', [1], { t }), ['terminal a1 p1@g p2@g board p3']);
+  });
+
+  it('takes a split of two files through a group as one tab, and one with the board past it', () => {
+    const r = row({ order: ['terminal', 'board', 'p1', 'p2', 'p3', 'p4'], splits: [{ l: 'p1', r: 'p2' }], ...G('p3') });
+    assert.deepEqual(walk(r, 'p2', [1, 1, 1]), ['p1|p2@g p3@g p4', 'p3@g p1|p2@g p4', 'p3@g p1|p2 p4'].map((s) => `terminal board ${s}`));
+    assert.deepEqual(walk(row({ splits: [{ l: 'board', r: 'p1' }], ...G('p2', 'p3') }), 'p1', [1]), ['terminal p2@g p3@g board|p1 p4']);
+  });
+
+  it('goes past a collapsed group', () => {
+    const r = row(G('p2', 'p3'));
+    assert.deepEqual(walk(r, 'p1', [1, -1], { closed: ['g'] }), ['terminal board p2@g p3@g p1 p4', 'terminal board p1 p2@g p3@g p4']);
+    assert.deepEqual(walk(r, 'board', [1], { closed: ['g'] })[0], 'terminal p1 board p2@g p3@g p4');
+  });
+
+  it('removes a group with its last tab, and goes from one group to the next', () => {
+    const r = row({ groups: [group('g', ['p1']), group('h', ['p2', 'p3'])] });
+    assert.deepEqual(walk(r, 'p1', [1, 1]), ['terminal board p1 p2@h p3@h p4', 'terminal board p1@h p2@h p3@h p4']);
+    assert.deepEqual(changeRow(r, P, { kind: 'group', ids: ['p1'], to: null }).groups.map((g) => g.id), ['h']);
+  });
+
+  it('skips a tab that is off screen', () => {
+    const t = tabs(['p1', 'p2'], ['a1', 'a2'], ['a1', 'terminal']);
+    assert.deepEqual(walk(row({ closed: ['a2'] }), 'board', [1, -1, -1], { t }), ['p1 board p2', 'board p1 p2', null]);
+  });
+});
+
+describe('a split and the groups of its tabs', () => {
+  const beside = (id, on) => ({ kind: 'beside', id, beside: on });
+  const G2 = { groups: [group('g', ['p1', 'p2']), group('h', ['p3', 'p4'])] };
+  const ends = (r, change) => {
+    const split = changeRow(r, P, change);
+    return [strip(split).slice(1).join(' '), strip(changeRow(split, P, { kind: 'unsplit', id: change.id ?? change.l })).slice(1).join(' ')];
+  };
+
+  it('shows in the group of its tabs, or outside with the board, and each tab goes back', () => {
+    const r = row({ groups: [group('g', ['p1', 'p2'])] });
+    const was = 'board p1@g p2@g p3 p4';
+    assert.deepEqual(ends(r, beside('p2', 'p1')), ['board p1|p2@g p3 p4', was]);
+    assert.deepEqual(ends(r, beside('p3', 'p2')), ['board p1@g p2|p3@g p4', was]);
+    assert.deepEqual(ends(r, beside('p2', 'p3')), ['board p1@g p3|p2@g p4', was]);
+    assert.deepEqual(ends(r, beside('p1', 'board')), ['board|p1 p2@g p3 p4', was]);
+  });
+
+  it('shows in the group of the tab you were on, with two groups', () => {
+    const was = 'board p1@g p2@g p3@h p4@h';
+    assert.deepEqual(ends(row(G2), beside('p3', 'p2')), ['board p1@g p2|p3@g p4@h', was]);
+    assert.deepEqual(ends(row(G2), beside('p2', 'p3')), ['board p1@g p3|p2@h p4@h', was]);
+    assert.deepEqual(ends(row(G2), { kind: 'split', l: 'p2', r: 'p3', home: 'p3' }), ['board p1@g p2|p3@h p4@h', was]);
+  });
+
+  it('keeps that group when the sides change, and over a save', () => {
+    const r = changeRow(row(G2), P, beside('p2', 'p3'));
+    assert.deepEqual(cleanRow(r), r);
+    assert.deepEqual(changeRow(r, P, { kind: 'split', l: 'p2', r: 'p3', home: 'p2' }).splits, [{ l: 'p2', r: 'p3', home: 'p3' }]);
+    assert.deepEqual(cleanRow({ splits: [{ l: 'p1', r: 'p2', home: 'x' }] }).splits, [{ l: 'p1', r: 'p2' }]);
+  });
+
+  it('hides the label of a group whose only tab is in a split outside it', () => {
+    const r = changeRow(row({ groups: [group('g', ['p1'])] }), P, beside('p1', 'board'));
+    assert.equal(rowStops(openRow(r, P)).some((s) => s.group), false);
+    assert.deepEqual(strip(changeRow(r, P, { kind: 'unsplit', id: 'p1' }))[2], 'p1@g');
+  });
+
+  it('keeps your side, takes the tab out of its other split, and opens a closed tab', () => {
+    const r = row({ splits: [{ l: 'p1', r: 'p2' }, { l: 'p3', r: 'p4' }] });
+    assert.deepEqual(changeRow(r, P, beside('p3', 'p2')).splits, [{ l: 'p3', r: 'p2' }]);
+    assert.deepEqual(changeRow(r, P, beside('p3', 'p1')).splits, [{ l: 'p1', r: 'p3' }]);
+    assert.deepEqual(changeRow(row({ closed: ['board'] }), P, beside('board', 'p1')), row({ splits: [{ l: 'p1', r: 'board' }] }));
   });
 });
 
