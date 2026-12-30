@@ -1,6 +1,6 @@
 ---
 name: addon
-description: Dock add-ons, pages on the rail beside cck's embedded terminal. Use to install an add-on by name, copy the add-ons of another session, build a new one, or add, list, set or remove one.
+description: Dock add-ons, pages on the rail at the side of a session in cck. Use to install an add-on by name, copy the add-ons of another session, build a new one, or add, list, set or remove one.
 argument-hint: '[install <name> | add <url> | list | set <id> k=v | rm <id> | build <what>] [--project | --global]'
 ---
 
@@ -10,7 +10,7 @@ An add-on is a page from a server the user runs. It stays in this session, in ev
 
 It shows in one of two places. Choose by how the user will use the page:
 
-- **Rail** (`--place rail`): a narrow column beside the terminal, for a page the user glances at while they work with Claude, such as a status, a short list or a few controls.
+- **Rail** (`--place rail`): a narrow column at the side of the session, on each of its tabs, for a page the user glances at while they work with Claude, such as a status, a short list or a few controls.
 - **Tab** (`--place pane`): the width of the board, for a page the user reads or works in, such as a document, a table or a review.
 
 An add-on with an `addon.json` names its own place: keep it. When the user names a place, use that one. `addon move` changes it later.

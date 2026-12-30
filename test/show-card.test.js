@@ -46,7 +46,8 @@ describe('showFitSize', () => {
 describe('showDockWidth', () => {
   const SHOW_MIN_W = appConst('SHOW_MIN_W');
   const SHOW_DOCK_TERM_MIN = appConst('SHOW_DOCK_TERM_MIN');
-  const dock = appFunction('showDockWidth', { SHOW_MIN_W, SHOW_DOCK_TERM_MIN });
+  const showDockWidth = appFunction('showDockWidth', { SHOW_MIN_W });
+  const dock = (want, w) => showDockWidth(want, w, SHOW_DOCK_TERM_MIN);
 
   it('takes 40% of the terminal until dragged', () => {
     assert.equal(dock(null, 1200), 480);
@@ -387,11 +388,11 @@ describe('Ctrl+` with a dock item open', () => {
   it('goes to the terminal from the item, and toggles the terminal from anywhere else', () => {
     assert.equal(map({ dock: true }), leaveDockItem);
     assert.equal(map({ dock: false }), toggleTerminal);
-    assert.equal(map({ dock: true, terminal: false }), toggleTerminal);
+    assert.equal(map({ dock: true, terminal: false }), leaveDockItem);
     assert.equal(map({ dock: true, shiftKey: true }), openTerminalManager);
   });
 
-  function leave({ addon = null, docked = false, collapsed = false, expanded = false }) {
+  function leave({ addon = null, docked = false, collapsed = false, expanded = false, terminal = true }) {
     const log = [];
     appFunction('leaveDockItem', {
       dockActivePane: () => addon,
@@ -400,7 +401,10 @@ describe('Ctrl+` with a dock item open', () => {
       showState: { docked, collapsed },
       setDockExpanded: (on) => log.push(`dock ${on}`),
       showCommand: (cmd) => log.push(cmd),
-      leavePanel: () => log.push('terminal'),
+      wantsTerminal: () => terminal,
+      focusTerminalPane: () => log.push('terminal'),
+      dropPanelFocus: () => log.push('drop'),
+      selectTerminal: () => log.push('open terminal'),
     })();
     return log;
   }
@@ -411,6 +415,10 @@ describe('Ctrl+` with a dock item open', () => {
     assert.deepEqual(leave({ expanded: true, collapsed: true }), ['terminal']);
     assert.deepEqual(leave({ addon: {} }), ['terminal']);
     assert.deepEqual(leave({ addon: {}, expanded: true }), ['dock false', 'terminal']);
+  });
+
+  it('opens the terminal from another tab', () => {
+    assert.deepEqual(leave({ addon: {}, terminal: false }), ['drop', 'open terminal']);
   });
 });
 
@@ -682,7 +690,7 @@ describe('show chart palette', () => {
 
 describe('card and addon commands on the page', () => {
   const POSTS = [{ id: 'p1' }, { id: 'p2' }];
-  const FNS = ['saveRail', 'setShowView', 'saveShowView', 'loadShowPosts', 'onShowPosted', 'postOpensCard', 'rememberShowPost', 'markShowPost', 'showCardInView', 'resetShowPosts', 'openShowCard', 'handleDockView', 'drawDockView', 'moveDockFocus'];
+  const FNS = ['saveRail', 'setShowView', 'saveShowView', 'loadShowPosts', 'onShowPosted', 'postOpensCard', 'rememberShowPost', 'markShowPost', 'showCardInView', 'resetShowPosts', 'openShowCard', 'handleDockView', 'drawDockView', 'moveDockFocus', 'railOwner'];
 
   function page({ live = true, view = { collapsed: true }, addon, focused = false, posts = POSTS, loading = false } = {}) {
     const lists = [];
@@ -690,11 +698,14 @@ describe('card and addon commands on the page', () => {
       ...rail, RAILS_KEY: 'r', log: [], renders: 0, lists,
       store: { writeJson() {} },
       rails: { t1: { open: addon ?? 'show', ...view } },
+      terminalIds: new Map([['p', 't1']]),
+      runningTerminals: new Set(),
       showState: { terminalId: live ? 't1' : 't2', sessionId: 's', posts: loading ? [] : [...posts], idx: 0, collapsed: false, docked: false, expanded: false, ...(live && view), loading, listSeq: loading ? 1 : 0, listDone: 0, marked: {}, rendered: null },
       apiPath: () => '',
       getJson: () => new Promise((resolve) => lists.push((p) => resolve({ sessionId: 's', posts: p }))),
       isOnScreen: () => true,
       wantsTerminal: () => true,
+      closeSidePanels: () => false,
       dockOnScreen: () => rail.shownItem(ctx.rails.t1, rail.railItems(['a1'], ctx.showState.posts.length > 0)),
       dockItemHasFocus: () => focused,
       renderShow: () => {
@@ -707,7 +718,7 @@ describe('card and addon commands on the page', () => {
       focusShowBody: () => ctx.log.push('card'),
     };
     vm.createContext(ctx);
-    vm.runInContext(['railOf', 'railOwner', 'cardChosen', 'cardOpen'].map(constSource).join('\n'), ctx);
+    vm.runInContext(['railOf', 'cardChosen', 'cardOpen', 'cardPlaced'].map(constSource).join('\n'), ctx);
     for (const f of FNS) vm.runInContext(fnSource(f), ctx);
     if (live && !loading) ctx.renderShow();
     ctx.renders = 0;
@@ -745,6 +756,21 @@ describe('card and addon commands on the page', () => {
     assert.deepEqual(p.saved(), { open: 'a1', docked: true, post: 'p2' });
     p.run('addon', 'hide');
     assert.deepEqual([p.saved(), p.renders], [{ open: null, docked: true, post: 'p2' }, 0]);
+  });
+
+  it('sets the add-on of a session with no terminal, and of its terminal when that runs by now', () => {
+    const p = page({ live: false });
+    const show = (sessionId) => p.handleDockView({ sessionId, item: 'addon', action: 'show', target: 'a1' }).shown;
+    assert.equal(show('other'), false);
+    assert.equal(p.rails['s:other'].open, 'a1');
+    assert.equal(show('p'), false);
+    assert.equal(p.open(), 'a1');
+    p.showState.terminalId = null;
+    p.showState.pty = 'other';
+    assert.equal(show('other'), true);
+    assert.equal(p.renders, 1);
+    p.handleDockView({ sessionId: 'other', item: 'addon', action: 'hide' });
+    assert.equal(p.rails['s:other'].open, null);
   });
 
   it('asks once more for a card that its list lacks, with one redraw', async () => {

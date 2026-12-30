@@ -1,10 +1,12 @@
-// What the rail and its panel hold, apart from the page. Each owner (the terminal on screen) has one record:
+// What the rail and its panel hold, apart from the page. Each owner (a terminal, or a session that has none) has one record:
 // `{open, last, collapsed, expanded, docked, post, marked}`. `open` is the item in the panel, RAIL_CARD, the id of an
 // add-on or null, and `last` the item last on screen. The rest is the show card's view: its flags, the id of the
 // selected post, and the posts not seen yet as {id: 'new' | 'updated'}.
 
 const RAIL_CARD = 'show';
 const CARD_FLAGS = ['collapsed', 'expanded', 'docked'];
+const SESSION_OWNER = 's:';
+const SESSION_RAILS_MAX = 100;
 
 const newRail = () => ({ open: RAIL_CARD, collapsed: true });
 const isAddonOpen = (rail) => !!rail.open && rail.open !== RAIL_CARD;
@@ -29,6 +31,18 @@ function railsFromMaps(views, addons, last) {
   return rails;
 }
 
+const sessionOwner = (sid) => SESSION_OWNER + sid;
+const isSessionOwner = (owner) => owner.startsWith(SESSION_OWNER);
+
+// A session keeps its add-on when its terminal ends or starts. The show card stays with the terminal.
+const addonsOfRail = ({ open, last }) => ({
+  open: open === RAIL_CARD ? null : open,
+  last: last === RAIL_CARD ? null : last,
+});
+
+// The oldest records of sessions over the limit. No list tells which of these sessions are gone.
+const staleSessionRails = (rails) => Object.keys(rails).filter(isSessionOwner).slice(0, -SESSION_RAILS_MAX);
+
 const railItems = (ids, hasCard) => (hasCard ? [RAIL_CARD, ...ids] : ids);
 
 // The item in the panel: an add-on that was removed, or a card with no posts, shows nothing.
@@ -50,6 +64,10 @@ if (typeof module === 'object' && module.exports) {
     isAddonOpen,
     cleanRail,
     railsFromMaps,
+    sessionOwner,
+    isSessionOwner,
+    addonsOfRail,
+    staleSessionRails,
     railItems,
     shownItem,
     itemToFocus,

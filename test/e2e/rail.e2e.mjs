@@ -1,4 +1,4 @@
-// The rail beside the terminal, the show card and the dock add-ons, with real keys and clicks in Chrome, in both terminal styles.
+// The rail, the show card and the dock add-ons, with real keys and clicks in Chrome, in both terminal styles.
 // Run by hand: npm run test:e2e (needs Chrome and playwright-core, see board.mjs).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -93,7 +93,8 @@ const focus = () =>
     if (dockFrameFocused() || el.closest('#dock-addon iframe')) return 'page';
     if (el.closest('#dock-addon')) return 'header';
     if (isShowCardFocused() || (el.tagName !== 'IFRAME' && el.closest('#show-card'))) return 'card';
-    if (el.closest('#terminal-pane')) return 'terminal';
+    if (el.closest('#pane-views')) return 'document';
+    if (el.closest('#terminal-pane, #show-card')) return 'terminal';
     return focusZone === 'sidebar' ? 'sidebar' : 'other';
   });
 
@@ -120,7 +121,7 @@ async function clickTerminal() {
   await waitFor(async () => (await focus()) === 'terminal', 'the focus on the terminal');
 }
 
-async function openPage(style, sid = one, buttons = 3) {
+async function openPage(style, sid = one, buttons = 3, terminal = true) {
   await board.call('POST', '/api/config/terminal-tab', { value: style });
   const context = await board.browser.newContext({ viewport: { width: 1500, height: 900 } });
   page = await context.newPage();
@@ -133,10 +134,10 @@ async function openPage(style, sid = one, buttons = 3) {
     }),
   );
   await page.goto(`${board.url}/?session=${sid}#t=${board.token}`);
-  await waitFor(() => page.evaluate((id) => currentSessionId === id && terminalIds.has(id), sid), 'the session');
-  await onTerminal();
+  await waitFor(() => page.evaluate(([id, t]) => currentSessionId === id && terminalIds.has(id) === t, [sid, terminal]), 'the session');
+  if (terminal) await onTerminal();
   await waitFor(async () => (await page.locator('#dock-rail [data-rail]').count()) === buttons, 'the rail');
-  await clickTerminal();
+  if (terminal) await clickTerminal();
 }
 
 async function switchTo(sid) {
@@ -163,6 +164,9 @@ function withScenario(style) {
 }
 
 for (const [name, style] of Object.entries(STYLES)) {
+  // Where Ctrl+Alt+` puts the focus in an add-on that shares its keys.
+  const opened = style === 'tab' ? 'page' : 'header';
+
   describe(`the rail, ${name}`, () => {
     withScenario(style);
 
@@ -203,13 +207,13 @@ for (const [name, style] of Object.entries(STYLES)) {
       await click('Keys');
       await clickTerminal();
       await press(RAIL);
-      await sees('Keys', 'header');
+      await sees('Keys', opened);
       await press(RAIL);
       await sees('Keys', 'terminal');
       await click('Keys');
       await clickTerminal();
       await press(RAIL);
-      await sees('Keys', 'header');
+      await sees('Keys', opened);
       await addonPage('keys').click();
       await sees('Keys', 'page');
       await press(RAIL);
@@ -264,6 +268,21 @@ for (const [name, style] of Object.entries(STYLES)) {
       await sees('Keys', 'terminal');
     });
 
+    it('gives the terminal the full width under an expanded panel, and its place beside it again', async () => {
+      const width = async () => (await page.locator('#terminal-pane').boundingBox()).width;
+      const full = await page.evaluate(() => dockHostWidth());
+      await click('Keys');
+      const beside = await width();
+      assert.ok(beside < full - 300, `${beside} of ${full}`);
+      await page.locator('#dock-addon .show-title').click();
+      await press('Alt+Enter');
+      await sees('Keys expanded');
+      assert.ok(Math.abs((await width()) - full) <= 1, `${await width()} of ${full}`);
+      await press('Alt+Enter');
+      await sees('Keys');
+      assert.equal(await width(), beside);
+    });
+
     it('Ctrl+` goes from an add-on to the terminal, and the add-on stays', async () => {
       await click('Keys');
       for (const from of ['header', 'page']) {
@@ -272,6 +291,7 @@ for (const [name, style] of Object.entries(STYLES)) {
           await press(RAIL);
           if (expanded) await press('Alt+Enter');
           if (from === 'page') await addonPage('keys').click();
+          else await page.locator('#dock-addon .show-title').click();
           await sees(expanded ? 'Keys expanded' : 'Keys', from);
           await press(TERMINAL);
           await sees('Keys', 'terminal');
@@ -347,6 +367,7 @@ for (const [name, style] of Object.entries(STYLES)) {
       await sees('Keys', 'terminal');
       await waitFor(() => board.keysLog().slice(typed).includes('\x1b'), 'Esc in claude');
       await press(RAIL);
+      await page.locator('#dock-addon .show-title').click();
       await press('Alt+Enter');
       await sees('Keys expanded', 'header');
       await press('Escape');
@@ -437,7 +458,41 @@ for (const [name, style] of Object.entries(STYLES)) {
         return !!document.elementFromPoint(r.left + r.width / 2, r.top + 20)?.closest(s);
       }, selector);
 
-    it('the Session Log covers the rail and leaves the open item', async () => {
+    const beside = style === 'tab';
+
+    it('the Session Log closes the open item, and the item closes the log', { skip: !beside }, async () => {
+      const log = () => page.evaluate(() => messagePanelOpen);
+      await click('Keys');
+      await clickTerminal();
+      await press('Control+Shift+l');
+      await sees(null, 'terminal');
+      assert.deepEqual([await log(), await over('#dock-rail')], [true, true]);
+      await click('Keys');
+      await sees('Keys');
+      assert.equal(await log(), false);
+      await press(RAIL);
+      await press('Control+Shift+l');
+      await sees(null, 'terminal');
+      assert.equal(await log(), true);
+      await press(RAIL);
+      await sees('Keys');
+      assert.equal(await log(), false);
+    });
+
+    it('the task details close the open item, and the item closes the details', { skip: !beside }, async () => {
+      const details = () => page.evaluate(() => detailPanel.classList.contains('visible'));
+      await click('Keys');
+      await press(TERMINAL);
+      if (await terminalShown()) await press(TERMINAL);
+      await page.locator('.task-card').first().click();
+      await sees(null);
+      assert.deepEqual([await details(), await over('#dock-rail')], [true, true]);
+      await click('Keys');
+      await sees('Keys');
+      assert.equal(await details(), false);
+    });
+
+    it('the Session Log covers the rail and leaves the open item', { skip: beside }, async () => {
       await click('Keys');
       await clickTerminal();
       resizes.length = 0;
@@ -450,7 +505,7 @@ for (const [name, style] of Object.entries(STYLES)) {
       assert.deepEqual(resizes, []);
     });
 
-    it('the task details cover the rail and leave the open item', async () => {
+    it('the task details cover the rail and leave the open item', { skip: beside }, async () => {
       await click('Keys');
       await clickTerminal();
       await press(TERMINAL);
@@ -490,11 +545,17 @@ for (const [name, style] of Object.entries(STYLES)) {
         await click('Everywhere');
         await clickTerminal();
         await page.keyboard.type('/clear');
+        await wait(500);
+        const size = resizes.at(-1);
+        resizes.length = 0;
         await page.keyboard.press('Enter');
         const next = await board.clearedTo(sid);
         await waitFor(() => page.evaluate((x) => currentSessionId === x, next), 'the page to follow');
         await waitFor(async () => (await page.locator('#dock-rail [data-rail]').count()) === 1, 'the new rail');
         await sees('Everywhere', 'terminal');
+        await wait(500);
+        // The page connects again under the new id, and sends the size it has.
+        assert.deepEqual(resizes.filter((x) => x !== size), []);
       } finally {
         await page.context().close();
         await board.call('DELETE', `/api/addons/${id}?session=${sid}`);
@@ -627,8 +688,8 @@ for (const [name, style] of Object.entries(STYLES)) {
     });
   });
 
-  describe(`a post with no rail, ${name}`, () => {
-    it('opens the first card, then marks the button in the terminal bar', async () => {
+  describe(`a post with no add-on, ${name}`, () => {
+    it('opens the first card, then marks the button that opens it', async () => {
       const sid = await board.startSession('Bare');
       await openPage(style, sid, 0);
       try {
@@ -637,7 +698,8 @@ for (const [name, style] of Object.entries(STYLES)) {
         assert.equal((await look()).panel, 'card floating');
         assert.equal(await count.evaluate((el) => el.classList.contains('dot')), false);
         await cardButton('close').click();
-        const chip = page.locator('#show-reopen');
+        const chip = style === 'tab' ? rail('Show') : page.locator('#show-reopen');
+        assert.equal(await page.locator('#show-reopen').isVisible(), style !== 'tab');
         const dot = () => chip.evaluate((el) => el.classList.contains('dot'));
         assert.equal(await chip.isVisible(), true);
         await post(sid, 'two');
@@ -653,3 +715,130 @@ for (const [name, style] of Object.entries(STYLES)) {
     });
   });
 }
+
+describe('the rail on the other tabs, Tab style', () => {
+  let doc;
+  before(async () => {
+    doc = await board.addDocument(one);
+  });
+  withScenario('tab');
+
+  const box = async (selector) => page.locator(selector).boundingBox();
+  const showTab = async (id, body = {}) => {
+    await board.call('POST', `/api/panes/${one}/${id}/show`, body);
+    await wait(500);
+  };
+
+  it('keeps the panel on the Board and a document, and resizes no terminal', async () => {
+    await click('Keys');
+    await wait(500);
+    resizes.length = 0;
+    await press(TERMINAL);
+    await sees('Keys');
+    await showTab(doc);
+    await sees('Keys');
+    const [left, panel] = [await box('#pane-split'), await box('#dock-addon')];
+    assert.ok(left.x + left.width <= panel.x + 1);
+    await press(TERMINAL);
+    await sees('Keys', 'terminal');
+    assert.deepEqual(resizes, []);
+  });
+
+  it('goes with Ctrl+Alt+` to the panel and back to the tab, and with Ctrl+` to the terminal', async () => {
+    await click('Keys');
+    await click('Keys');
+    await showTab(doc);
+    await page.locator('.pane-view:visible').first().click();
+    await press(RAIL);
+    await sees('Keys', 'page');
+    await press(RAIL);
+    await sees('Keys', 'document');
+    assert.equal(await terminalShown(), false);
+    await showTab('board');
+    await press(RAIL);
+    await sees('Keys', 'page');
+    await press(RAIL);
+    await sees('Keys', 'other');
+    assert.equal(await page.evaluate(() => focusZone), 'board');
+    await press(RAIL);
+    await press(TERMINAL);
+    await sees('Keys', 'terminal');
+    await press(TERMINAL);
+    assert.equal(await terminalShown(), false);
+    await sees('Keys');
+  });
+
+  it('closes the panel with Alt+W and Esc leaves it, back to the tab', async () => {
+    await click('Keys');
+    await showTab('board');
+    await page.locator('#dock-addon .show-title').click();
+    await press('Escape');
+    await sees('Keys', 'other');
+    assert.equal(await terminalShown(), false);
+    await page.locator('#dock-addon .show-title').click();
+    await press('Alt+w');
+    await sees(null, 'other');
+    assert.equal(await terminalShown(), false);
+  });
+
+  it('shows the card docked there, and a floating one only over the terminal', async () => {
+    await click('Show');
+    await press(TERMINAL);
+    await sees(null);
+    await click('Show');
+    await sees('card docked');
+    await press(TERMINAL);
+    await sees('card docked', 'terminal');
+  });
+
+  it('opens on a new card only when the terminal shows', async () => {
+    await press(TERMINAL);
+    await post(one, 'third');
+    await sees(null);
+    assert.equal(await rail('Show').evaluate((b) => b.classList.contains('dot')), true);
+    await press(TERMINAL);
+    await sees('card floating', 'terminal');
+    assert.equal(await page.locator('#show-card .show-title').textContent(), 'third');
+  });
+
+  it('leaves each side of a split 320 px, else lies over it', async () => {
+    await click('Keys');
+    await showTab(doc, { beside: 'terminal' });
+    const sides = async () => {
+      const [t, p] = [await box('#terminal-pane'), await box('.pane-view:visible')];
+      return [t.width, p.width];
+    };
+    assert.ok(Math.min(...(await sides())) >= 319, String(await sides()));
+    await sees('Keys');
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await wait(500);
+    assert.equal(await page.evaluate(() => railBox.classList.contains('panel-over')), true);
+    await sees('Keys');
+    await board.call('POST', `/api/panes/${one}/${doc}/show`, { alone: true });
+  });
+
+  it('takes an expanded panel back to its size on another tab', async () => {
+    await click('Keys');
+    await page.locator('#dock-addon .show-title').click();
+    await press('Alt+Enter');
+    await sees('Keys expanded');
+    await showTab(doc);
+    await sees('Keys');
+  });
+
+  it('has the add-ons of a session with no terminal, and keeps what was open', async () => {
+    const sid = await board.startSession('Idle', { terminal: false });
+    const id = await board.addAddon(sid, 'keys', 'Keys');
+    await page.context().close();
+    await openPage('tab', sid, 1, false);
+    await click('Keys');
+    await sees('Keys');
+    await page.reload();
+    await sees('Keys');
+    await board.call('POST', `/api/sessions/${sid}/dock`, { item: 'addon', action: 'hide' });
+    await sees(null);
+    const answer = await board.call('POST', `/api/sessions/${sid}/dock`, { item: 'addon', action: 'show', id });
+    assert.equal(answer.status, 'shown');
+    await sees('Keys');
+  });
+});

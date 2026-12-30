@@ -13,7 +13,8 @@ const constSource = (name) => new RegExp(`^const ${name} =[\\s\\S]*?;$`, 'm').ex
 const FUNCTIONS = [
   'onShowPosted', 'postOpensCard', 'rememberShowPost', 'markShowPost', 'showCardInView', 'seeShowCard', 'loadShowPosts', 'setShowView',
   'saveShowView', 'resetShowPosts', 'dropShowPost', 'onShowRemoved', 'onShowCleared', 'syncShowCard', 'renderShow', 'drawShowCard',
-  'showTicksHtml', 'openShowCard', 'saveRail', 'cardItem', 'dockActivePane', 'dockRailCommand',
+  'showTicksHtml', 'openShowCard', 'openCardHere', 'saveRail', 'cardItem', 'dockActivePane', 'dockRailCommand', 'closeRailPanel', 'dockOnScreen', 'railOwner',
+  'leaveRailTo', 'takeSessionRail', 'rememberTerminalIds', 'forgetEndedTerminals',
 ];
 
 function element() {
@@ -35,7 +36,7 @@ function element() {
 const post = (id) => ({ id, title: id.toUpperCase(), updatedAt: '1' });
 
 // A board that shows terminal t1 of session s1. `view` is the saved view, `posts` the server's list.
-async function board({ view, posts = ['p1', 'p2'], terminals = { s1: 't1', s2: 't2' }, views = {}, others = [] } = {}) {
+async function board({ view, posts = ['p1', 'p2'], terminals = { s1: 't1', s2: 't2' }, views = {}, others = [], tabStyle = false, terminalUp = true } = {}) {
   const els = { 'show-card': element(), 'show-reopen': element(), 'terminal-host': element() };
   const server = { t1: { sessionId: 's1', posts: posts.map(post) }, t2: { sessionId: 's2', posts: others.map(post) } };
   const bodies = [];
@@ -50,7 +51,12 @@ async function board({ view, posts = ['p1', 'p2'], terminals = { s1: 't1', s2: '
     addons: [{ id: 'a1' }],
     currentSessionId: 's1',
     onScreen: true,
-    terminalUp: true,
+    terminalUp,
+    terminalFinish: new Map(),
+    railDrawn: '',
+    railTab: null,
+    dockExpanded: false,
+    paneLayouts: new Map(),
     store: { writeJson: (k, v) => saved.push([k, structuredClone(v)]) },
     document: { getElementById: (id) => els[id] },
     ResizeObserver: class { observe() {} disconnect() {} },
@@ -60,7 +66,12 @@ async function board({ view, posts = ['p1', 'p2'], terminals = { s1: 't1', s2: '
   });
   Object.assign(ctx, {
     isOnScreen: () => ctx.onScreen,
-    wantsTerminal: () => ctx.terminalUp,
+    wantsTerminal: () => ctx.terminalUp && ctx.runningTerminals.has(ctx.currentSessionId),
+    hasTerminalTab: () => tabStyle,
+    paneSessionId: () => ctx.currentSessionId,
+    shownPaneSplit: () => null,
+    placeShowCard() {},
+    closeSidePanels: () => false,
     dockItems: () => ctx.addons,
     getJson: async (url) => structuredClone(server[/terminals\/(\w+)\//.exec(url)[1]]),
     showCardEl: () => els['show-card'],
@@ -79,7 +90,7 @@ async function board({ view, posts = ['p1', 'p2'], terminals = { s1: 't1', s2: '
   vm.runInContext(
     [
       'let showHostObserver = null;',
-      ...['railOf', 'railOwner', 'railIds', 'dockOnScreen', 'cardChosen', 'cardOpen', 'hasShowMarks'].map(constSource),
+      ...['railOf', 'railIds', 'cardChosen', 'cardOpen', 'cardPlaced', 'railWanted', 'hasShowMarks'].map(constSource),
       ...FUNCTIONS.map(fnSource),
       'this.dockOnScreen = dockOnScreen;',
     ].join('\n'),
@@ -410,5 +421,70 @@ describe('the marks', () => {
     assert.deepEqual(b.marks(), { p2: 'updated' });
     b.ctx.onShowRemoved({ terminalId: 't1', sessionId: 's1', id: 'p2' });
     assert.deepEqual(b.marks(), {});
+  });
+});
+
+describe('the rail on a tab without the terminal, Tab style', () => {
+  const away = (over) => board({ tabStyle: true, terminalUp: false, ...over });
+  const go = async (b, terminal) => {
+    b.ctx.terminalUp = terminal;
+    b.ctx.syncShowCard();
+    await b.settle();
+  };
+
+  it('shows a docked card and an add-on, and not a floating card', async () => {
+    assert.equal((await away({ view: { ...OPEN, docked: true } })).ctx.dockOnScreen(), 'show');
+    assert.equal((await away({ view: { open: 'a1' } })).ctx.dockOnScreen(), 'a1');
+    const b = await away({ view: OPEN });
+    assert.deepEqual([b.ctx.dockOnScreen(), b.bodies], [null, []]);
+    await go(b, true);
+    assert.deepEqual([b.ctx.dockOnScreen(), b.bodies], ['show', ['p1']]);
+  });
+
+  it('docks the card on a click on the rail', async () => {
+    const b = await away({ view: OPEN });
+    b.ctx.dockRailCommand('show');
+    assert.deepEqual([b.ctx.dockOnScreen(), b.flags()], ['show', { ...NOTHING, docked: true }]);
+  });
+
+  it('opens a collapsed docked card on a new post only when the terminal shows', async () => {
+    const b = await away({ view: { ...OPEN, docked: true, collapsed: true } });
+    await b.post('p3');
+    assert.deepEqual([b.ctx.dockOnScreen(), b.marks(), b.bodies], [null, { p3: 'new' }, []]);
+    await go(b, true);
+    assert.deepEqual([b.ctx.dockOnScreen(), b.selected(), b.marks()], ['show', 'p3', {}]);
+  });
+
+  it('keeps the rail of a session with no terminal, without the server', async () => {
+    const b = await away({ terminals: {}, views: { 's:s1': { open: 'a1' } } });
+    assert.deepEqual([b.ctx.railOwner(), b.ctx.dockOnScreen(), b.state.sessionId], ['s:s1', 'a1', null]);
+    b.ctx.dockRailCommand('a1');
+    assert.equal(b.savedView('s:s1').open, null);
+  });
+
+  it('goes on with the open add-on when a terminal starts and when it ends', async () => {
+    const b = await away({ terminals: {}, views: { 's:s1': { open: 'a1', last: 'a1' } } });
+    b.ctx.runningTerminals.add('s1');
+    b.ctx.rememberTerminalIds([{ id: 's1', terminalId: 't1' }]);
+    await go(b, true);
+    assert.deepEqual([b.ctx.railOwner(), b.ctx.dockOnScreen(), b.savedView('s:s1')], ['t1', 'a1', undefined]);
+    b.ctx.runningTerminals.clear();
+    b.ctx.forgetEndedTerminals();
+    await go(b, false);
+    assert.deepEqual([b.ctx.railOwner(), b.ctx.dockOnScreen()], ['s:s1', 'a1']);
+  });
+
+  it('leaves nothing on the old session when /clear moves its terminal to a new one', async () => {
+    const b = await away({ view: { open: 'a1', last: 'a1' } });
+    b.ctx.rememberTerminalIds([{ id: 's2', terminalId: 't1' }]);
+    assert.deepEqual([b.savedView('s:s1'), b.savedView('t1').open], [undefined, 'a1']);
+  });
+
+  it('leaves the card with the terminal when it ends', async () => {
+    const b = await away({ view: { ...OPEN, docked: true } });
+    b.ctx.runningTerminals.clear();
+    b.ctx.rememberTerminalIds([]);
+    await go(b, false);
+    assert.deepEqual([b.savedView('s:s1').open, b.ctx.dockOnScreen()], [null, null]);
   });
 });

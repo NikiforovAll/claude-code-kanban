@@ -18,7 +18,7 @@ The header shows the title of the card on screen, the topic that Claude gave it,
 |---|---|
 | <kbd>‹</kbd> <kbd>›</kbd> and the count | Go to the previous or next post. |
 | Pane | Add the card's file as a pane of the session, next to Board. While the terminal covers the board, a toast says "Card added as a pane", with an Open button. |
-| Dock | Put the card in a side panel beside the terminal. The terminal gets narrower, so long lines are easier to read and you see both at once. Drag the panel's left edge to change its width; double-click the edge to reset it. Collapse or close gives the terminal its full width back. Each terminal keeps its own choice. Off by default. |
+| Dock | Put the card in a side panel. The terminal gets narrower, so long lines are easier to read and you see both at once. In the **Tab** style the panel stays when you go to the board or a pane. Drag the panel's left edge to change its width; double-click the edge to reset it. Collapse or close gives the full width back. Each terminal keeps its own choice. Off by default. |
 | Collapse | Show only the header. Click it again to open the card. |
 | Expand | Fill the terminal with the card. The card stops above the prompt, so you can still type to Claude. Not shown while the card is docked. |
 | Remove | Delete the post on screen, after a confirm. <kbd>Shift</kbd>+click removes every post of the session. |
@@ -39,7 +39,7 @@ A new card opens when the card is collapsed to its header, or when it is the fir
 - **You read a card:** it stays. The tick of the other card and the count get the accent color.
 - **The card is collapsed:** a new card opens. A card that Claude only changed gets a mark, and the card stays collapsed.
 - **The card is closed or behind an add-on:** it stays so. The new or changed card is selected, so you see it when you open the card.
-- **You are in another tab or session:** nothing switches. A collapsed card there is open on the new card when you go back.
+- **You are in another tab or session:** nothing switches. A collapsed card opens on the new card when you go back to the terminal.
 
 Until you see a new or changed card, a dot shows on the card's icon on the rail. Without a rail, **show** in the terminal bar or the count on the collapsed card gets the accent color.
 
@@ -47,15 +47,15 @@ The mark goes when you see that card.
 
 ## Keys
 
-Press <kbd>Ctrl+Alt+&#96;</kbd> to move focus between the terminal and the card. A closed or collapsed card opens first. You can also click the card's header or body. While the card has focus, it has an accent outline.
+Press <kbd>Ctrl+Alt+&#96;</kbd> to move focus between the tab on screen and the card. A closed or collapsed card opens first. You can also click the card's header or body. While the card has focus, it has an accent outline.
 
 | Keys | Action |
 | --- | --- |
 | <kbd>←</kbd> or <kbd>→</kbd>, <kbd>[</kbd> or <kbd>]</kbd> | Previous or next post |
-| <kbd>Alt+Enter</kbd> | Fill the terminal with the card, or go back to the card size |
-| <kbd>Alt+Shift+Enter</kbd> | Dock the card beside the terminal, or go back to the overlay |
-| <kbd>Esc</kbd> | Go back to the card size. If the card is not expanded, or it is docked, collapse it and focus the terminal. |
-| <kbd>Alt+W</kbd> | Close the card, and focus the terminal |
+| <kbd>Alt+Enter</kbd> | Fill the page with the card, or go back to the card size |
+| <kbd>Alt+Shift+Enter</kbd> | Dock the card in the side panel, or go back to the overlay |
+| <kbd>Esc</kbd> | Go back to the card size. If the card is not expanded, or it is docked, collapse it and focus the tab on screen. |
+| <kbd>Alt+W</kbd> | Close the card, and focus the tab on screen |
 | <kbd>Ctrl+D</kbd> | Remove the post on screen, after a confirm |
 | <kbd>Ctrl++</kbd>, <kbd>Ctrl+-</kbd>, <kbd>Ctrl+0</kbd> | Card text size |
 
@@ -75,9 +75,15 @@ Under Claude Code Hub, the app launcher (<kbd>Ctrl+Alt+A</kbd>) lists the global
 
 To write an add-on that installs by name or from a folder, and that can send your answers to the session, see [Add-ons](https://nikiforovall.blog/claude-code-hub/extensibility/add-ons/) in the hub docs.
 
-To dock a web page that is already a pane, right-click its tab and click **Dock beside the terminal**. It stays a pane of the session.
+To dock a web page that is already a pane, right-click its tab and click **Dock on the rail**. It stays a pane of the session.
 
-A rail appears at the right edge of the terminal, with one icon for the card and one for each add-on. Click an icon to put it in the dock. Click the icon on screen to hide the dock and give the terminal its width back. Drag an add-on icon up or down to reorder the rail for this session; the card icon stays first. <kbd>Alt+↑</kbd> and <kbd>Alt+↓</kbd> move to the previous or next icon while the terminal or the card has focus, and focus goes to the card or the add-on's header, so <kbd>Alt+Enter</kbd> expands it next. A dot on the card's icon means that a card is new or changed. See [When Claude posts a card](#when-claude-posts-a-card).
+The rail is at the outer edge of the page, with one icon for the card and one for each add-on. In the **Tab** style it is there on every tab of a session: the terminal, the board and the panes, also when the session has no terminal. What you open stays open when you change the tab. In **Quake style** the rail is only beside the terminal.
+
+Click an icon to put it in the dock. Click the icon on screen to hide the dock and give the page its width back. In the **Tab** style the dock takes turns with the session log and the task details: when you open one, the other closes. On a narrow window the dock lies over the page.
+
+A card that is not docked shows only over the terminal. Click its icon on another tab to dock it.
+
+ Drag an add-on icon up or down to reorder the rail for this session; the card icon stays first. <kbd>Alt+↑</kbd> and <kbd>Alt+↓</kbd> move to the previous or next icon while the terminal or the card has focus, and focus goes to the card or the add-on's header, so <kbd>Alt+Enter</kbd> expands it next. A dot on the card's icon means that a card is new or changed. See [When Claude posts a card](#when-claude-posts-a-card).
 
 Ask Claude to open or close an add-on, and it runs [`addon show`](/claude-code-kanban/reference/cli/#addon-show) or `addon hide`.
 
@@ -86,12 +92,12 @@ The add-on's header has these buttons:
 | Button | What it does |
 |---|---|
 | Open | Open the page in a new browser tab. |
-| Expand | Widen the add-on over the terminal, stopping above the prompt. Click it again to go back to the dock width. The board keeps this choice for every add-on. |
+| Expand | Widen the add-on over the page. Over the terminal it stops above the prompt. Click it again to go back to the dock width. The board keeps this choice for every add-on. |
 | Reload | Load the page again. |
 | Remove | Take the add-on off the rail. A global add-on goes from every session, after a confirm. A docked pane goes back to being only a pane. |
 | Close | Hide the dock. <kbd>Alt+W</kbd> does the same while the header has focus. |
 
-<kbd>Ctrl+Alt+&#96;</kbd> moves focus between the terminal and the dock item you used last in that terminal: the card or an add-on. For an add-on, focus goes to its header. With no item used yet, it goes to the card, or to the first add-on when the session has no card. With the header focused, <kbd>Alt+↑</kbd> and <kbd>Alt+↓</kbd> move along the rail, <kbd>Alt+Enter</kbd> expands the add-on or takes it back to the dock width, and <kbd>Esc</kbd> takes it back, or focuses the terminal when it is not expanded.
+<kbd>Ctrl+Alt+&#96;</kbd> moves focus between the tab on screen and the dock item you used last in that session: the card or an add-on. For an add-on, focus goes to its page when the page gives the board its keys back, else to its header. With no item used yet, it goes to the card, or to the first add-on when the session has no card. With the header focused, <kbd>Alt+↑</kbd> and <kbd>Alt+↓</kbd> move along the rail, <kbd>Alt+Enter</kbd> expands the add-on or takes it back to the dock width, and <kbd>Esc</kbd> takes it back, or focuses the tab on screen when it is not expanded.
 
 A page hidden for a minute is unloaded and loads again when you open it. The page gets the board's theme colors. Without a contract, the board sends it nothing else: what it needs, such as the folder, goes in its URL. With a contract, it also gets the data and requests of the session.
 

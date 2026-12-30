@@ -76,7 +76,7 @@ When the content follows files, the server watches them (`fs.watch`) and pushes 
 
 Put an `addon.json` in the folder. When an agent uses the add-on, give it an `agent` text: when to use the add-on, what to send, and what to do with the answers, or the skill that says so. It holds at most 600 characters and takes the URL's placeholders. `addon add` and `addon list` print it.
 
-`place` is where the add-on shows when it is first added: `rail`, a button that opens the page beside the terminal, or `pane`, a tab of the session. Always set it, by the rule at the top of the skill: a page to glance at goes on the rail, a page to read or work in goes in a tab. Without it, the add-on goes on the rail. The user can move it, and a later add keeps that place.
+`place` is where the add-on shows when it is first added: `rail`, a button that opens the page in a side panel, or `pane`, a tab of the session. Always set it, by the rule at the top of the skill: a page to glance at goes on the rail, a page to read or work in goes in a tab. Without it, the add-on goes on the rail. The user can move it, and a later add keeps that place.
 
 `icon` is what the button or the tab shows: one or two characters, or the path of an SVG file in the folder, such as `icon.svg`. Without it, the first letter of the title shows. Kanban draws the SVG at 13 px in one color, that of the text around it, so draw a line icon: `viewBox="0 0 24 24"`, a stroke of 2, `currentColor`, no text and no small detail. The file is at most 16 KB and needs `xmlns` and `viewBox`. When Kanban cannot use it, `addon add` prints `Icon not used:` with the reason. The entry holds a copy; section 10 says how to update it.
 
@@ -164,7 +164,7 @@ The agent reads the contract and an example file with `addon describe`, sends wi
 
 ## 8. Fit the dock
 
-The dock is a narrow column beside the terminal, as tall as the terminal, and the user drags its width. A tab is as wide as the board. Lay the page out in normal flow that wraps to any width, and let the body scroll.
+The dock is a narrow column at the side of the session, as tall as the page, and the user drags its width. A tab is as wide as the board. Lay the page out in normal flow that wraps to any width, and let the body scroll.
 
 ## 9. Verify the theme
 

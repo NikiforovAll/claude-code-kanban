@@ -3598,8 +3598,8 @@ mountShowRoutes(app, {
   readPreviewFile,
   broadcast,
   onRemoved: (sessionId, paths) => panes.removeShow(sessionId, paths),
-  hasDockItem: (terminalId, id) => {
-    const sessionId = show.sessionOf(terminalId) || terminal.sessionOfTerminal(terminalId);
+  hasDockItem: ({ terminalId, sessionId: sid }, id) => {
+    const sessionId = sid || show.sessionOf(terminalId) || terminal.sessionOfTerminal(terminalId);
     const rail = sessionAddons(sessionId).filter((a) => a.place !== 'pane');
     return [...rail, ...panes.get(sessionId).panes.filter((p) => p.dock)].some((x) => x.id === id);
   },

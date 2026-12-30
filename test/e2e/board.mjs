@@ -172,15 +172,22 @@ export async function startBoard() {
     token,
     keysLog: () => (fs.existsSync(path.join(dir, 'keys.log')) ? fs.readFileSync(path.join(dir, 'keys.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).join('') : ''),
     clearedTo: (id) => waitFor(() => fs.existsSync(path.join(dir, `cleared-${id}`)) && fs.readFileSync(path.join(dir, `cleared-${id}`), 'utf8'), 'the /clear'),
-    async startSession(name) {
+    async startSession(name, { terminal = true } = {}) {
       const id = crypto.randomUUID();
       const tasks = path.join(config, 'tasks', id);
       fs.mkdirSync(tasks, { recursive: true });
       fs.writeFileSync(path.join(tasks, '1.json'), JSON.stringify({ id: '1', subject: 'A task', description: 'd', status: 'pending', blocks: [], blockedBy: [] }));
-      await call('POST', '/api/terminal/start', { id, cwd, name });
+      if (terminal) await call('POST', '/api/terminal/start', { id, cwd, name });
       // A new session has no transcript, and the board refuses the start of an id that has one.
       fs.writeFileSync(path.join(projectDir, `${id}.jsonl`), transcriptLine(id, cwd));
       return id;
+    },
+    async addDocument(sid) {
+      const file = path.join(cwd, 'notes.md');
+      fs.writeFileSync(file, '# Notes\n\ntext\n');
+      await call('POST', `/api/panes/${sid}`, { target: file });
+      const { panes } = await call('GET', `/api/panes/${sid}`);
+      return panes.find((p) => p.target.endsWith('notes.md')).id;
     },
     addAddon: async (scope, page, title) => (await call('POST', '/api/addons', { url: `${pages.url}/${page}`, title, scope })).addon.id,
   };

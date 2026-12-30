@@ -290,7 +290,7 @@ Lists the cards as a table of number, title, key and file. `--json` prints `{ter
 claude-code-kanban card show [<card>] [--dock | --float] [--session <id>]
 ```
 
-Opens a card, by default the last one shown. `--dock` puts it beside the terminal and `--float` over it. With neither, it opens the way you left it. A card takes the place of an add-on in the dock.
+Opens a card, by default the last one shown. `--dock` puts it in the side panel and `--float` over the terminal. With neither, it opens the way you left it. A card takes the place of an add-on in the dock.
 
 When the terminal is not on screen, the command prints `Saved: …` and the card opens when you go there. When no board page is open, nothing changes and the command says so.
 
@@ -312,7 +312,7 @@ Removes the cards, and closes the panes opened from them. A file that Claude pas
 
 ## addon
 
-Puts web pages on the dock rail beside the embedded terminal. An add-on is for this session, or for every session with `--global`. See [Add-ons in the dock](/claude-code-kanban/guides/show-cards-use/#add-ons-in-the-dock).
+Puts web pages on the dock rail at the side of the session. An add-on is for this session, or for every session with `--global`. See [Add-ons in the dock](/claude-code-kanban/guides/show-cards-use/#add-ons-in-the-dock).
 
 ### addon add
 
@@ -409,7 +409,7 @@ Moves an add-on between the rail (`rail`) and a tab of the session (`pane`). It 
 claude-code-kanban addon show <addon> [--session <id>]
 ```
 
-Opens an add-on in the dock, as a click on its rail icon does, and starts its server when it has a `--run` command and does not answer. `<addon>` is its id or its title; a part of the title is enough when it matches one add-on. It covers a docked card, and [`card show --dock`](#card-show) brings the card back.
+Opens an add-on in the dock, as a click on its rail icon does, and starts its server when it has a `--run` command and does not answer. `<addon>` is its id or its title; a part of the title is enough when it matches one add-on. It covers a docked card, and [`card show --dock`](#card-show) brings the card back. The session needs no terminal. When the rail is not on screen, the command prints `Saved: …` and the add-on opens when it is.
 
 ### addon hide
 
@@ -417,7 +417,7 @@ Opens an add-on in the dock, as a click on its rail icon does, and starts its se
 claude-code-kanban addon hide [--session <id>]
 ```
 
-Closes the add-on in the dock. It stays on the rail. Both commands act on a terminal as the [card](#card) commands do.
+Closes the add-on in the dock. It stays on the rail. Both commands act on the terminal they run in, else on the session, or on the one that `--session` names.
 
 ### addon rm
 

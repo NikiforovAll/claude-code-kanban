@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { cleanRail, railsFromMaps, railItems, shownItem, itemToFocus, stepItem } = require('../public/rail');
+const { cleanRail, railsFromMaps, sessionOwner, addonsOfRail, staleSessionRails, railItems, shownItem, itemToFocus, stepItem } = require('../public/rail');
 
 describe('the record of the rail', () => {
   it('leaves out what is not set, and has the same key order for the same content', () => {
@@ -23,6 +23,19 @@ describe('the record of the rail', () => {
       old: { open: 'show', expanded: true },
       only: { open: 'a2', collapsed: true },
     });
+  });
+});
+
+describe('the record of a session with no terminal', () => {
+  it('has the add-ons of the terminal, not the card', () => {
+    assert.deepEqual(addonsOfRail({ open: 'a1', last: 'a1', docked: true, post: 'p1' }), { open: 'a1', last: 'a1' });
+    assert.deepEqual(addonsOfRail({ open: 'show', last: 'show' }), { open: null, last: null });
+  });
+
+  it('goes when it is one of the oldest, and a terminal never does', () => {
+    const rails = Object.fromEntries(['t1', ...Array.from({ length: 102 }, (_, i) => sessionOwner(`x${i}`)), 't2'].map((id) => [id, {}]));
+    assert.deepEqual(staleSessionRails(rails), ['s:x0', 's:x1']);
+    assert.deepEqual(staleSessionRails({ t1: {}, 's:a': {} }), []);
   });
 });
 

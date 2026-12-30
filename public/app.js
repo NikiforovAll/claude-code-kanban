@@ -993,6 +993,7 @@ function toggleMessagePanel() {
   store.setItem(MESSAGE_PANEL_OPEN_KEY, messagePanelOpen);
   panel.classList.toggle('visible', messagePanelOpen);
   document.getElementById('message-toggle')?.classList.toggle('active', messagePanelOpen);
+  if (messagePanelOpen) yieldRailPanel();
   if (messagePanelOpen && currentSessionId) {
     if (currentMessages.length || lastMessagesHash) renderMessages(currentMessages);
     fetchMessages(currentSessionId);
@@ -1038,6 +1039,7 @@ async function openSessionWithBookmarks(sessionId) {
     store.setItem(MESSAGE_PANEL_OPEN_KEY, 'true');
     panel.classList.add('visible');
     document.getElementById('message-toggle')?.classList.add('active');
+    yieldRailPanel();
   }
   await fetchTasks(sessionId);
   if (currentMessages.length) renderMessages(currentMessages);
@@ -7765,6 +7767,7 @@ async function showTaskDetail(taskId, sessionId = null) {
 
   selectTask(taskId, actualSessionId);
   detailPanel.classList.add('visible');
+  if (!detailPanel.classList.contains('expanded')) yieldRailPanel();
 
   const statusLabels = {
     completed: '<span class="detail-status completed"><span class="dot"></span>Completed</span>',
@@ -8247,8 +8250,8 @@ const SHORTCUT_TABS = [
         title: 'Show card (focused)',
         rows: [
           { keys: ['[', ']', '←', '→'], label: 'Previous / next post' },
-          { keys: ['Alt', 'Enter'], combo: true, label: 'Fill the terminal / back to the card' },
-          { keys: ['Alt', 'Shift', 'Enter'], combo: true, label: 'Dock beside the terminal / back to the overlay' },
+          { keys: ['Alt', 'Enter'], combo: true, label: 'Fill the page / back to the card' },
+          { keys: ['Alt', 'Shift', 'Enter'], combo: true, label: 'Dock on the rail / back to the overlay' },
           { keys: ['Esc'], label: 'Back to the card, else collapse to the header' },
           { keys: ['Alt', 'W'], combo: true, label: 'Close until the next post' },
           { keys: ['Ctrl', 'D'], combo: true, label: 'Remove the post' },
@@ -11509,7 +11512,7 @@ const folderWaiting = new Map();
 
 function folderAddon() {
   const { global, project = [] } = addonsOf(dockSid);
-  const a = showState.terminalId && [...global, ...project].find((x) => x.key === FOLDER_ADDON_KEY);
+  const a = dockSid && [...global, ...project].find((x) => x.key === FOLDER_ADDON_KEY);
   return (a && dockItems().find((p) => p.id === a.id)) || null;
 }
 
@@ -11524,8 +11527,7 @@ function flushFolder(id, frame) {
   const dir = folderWaiting.get(id);
   if (!folderWaiting.delete(id)) return;
   postToFrame(frame, { type: 'cck-addon:path', path: dir });
-  frame.focus({ preventScroll: true });
-  frame.contentWindow?.focus();
+  focusDockFrame(frame);
 }
 
 // Runs on each load of a dock frame: a folder asked for before the page was there goes to it now.
@@ -11535,6 +11537,7 @@ function onDockFrameLoad(id, frame) {
 }
 
 function openFolderInAddon(dir, addon) {
+  closeSidePanels();
   if (dockActivePane()?.id !== addon.id) {
     saveRail(railOwner(), { open: addon.id });
     renderShow();
@@ -17107,6 +17110,7 @@ const paneDrop = document.getElementById('pane-drop');
 const paneSplitBtn = document.getElementById('pane-split-btn');
 const paneBoard = document.getElementById('board-side');
 const terminalPane = document.getElementById('terminal-pane');
+const railBox = document.getElementById('rail-box');
 const paneLog = document.getElementById('message-panel');
 const paneLogHome = { parent: paneLog.parentNode, next: paneLog.nextSibling };
 const paneTabs = document.getElementById('pane-tabs');
@@ -17191,6 +17195,7 @@ function syncPanes() {
   const focused = document.activeElement;
   if (paneViews.contains(focused) && (term || !focused.closest('.pane-view.on'))) focused.blur();
   syncPaneReview();
+  syncShowCard();
   if (!layout) return;
   for (const b of document.querySelectorAll('.pane-tool')) b.hidden = !pane || inTerminal;
   paneSplitBtn.disabled = !hasTerminalTab() && (!tabPanes(sid).length || term);
@@ -17901,7 +17906,7 @@ function attachPaneReview(view, sessionId, opts) {
 
 function syncPaneReview() {
   const view = activePaneView();
-  setBaseReview((view && paneReviews.get(view)) || (wantsTerminal() && showState.review) || null);
+  setBaseReview((view && paneReviews.get(view)) || showState.review || null);
 }
 
 const unmountPane = (sid, paneId) => dropPaneView(paneViewKey(sid, paneId));
@@ -18334,7 +18339,7 @@ function openPaneMenu(x, y, id) {
         : paneMenuItem('link', paneIsLinked(pane) ? 'Remove from linked documents' : 'Add to linked documents')) +
       paneMenuItem('rename', 'Rename') +
       paneMenuItem('reload', shell ? 'Restart shell' : 'Reload') +
-      (url ? paneMenuItem('dock', pane.dock ? 'Remove from the dock' : 'Dock beside the terminal') : '') +
+      (url ? paneMenuItem('dock', pane.dock ? 'Remove from the dock' : 'Dock on the rail') : '') +
       paneGroupMenuItems(pane.id) +
       paneMenuItem('close', 'Close pane'),
   );
@@ -18356,7 +18361,7 @@ async function setPaneDock(sid, id, on) {
   const res = await paneRequest('PATCH', apiPath`/api/panes/${sid}/${id}`, { dock: on });
   if (res.error) return showToast(res.error, 'error');
   applyPaneLayout(sid, res.layout);
-  if (on) showToast('Docked: click its icon in the rail beside the terminal', 'success');
+  if (on) showToast('Docked: click its icon on the rail', 'success');
   else showToast('Removed from the dock. It stays a pane of the session', 'success');
 }
 
@@ -18925,6 +18930,7 @@ function applySplitRatio() {
       const split = hidden && sid && getPaneSplit(sid);
       if (!split) {
         store.setItem(PANE_SPLIT_RATIO_KEY, String(paneSplitRatio));
+        fitDockWidth();
         return;
       }
       paneSplitRatio = start;
@@ -18936,6 +18942,7 @@ function applySplitRatio() {
     paneSplitRatio = 0.5;
     store.removeItem(PANE_SPLIT_RATIO_KEY);
     applySplitRatio();
+    fitDockWidth();
   });
 }
 
@@ -19149,10 +19156,12 @@ function hideTerminal() {
   syncTerminal();
 }
 
-// The show card sits in the pane but is not the terminal.
+// The rail and an add-on count as the terminal while it is selected, so what takes the focus from them gives it back
+// to the terminal. The show card does not.
 function terminalPaneFocused() {
   const active = document.activeElement;
-  return document.getElementById('terminal-pane').contains(active) && !showCardEl().contains(active);
+  if (active.closest('#show-card')) return false;
+  return terminalPane.contains(active) || (!!active.closest('#dock-addon, #dock-rail') && terminalSelected());
 }
 
 // Kanban's own session keys (new, resume, swap) use the hub's modifier, so the hub leaves them alone.
@@ -19163,7 +19172,7 @@ function hubModDown(e) {
 
 function inPageField(e) {
   const field = e.target?.closest?.(TEXT_FIELD_SELECTOR);
-  return !!field && !document.getElementById('terminal-pane').contains(field);
+  return !!field && !field.closest('#terminal-pane, #show-card');
 }
 
 // `probe` asks which keys the terminal frame hands back, and the frame sees keys only while it has focus.
@@ -19215,14 +19224,14 @@ function terminalShortcut(e, probe = false) {
     };
   }
   if ((e.code === 'ArrowUp' || e.code === 'ArrowDown') && e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
-    if (!(probe || terminalPaneFocused() || focusArea() === 'panel') || dockRailItems().length < 2) return null;
+    if (!(probe || terminalPaneFocused() || focusArea() === 'panel') || railIds(dockItems()).length < 2) return null;
     return () => stepDockRail(e.code === 'ArrowDown' ? 1 : -1);
   }
   if (e.code !== 'Backquote' || e.metaKey) return null;
   if (e.ctrlKey && !e.altKey && !e.shiftKey) {
     const area = focusArea();
     if (area === 'drawer') return leaveShellDrawer;
-    if (area === 'panel' && wantsTerminal()) return leaveDockItem;
+    if (area === 'panel') return leaveDockItem;
   }
   if (ctrlAlt) return toggleShowFocus;
   if (e.ctrlKey && !e.altKey) return e.shiftKey ? openTerminalManager : toggleTerminal;
@@ -19256,20 +19265,33 @@ async function swapToPreviousSession() {
 }
 
 // Where the keys go: 'drawer', 'panel' (the card or an add-on), 'content' (the terminal or a pane), 'sidebar' or null.
-// A page in another process can leave activeElement on the terminal's frame, so what the card and the dock pages
+// A click from one frame into another can leave activeElement on the first, so what the card and the dock pages
 // report comes first.
 function focusArea() {
   if (shellDrawerFocused()) return 'drawer';
   const active = document.activeElement ?? document.body;
   const inCard = active.tagName !== 'IFRAME' && active.closest('#show-card');
   if (isDockFocused() || isShowCardFocused() || inCard) return 'panel';
-  if (terminalPane.contains(active) || paneViews.contains(active)) return 'content';
+  if (terminalPane.contains(active) || paneViews.contains(active) || active.closest('#show-card, #dock-rail'))
+    return 'content';
   return active.closest('.sidebar') ? 'sidebar' : null;
 }
 
-// Where the keys go when they leave the panel, also after it closed.
+function dropPanelFocus() {
+  if (dockFocusFrame) setDockFrameFocused(dockFocusFrame, false);
+  showState.frameFocused = false;
+}
+
+// Where the keys go when they leave the panel, also after it closed: the terminal, or the tab or side on screen.
 function leavePanel() {
-  focusTerminalPane();
+  if (terminalSelected()) {
+    focusTerminalPane();
+    return;
+  }
+  dropPanelFocus();
+  document.activeElement.blur();
+  if (activePaneView()) focusActivePane();
+  else if (document.querySelector('.task-card, .column-add')) setFocusZone('board');
 }
 
 function focusContent(from) {
@@ -19304,8 +19326,7 @@ function toggleSidebarFocus() {
     focusContent(area);
     return;
   }
-  if (dockFocusFrame) setDockFrameFocused(dockFocusFrame, false);
-  showState.frameFocused = false;
+  dropPanelFocus();
   leaveTerminalPane();
 }
 
@@ -19314,19 +19335,20 @@ function toggleShowFocus() {
     leavePanel();
     return;
   }
-  if (!wantsTerminal()) return;
+  if (!railWanted()) return;
   const items = dockItems();
   const pick = itemToFocus(railOf(railOwner()), railIds(items));
   if (!pick) return;
+  closeSidePanels();
   const onScreen = dockOnScreen(items);
   if (pick !== RAIL_CARD) {
     if (onScreen !== pick) dockRailCommand(pick);
-    focusDockHead();
+    focusDockItem(pick);
     return;
   }
   if (onScreen && onScreen !== RAIL_CARD) showState.docked = true;
   if (onScreen !== RAIL_CARD || showState.collapsed) {
-    openShowCard();
+    openCardHere();
     renderShow();
   }
   focusShowBody();
@@ -19337,26 +19359,27 @@ function syncTerminal() {
   const btn = document.getElementById('terminal-toggle');
   const on = wantsTerminal();
   // A focused frame keeps the keys after its pane hides, and then the board never sees them.
-  if (!on && document.getElementById('terminal-pane').contains(document.activeElement)) document.activeElement.blur();
+  const hides = railWanted() ? '#terminal-pane' : '#terminal-pane, #show-card, #dock-addon, #dock-rail';
+  if (!on && document.activeElement.closest(hides)) document.activeElement.blur();
   const arrived = viewMode === 'session' ? currentSessionId : null;
   if (shellDrawer.frame?.session && shellDrawer.frame.session !== arrived) hideShellDrawer();
-  const view = `${arrived}:${on}`;
-  // Only on a change of session or terminal state, so a panel opened by hand over the terminal stays.
-  if (view !== termState.syncedView) {
-    termState.syncedView = view;
-    // The terminal shows the same conversation, so the log panel only takes width; it comes back when the terminal goes.
-    if (on && messagePanelOpen) {
-      toggleMessagePanel();
-      termState.panelHidden = true;
-    } else if (!on && arrived && termState.panelHidden) toggleMessagePanel();
-  }
   if (btn) {
     const show = terminalAvailable() && !hasTerminalTab() && viewMode === 'session' && currentSessionId;
     btn.style.display = show ? '' : 'none';
     btn.classList.toggle('active', on);
   }
   syncPanes();
-  syncShowCard();
+  const view = `${arrived}:${on}`;
+  // Only on a change of session or terminal state, so a panel opened by hand over the terminal stays.
+  if (view !== termState.syncedView) {
+    termState.syncedView = view;
+    // The terminal shows the same conversation, so the log panel only takes width; it comes back when the terminal goes,
+    // unless the rail's panel has its place.
+    if (on && messagePanelOpen) {
+      toggleMessagePanel();
+      termState.panelHidden = true;
+    } else if (!on && arrived && termState.panelHidden && !railPanelBeside()) toggleMessagePanel();
+  }
   pushTerminalClaims();
   if (!on) {
     // A hidden xterm textarea drops focus, but a display:none iframe keeps it and would take keys unseen.
@@ -19852,6 +19875,10 @@ window.addEventListener('message', (e) => {
     if (!dock) {
       frame.parentElement.classList.add('keys-bridged');
       grantPaneFocus(frame.parentElement);
+    } else {
+      frame.keysShared = true;
+      const waits = dockFrames.get(dockFocusWait) === dock && document.activeElement.closest('#dock-addon');
+      if (waits) focusDockItem(dockFocusWait);
     }
     const plain = Array.isArray(e.data.plainKeys) ? e.data.plainKeys.filter((k) => typeof k === 'string') : [];
     if (plain.length) {
@@ -20116,6 +20143,9 @@ function takeBoardZone() {
 }
 terminalPane.addEventListener('focusin', takeBoardZone);
 terminalPane.addEventListener('focusin', () => focusSideOf(terminalPane));
+railBox.addEventListener('focusin', (e) => {
+  if (e.target.closest('#show-card, #dock-addon, #dock-rail')) takeBoardZone();
+});
 paneViews.addEventListener('focusin', takeBoardZone);
 
 function detachTerminal() {
@@ -20212,10 +20242,12 @@ function terminalOpenMode(sessionId) {
 
 // The server moved the PTY to the session picked in `claude --resume`; reattaching under that id
 // replays the same screen, and the placeholder gives way to the real card.
-function adoptPickedSession(oldId, id) {
+function adoptPickedSession(oldId, id, terminalId) {
   const focused = terminalPaneFocused();
   setSwapHistory(swapHistory.map((x) => (x === oldId ? id : x)));
   setTerminalMode(id, true);
+  // Known before the next list, so the rail's panel stays open and the terminal keeps its size.
+  if (terminalId) terminalIds.set(id, terminalId);
   forgetPlaceholder(oldId);
   if (currentSessionId !== oldId || viewMode !== 'session') return renderSessions();
   termState.focusNext = focused;
@@ -20255,7 +20287,7 @@ function onTerminalMessage(sessionId, msg, tail = '') {
     setTerminalAttached(true);
     if (takeTerminalFocus(sessionId)) focusTerminalPane();
   } else if (msg.t === 'rekey' && typeof msg.id === 'string') {
-    adoptPickedSession(sessionId, msg.id);
+    adoptPickedSession(sessionId, msg.id, msg.terminalId);
     if (msg.duplicate) showToast('That session is already open here, so this terminal switched to it', 'info');
     else if (msg.elsewhere)
       showToast('That session also runs in another terminal; both write the same transcript', 'error');
@@ -21125,7 +21157,8 @@ function initAsk() {
 //#region SHOW
 // The card the session in the embedded terminal posts to with the show tool. It belongs to the
 // terminal, not the session: /clear and the --resume picker change the session id, the terminal id
-// stays. Nothing here runs until the terminal view shows a terminal that has posts.
+// stays. Its rail also holds the dock add-ons. In Tab style the rail is beside every tab of the session, in Quake
+// style only beside the terminal.
 const SHOW_MSG = 'cck-show:';
 const SHOW_SIZE_KEY = 'cck-show-size-v2';
 const RAILS_KEY = 'cck-rails-v1';
@@ -21136,6 +21169,7 @@ const SHOW_MIN_H = 120;
 const SHOW_INSET = 8;
 const SHOW_DOCK_KEY = 'cck-show-dock-w';
 const SHOW_DOCK_TERM_MIN = 320;
+const PANE_DIVIDER_HALF = 3;
 const DOCK_EXPANDED_KEY = 'cck-dock-expanded-v1';
 const SHOW_SANDBOX = 'allow-scripts allow-forms';
 const SHOW_CSP =
@@ -21201,6 +21235,7 @@ const SHOW_ICONS = {
 // missing until a post asks for it.
 const terminalIds = new Map();
 const showState = {
+  pty: null,
   terminalId: null,
   sessionId: null,
   posts: [],
@@ -21208,6 +21243,7 @@ const showState = {
   expanded: false,
   collapsed: false,
   docked: false,
+  held: false,
   loading: false,
   opening: null,
   marked: {},
@@ -21225,9 +21261,12 @@ const showState = {
 };
 let showSize = store.readJson(SHOW_SIZE_KEY);
 let showDockW = store.readJson(SHOW_DOCK_KEY);
+// What the rail was last drawn for (syncShowCard), and the tab in it.
+let railDrawn = '';
+let railTab = null;
 let showHostObserver = null;
-// Terminal id → its record (public/rail.js). A terminal with none yet starts with the card collapsed. Ids gone from
-// the terminal list are pruned.
+// Terminal id or sessionOwner → its record (public/rail.js). A terminal with none yet starts with the card collapsed.
+// Ids gone from the terminal list are pruned.
 const rails = store.readJson(RAILS_KEY) ?? takeOldRails();
 let dockExpanded = store.getItem(DOCK_EXPANDED_KEY) === '1';
 // Dock item id → its view, kept while its filled URL stays the same. A view hidden for
@@ -21262,10 +21301,46 @@ function saveRail(owner, change) {
   const next = cleanRail({ ...railOf(owner), ...change });
   if (JSON.stringify(rails[owner]) === JSON.stringify(next)) return;
   rails[owner] = next;
+  for (const old of staleSessionRails(rails)) delete rails[old];
   store.writeJson(RAILS_KEY, rails);
 }
 
-const railOwner = () => showState.terminalId;
+// None while a terminal runs whose id is not known yet.
+function railOwner() {
+  const { pty, terminalId } = showState;
+  return terminalId ?? (pty && !runningTerminals.has(pty) ? sessionOwner(pty) : null);
+}
+
+const railWanted = () => wantsTerminal() || (hasTerminalTab() && !!paneSessionId());
+
+// A floating card is over the terminal, so away from it only a docked card shows. `held`: a new post opened the card
+// while the user was on another tab, so it waits for the terminal.
+const cardPlaced = () => wantsTerminal() || (showState.docked && !showState.collapsed && !showState.held);
+
+// In Tab style the rail's panel and a side panel of the window take turns in one place.
+const railPanelBeside = () => hasTerminalTab() && railBox.classList.contains('show-docked');
+
+function closeRailPanel() {
+  saveRail(railOwner(), { open: null });
+  renderShow();
+}
+
+function yieldRailPanel() {
+  if (!railPanelBeside() || showState.pty !== currentSessionId) return;
+  if (paneLog.parentNode === paneSplitBox && !detailPanel.classList.contains('visible')) return;
+  const focused = dockItemHasFocus();
+  closeRailPanel();
+  if (focused) leavePanel();
+}
+
+function closeSidePanels() {
+  if (!hasTerminalTab()) return false;
+  const log = messagePanelOpen && paneLog.parentNode !== paneSplitBox;
+  const details = detailPanel.matches('.visible:not(.expanded)');
+  if (log) toggleMessagePanel();
+  if (details) closeDetailPanel();
+  return log || details;
+}
 
 function showCardEl() {
   return document.getElementById('show-card');
@@ -21297,7 +21372,7 @@ const SHOW_KEY_COMMANDS = { 'alt+Enter': 'expand', 'alt+shift+Enter': 'dock', 'a
 // Docked, the card is a dock item, so it shares the dock's expand with the add-ons.
 const showExpanded = () => (showState.docked ? dockExpanded : showState.expanded);
 
-const expandTitle = (on, home) => (on ? `Back to the ${home} · Alt+Enter or Esc` : 'Fill the terminal · Alt+Enter');
+const expandTitle = (on, home) => (on ? `Back to the ${home} · Alt+Enter or Esc` : 'Fill the page · Alt+Enter');
 
 // The body keeps focus, because a render replaces an HTML card's frame.
 function showCardKey(e) {
@@ -21343,21 +21418,42 @@ function showIcon(name) {
 
 // An empty list can be a host that has not restored its terminals yet, so it prunes nothing.
 function rememberTerminalIds(list) {
+  const before = [...terminalIds];
   terminalIds.clear();
   for (const t of list) if (t.terminalId) terminalIds.set(t.id, t.terminalId);
+  for (const [pty, tid] of before) if (!terminalIds.has(pty)) leaveRailTo(pty, tid);
   if (!terminalIds.size) return;
   const live = new Set(terminalIds.values());
-  const gone = Object.keys(rails).filter((tid) => !live.has(tid));
+  const gone = Object.keys(rails).filter((owner) => !isSessionOwner(owner) && !live.has(owner));
   if (!gone.length) return;
   for (const tid of gone) delete rails[tid];
   store.writeJson(RAILS_KEY, rails);
+}
+
+// A terminal that /clear or the resume picker gave to another session did not end, so it keeps its record.
+function leaveRailTo(pty, tid) {
+  const moved = [...terminalIds].some(([id, t]) => t === tid && id !== pty);
+  if (rails[tid] && !moved) saveRail(sessionOwner(pty), addonsOfRail(rails[tid]));
+}
+
+// A new terminal goes on with what its session had open without one.
+function takeSessionRail(pty, tid) {
+  const owner = sessionOwner(pty);
+  if (rails[tid] || !rails[owner]) return;
+  const { open, last } = rails[owner];
+  delete rails[owner];
+  saveRail(tid, { last, ...(open && { open }) });
 }
 
 // A session resumed after its terminal ended runs under the same PTY id in a new terminal, with a
 // new terminal id, so the next view change looks it up again.
 function forgetEndedTerminals() {
   for (const id of terminalFinish.keys()) if (!runningTerminals.has(id)) terminalFinish.delete(id);
-  for (const pty of terminalIds.keys()) if (!runningTerminals.has(pty)) terminalIds.delete(pty);
+  for (const [pty, tid] of terminalIds) {
+    if (runningTerminals.has(pty)) continue;
+    leaveRailTo(pty, tid);
+    terminalIds.delete(pty);
+  }
   if (!runningTerminals.has(showState.lookup)) showState.lookup = null;
 }
 
@@ -21368,7 +21464,7 @@ function setShowView(tid, { collapsed, expanded, docked, marked }, post) {
 }
 
 function saveShowView() {
-  setShowView(railOwner(), showState, showState.posts[showState.idx]?.id);
+  setShowView(showState.terminalId, showState, showState.posts[showState.idx]?.id);
 }
 
 function resetShowPosts() {
@@ -21377,18 +21473,32 @@ function resetShowPosts() {
   showState.rendered = null;
 }
 
-// Runs on every view change, so it returns at once unless the shown terminal changed.
+// Runs on every view change, so it returns at once unless something that the rail shows changed.
 function syncShowCard() {
-  const pty = wantsTerminal() ? currentSessionId : null;
+  const pty = railWanted() ? currentSessionId : null;
   if (pty && runningTerminals.has(pty) && !terminalIds.has(pty) && showState.lookup !== pty) {
     showState.lookup = pty;
     loadTerminals().catch(() => {});
   }
   const tid = pty ? (terminalIds.get(pty) ?? null) : null;
-  syncAsk(tid);
-  if (tid === showState.terminalId) return;
+  const onTerminal = wantsTerminal();
+  syncAsk(onTerminal ? tid : null);
+  const tab = pty && hasTerminalTab() && paneLayouts.has(pty) ? activeTabId(pty) : null;
+  const drawn = [pty, tid, onTerminal, runningTerminals.has(pty), hasTerminalTab(), !!shownPaneSplit()].join();
+  // An expanded item would hide the tab that comes on screen.
+  const covers = dockExpanded && pty === showState.pty && tab && railTab && tab !== railTab;
+  if (covers) saveDockExpanded(false);
+  railTab = tab;
+  if (drawn === railDrawn && !covers) return;
+  railDrawn = drawn;
+  if (onTerminal) showState.held = false;
+  if (pty === showState.pty && tid === showState.terminalId) {
+    renderShow();
+    return;
+  }
+  if (tid) takeSessionRail(pty, tid);
   const view = railOf(tid);
-  Object.assign(showState, { terminalId: tid, sessionId: null, idx: 0, opening: null });
+  Object.assign(showState, { pty, terminalId: tid, sessionId: null, idx: 0, opening: null, held: false });
   for (const f of CARD_FLAGS) showState[f] = !!view[f];
   showState.loading = !!tid;
   resetShowPosts();
@@ -21414,6 +21524,7 @@ async function loadShowPosts(tid, { shownId } = {}) {
   if (opened >= 0 && !isAddonOpen(railOf(tid))) {
     showState.idx = opened;
     openShowCard();
+    showState.held = !wantsTerminal();
   }
   for (const id of Object.keys(showState.marked)) {
     if (!showState.posts.some((p) => p.id === id)) delete showState.marked[id];
@@ -21423,7 +21534,7 @@ async function loadShowPosts(tid, { shownId } = {}) {
 
 // The user sees the selected card: its body is up, on a page and in a tab that are on screen.
 function showCardInView() {
-  return isOnScreen() && wantsTerminal() && cardOpen() && !showState.collapsed;
+  return isOnScreen() && cardOpen() && cardPlaced() && !showState.collapsed;
 }
 
 function seeShowCard() {
@@ -21446,7 +21557,7 @@ async function onShowPosted(d) {
   if (typeof d.terminalId !== 'string') return;
   if (d.terminalId !== showState.terminalId) {
     rememberShowPost(d);
-    if (showState.terminalId || !wantsTerminal()) return;
+    if (showState.terminalId || !railWanted()) return;
     if (!terminalIds.has(currentSessionId)) showState.lookup = null;
     syncShowCard();
     return;
@@ -21506,7 +21617,7 @@ function showHeaderHtml(p) {
   // Collapsed, the header is all there is, so it carries the mark of its own card too.
   const mark = Object.keys(showState.marked).some((id) => collapsed || id !== p.id);
   const expanded = showExpanded();
-  const dockTitle = docked ? 'Back to the overlay · Alt+Shift+Enter' : 'Dock beside the terminal · Alt+Shift+Enter';
+  const dockTitle = docked ? 'Back to the overlay · Alt+Shift+Enter' : 'Dock on the rail · Alt+Shift+Enter';
   const dock = btn('dock', 'dock', dockTitle, false, docked);
   const expand = btn('expand', expanded ? 'restore' : 'expand', expandTitle(expanded, docked ? 'dock' : 'card'));
   return `<span class="show-nav"><span class="show-title" title="${escapeHtml(p.title)}">${escapeHtml(p.title)}</span>${key}</span>
@@ -21535,7 +21646,7 @@ function cardItem() {
   return {
     count: posts.length,
     marked: hasShowMarks(),
-    takesSpace: docked && !collapsed && cardChosen() && (loading || posts.length > 0),
+    takesSpace: docked && !collapsed && cardPlaced() && cardChosen() && (loading || posts.length > 0),
   };
 }
 
@@ -21552,12 +21663,14 @@ function drawShowCard({ flash = false } = {}) {
   saveShowView();
   const card = showCardEl();
   const chip = document.getElementById('show-reopen');
-  const open = cardOpen();
+  const open = cardOpen() && cardPlaced();
+  const docked = open && showState.docked && !showState.collapsed;
   chip.hidden = !n || open;
   chip.classList.toggle('dot', hasShowMarks());
   chip.querySelector('.show-reopen-n').textContent = `show · ${n}`;
   card.classList.toggle('open', open);
-  card.classList.toggle('docked', open && showState.docked && !showState.collapsed);
+  card.classList.toggle('docked', docked);
+  placeShowCard(card, docked);
   if (!open) {
     showState.rendered = null;
     showState.frame = null;
@@ -21592,6 +21705,15 @@ function drawShowCard({ flash = false } = {}) {
     showHostObserver.observe(document.getElementById('terminal-host'));
     showHostObserver.observe(card.querySelector('.show-review'));
   }
+}
+
+// Docked, the card is beside the page of the session, else over the terminal. moveBefore keeps its frame loaded.
+function placeShowCard(card, docked) {
+  const next = document.getElementById(docked ? 'dock-addon' : 'ask-modal');
+  const home = next.parentNode;
+  if (card.parentNode === home) return;
+  if (home.moveBefore) home.moveBefore(card, next);
+  else home.insertBefore(card, next);
 }
 
 async function renderShowBody(p, samePost) {
@@ -21846,10 +21968,8 @@ function showClampSize(size, w, h) {
 
 function layoutShow() {
   const card = showCardEl();
-  const underAddon = document.getElementById('terminal-pane').classList.contains('addon-docked');
-  if (!card.classList.contains('open') || underAddon) return;
-  const w = dockHostWidth();
-  const h = document.getElementById('terminal-host').clientHeight;
+  if (!card.classList.contains('open') || railBox.classList.contains('addon-docked')) return;
+  const { clientWidth: w, clientHeight: h } = card.parentNode;
   if (w <= 0 || !h) return;
   const fit = showFitSize(w, h);
   card.style.setProperty('--show-fit-w', `${fit.w}px`);
@@ -21875,34 +21995,44 @@ function layoutShow() {
   frame.style.height = peek ? `${Math.min(showState.frameH || SHOW_MIN_H, fit.h - chrome)}px` : '';
 }
 
-// A docked card gets 40% of the host until dragged, and always leaves the terminal SHOW_DOCK_TERM_MIN.
-function showDockWidth(want, w) {
-  return Math.max(SHOW_MIN_W, Math.min(want ?? Math.round(w * 0.4), w - SHOW_DOCK_TERM_MIN));
+// The panel gets 40% of the width until dragged, and always leaves the page beside it `room`.
+function showDockWidth(want, w, room) {
+  return Math.max(SHOW_MIN_W, Math.min(want ?? Math.round(w * 0.4), w - room));
 }
 
-// The terminal pane holds the width, because the terminal frame and the terminal bar read it too.
+// What the page beside the panel needs, for both sides of a split. 0 when that leaves no place for the panel in Tab
+// style: there it lies over the page.
+function dockRoom(w) {
+  const side = Math.min(paneSplitRatio, 1 - paneSplitRatio);
+  const room = shownPaneSplit() ? Math.ceil((SHOW_DOCK_TERM_MIN + PANE_DIVIDER_HALF) / side) : SHOW_DOCK_TERM_MIN;
+  return hasTerminalTab() && w - room < SHOW_MIN_W ? 0 : room;
+}
+
+// The box holds the width, because the page beside the panel reads it too.
 // Each change refits the terminal and resizes its PTY, so a drag sets it only at the end.
 function setShowDockWidth(px) {
-  const pane = document.getElementById('terminal-pane');
   const value = `${px}px`;
-  if (pane.style.getPropertyValue('--show-dock-w') !== value) pane.style.setProperty('--show-dock-w', value);
+  if (railBox.style.getPropertyValue('--show-dock-w') !== value) railBox.style.setProperty('--show-dock-w', value);
 }
 
-// The host's width less the rail, which is 0 wide while hidden.
+// The width for the panel and the page. The rail is 0 wide while hidden.
 function dockHostWidth() {
-  return document.getElementById('terminal-host').clientWidth - document.getElementById('dock-rail').offsetWidth;
+  return railBox.clientWidth - document.getElementById('dock-rail').offsetWidth;
 }
 
 function fitDockWidth() {
-  if (!document.getElementById('terminal-pane').classList.contains('show-docked')) return;
+  if (!railBox.classList.contains('show-docked')) return;
   const w = dockHostWidth();
-  if (w > 0) setShowDockWidth(showDockWidth(showDockW, w));
+  if (w <= 0) return;
+  const room = dockRoom(w);
+  railBox.classList.toggle('panel-over', !room || dockExpanded);
+  setShowDockWidth(showDockWidth(showDockW, w, room));
 }
 
 // A terminal with no posts has no session from the show list yet, so its PTY id stands in,
 // which is the session it started.
 function dockSessionId() {
-  return showState.terminalId ? (showState.sessionId ?? currentSessionId) : null;
+  return railWanted() ? (showState.sessionId ?? currentSessionId) : null;
 }
 
 function dockPanes(sid) {
@@ -22072,7 +22202,10 @@ const railIds = (items) =>
     cardItem().count > 0,
   );
 
-const dockOnScreen = (items = dockItems()) => shownItem(railOf(railOwner()), railIds(items));
+function dockOnScreen(items = dockItems()) {
+  const id = shownItem(railOf(railOwner()), railIds(items));
+  return id === RAIL_CARD && !cardPlaced() ? null : id;
+}
 
 function dockRailButton(id, label, title, on, dot) {
   return `<button type="button" class="dock-rail-btn${on ? ' on' : ''}${dot ? ' dot' : ''}" data-rail="${escapeHtml(id)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}" aria-pressed="${on ? 'true' : 'false'}">${label}</button>`;
@@ -22106,20 +22239,22 @@ function renderDockRail() {
     if (!addons.some((p) => p.id === id && p.target === view.dataset.target)) dropDockView(id);
   }
   if (moved) moveDockRelays(sid);
-  const on = addons.length > 0;
-  const termPane = document.getElementById('terminal-pane');
+  const tabStyle = hasTerminalTab();
+  const on = !!sid && (tabStyle || addons.length > 0);
   const rail = document.getElementById('dock-rail');
   const card = cardItem();
   const active = dockActivePane(addons);
   const onScreen = dockOnScreen(addons);
   if (onScreen) saveRail(railOwner(), { last: onScreen });
-  termPane.classList.toggle('dock-rail-on', on);
-  // Kept while the terminal is hidden, so the tabs do not shift between it and the other tabs.
-  if (sid) sessionView.classList.toggle('rail-tabs', on);
+  railBox.classList.toggle('dock-rail-on', on);
+  railBox.classList.toggle('terminal-on', wantsTerminal());
+  sessionView.classList.toggle('rail-tabs', on);
+  document.querySelector('.app').classList.toggle('rail-beside', on && tabStyle);
   rail.hidden = !on;
   const docked = !!active || card.takesSpace;
-  termPane.classList.toggle('show-docked', docked);
-  termPane.classList.toggle('addon-docked', !!active);
+  railBox.classList.toggle('show-docked', docked);
+  railBox.classList.toggle('addon-docked', !!active);
+  if (!docked) railBox.classList.remove('panel-over');
   let html = '';
   if (on) {
     if (card.count) {
@@ -22134,7 +22269,7 @@ function renderDockRail() {
     dockRailHtml = html;
     rail.innerHTML = html;
   }
-  const claimed = dockRailItems(addons).length > 1;
+  const claimed = railIds(addons).length > 1;
   if (claimed !== dockRailClaimed) {
     dockRailClaimed = claimed;
     pushTerminalClaims();
@@ -22142,7 +22277,7 @@ function renderDockRail() {
   renderDockAddon(active);
   if (docked && !dockObserver) {
     dockObserver = new ResizeObserver(fitDockWidth);
-    dockObserver.observe(document.getElementById('terminal-host'));
+    dockObserver.observe(railBox);
   } else if (!docked) {
     dockObserver?.disconnect();
     dockObserver = null;
@@ -22158,7 +22293,7 @@ function renderDockAddon(pane) {
       panel.innerHTML = `<header class="show-head dock-addon-head" tabindex="-1"><span class="show-nav"><span class="show-title"></span></span>
       <span class="show-actions">${showBtnHtml('dock', 'pane', 'pane', 'Open as a pane of the session')}
       ${showBtnHtml('dock', 'open', 'external', 'Open in a new tab')}
-      ${showBtnHtml('dock', 'expand', 'expand', 'Fill the terminal · Alt+Enter')}
+      ${showBtnHtml('dock', 'expand', 'expand', 'Fill the page · Alt+Enter')}
       ${showBtnHtml('dock', 'reload', 'reload', 'Reload')}
       ${showBtnHtml('dock', 'remove', 'clear', 'Remove from the rail')}
       ${showBtnHtml('dock', 'close', 'close', 'Hide the dock · Alt+W')}</span></header>
@@ -22262,22 +22397,26 @@ async function removeDockItem(item, sid = dockSid) {
   if (r.error) showToast(r.error, 'error');
 }
 
-// Page-wide, like the session log's full width. The panel covers the terminal above its prompt
-// rows, so the PTY keeps its size.
-function setDockExpanded(on) {
+// Page-wide, like the session log's full width. The panel lies over the page down to the terminal's prompt rows,
+// and the terminal gets the full width, so each change resizes its PTY once.
+function saveDockExpanded(on) {
   dockExpanded = on;
   store.setItem(DOCK_EXPANDED_KEY, on ? '1' : '');
+}
+
+function setDockExpanded(on) {
+  saveDockExpanded(on);
   renderShow();
 }
 
-// Alt+Enter toggles the full width and Esc goes back; Esc in the dock focuses the terminal.
+// Alt+Enter toggles the full width and Esc goes back; Esc in the dock leaves it.
 function dockHeadKey(e) {
   const combo = ClaudeHub.comboOf(e);
   if (combo !== 'alt+w' && combo !== 'alt+Enter' && combo !== 'Escape') return false;
   const pane = dockActivePane();
   if (!pane) return false;
   if (combo === 'alt+w') {
-    dockRailCommand(pane.id);
+    closeRailPanel();
     leavePanel();
   } else if (combo === 'alt+Enter') setDockExpanded(!dockExpanded);
   else if (combo === 'Escape' && dockExpanded) setDockExpanded(false);
@@ -22330,23 +22469,48 @@ function comboClaims(combo) {
   return [{ ...mods, key, code: '' }, ...(code ? [{ ...mods, key: 'Unidentified', code }] : [])];
 }
 
-// Focus goes to the header, not the page: a frame on another origin would keep the keys.
+// A frame on another origin would keep the keys, so the focus goes to the header.
 function focusDockHead() {
   document.querySelector('#dock-addon .dock-addon-head')?.focus();
+}
+
+// The add-on that Ctrl+Alt+` opened: its page gets the focus from the header once it shares its keys.
+let dockFocusWait = null;
+
+function focusDockItem(id) {
+  const frame = dockFrames.get(id);
+  const toPage = hasTerminalTab();
+  const ready = toPage && frame?.keysShared;
+  dockFocusWait = toPage && !ready ? id : null;
+  if (ready) focusDockFrame(frame);
+  else focusDockHead();
+}
+
+function focusDockFrame(frame) {
+  frame.focus({ preventScroll: true });
+  frame.contentWindow?.focus();
 }
 
 function openShowCard(tid = railOwner(), view = showState) {
   saveRail(tid, { open: RAIL_CARD });
   view.collapsed = false;
+  view.held = false;
+}
+
+function openCardHere() {
+  if (!wantsTerminal()) showState.docked = true;
+  openShowCard();
 }
 
 // `card show|hide` and `addon show|hide`. The rail and the card's buttons toggle; this sets, for a
-// terminal on screen or not, so a repeat changes nothing.
-function handleDockView({ terminalId: tid, item, action, target, place }) {
-  const live = tid === showState.terminalId;
+// terminal, or a session that has none, on screen or not, so a repeat changes nothing.
+function handleDockView({ terminalId, sessionId, item, action, target, place }) {
+  const tid = terminalId ?? terminalIds.get(sessionId) ?? sessionOwner(sessionId);
+  const live = tid === railOwner();
   const view = live ? showState : { ...railOf(tid) };
   const show = action === 'show';
   if (live) showState.opening = null;
+  if (live && show) closeSidePanels();
   const before = live && { on: dockOnScreen(), post: showState.rendered?.id, focused: dockItemHasFocus() };
   if (item === 'addon') {
     if (show) saveRail(tid, { open: target });
@@ -22356,9 +22520,10 @@ function handleDockView({ terminalId: tid, item, action, target, place }) {
     if (place) view.docked = place === 'dock';
   } else if (!isAddonOpen(railOf(tid))) saveRail(tid, { open: null });
   const post = item === 'card' ? target : undefined;
-  setShowView(tid, view, post);
+  if (!isSessionOwner(tid)) setShowView(tid, view, post);
   if (live) drawDockView(tid, item, post, before);
-  return { onScreen: isOnScreen(), shown: live, post: railOf(tid).post, docked: !!view.docked };
+  const shown = live && (item !== 'card' || !show || cardPlaced());
+  return { onScreen: isOnScreen(), shown, post: railOf(tid).post, docked: !!view.docked };
 }
 
 function drawDockView(tid, item, post, before) {
@@ -22383,12 +22548,16 @@ function dockItemHasFocus() {
   return focusArea() === 'panel';
 }
 
-// An expanded item covers the terminal, so it goes back to its size first.
+// Ctrl+` from the panel. An expanded item covers the terminal, so it goes back to its size first.
 function leaveDockItem() {
   if (dockActivePane()) {
     if (dockExpanded) setDockExpanded(false);
   } else if (showExpanded() && !showState.collapsed) showCommand('expand');
-  leavePanel();
+  if (wantsTerminal()) focusTerminalPane();
+  else {
+    dropPanelFocus();
+    selectTerminal();
+  }
 }
 
 // Focus stays in the card when another post takes its place, else what had it is gone.
@@ -22399,17 +22568,21 @@ function moveDockFocus({ on, post }) {
 }
 
 // Show and each add-on take the dock in turn; the one on screen hides it.
+// A side panel of the window lies over the panel, so the first click only takes it away.
 function dockRailCommand(id) {
-  if (id === RAIL_CARD && !(cardOpen() && !showState.collapsed)) openShowCard();
-  else saveRail(railOwner(), { open: dockOnScreen() === id ? null : id });
+  const covered = closeSidePanels();
+  const open = dockOnScreen() === id && !(id === RAIL_CARD && showState.collapsed);
+  if (open) {
+    if (!covered) closeRailPanel();
+    return;
+  }
+  if (id === RAIL_CARD) openCardHere();
+  else saveRail(railOwner(), { open: id });
   renderShow();
 }
 
-// The card alone makes no rail.
-const dockRailItems = (items = dockItems()) => (items.length ? railIds(items) : []);
-
 function stepDockRail(dir) {
-  const items = dockRailItems();
+  const items = railIds(dockItems());
   const cur = dockOnScreen();
   const next = stepItem(items, cur, dir);
   if (!next || next === cur) return;
@@ -22425,13 +22598,14 @@ function startDockDrag(e, panel) {
   e.preventDefault();
   edge.setPointerCapture(e.pointerId);
   const hostW = dockHostWidth();
+  const room = dockRoom(hostW);
   const start = { x: e.clientX, w: panel.offsetWidth };
   const sign = growSign(edge, panel);
   let w = start.w;
   let raf = 0;
   document.body.classList.add('show-resizing');
   const move = (ev) => {
-    w = showDockWidth(Math.round(start.w + sign * (ev.clientX - start.x)), hostW);
+    w = showDockWidth(Math.round(start.w + sign * (ev.clientX - start.x)), hostW, room);
     raf ||= requestAnimationFrame(() => {
       raf = 0;
       panel.style.setProperty('--show-dock-drag', `${w}px`);
@@ -22525,7 +22699,7 @@ function initDockRail() {
   panel.addEventListener('click', (e) => {
     const pane = dockActivePane();
     if (!pane) return;
-    if (e.target.closest('[data-dock="close"]')) dockRailCommand(pane.id);
+    if (e.target.closest('[data-dock="close"]')) closeRailPanel();
     else if (e.target.closest('[data-dock="expand"]')) setDockExpanded(!dockExpanded);
     else if (e.target.closest('[data-dock="remove"]')) removeDockItem(pane);
     else if (e.target.closest('[data-dock="pane"]')) addPane(pane.target, { sid: dockSid, show: true });
@@ -22612,8 +22786,9 @@ function handlePaneShowEvent({ sessionId: sid, paneId, title, beside, alone }) {
 function screenSnapshot() {
   const sid = paneSessionId();
   const terminal = wantsTerminal();
+  const rail = railWanted();
   const split = sid ? getPaneSplit(sid) : null;
-  const dockId = terminal ? dockOnScreen() : null;
+  const dockId = rail ? dockOnScreen() : null;
   const task = detailPanel.classList.contains('visible') && currentTasks.find((t) => t.id === selectedTaskId);
   return {
     onScreen: isOnScreen(),
@@ -22631,8 +22806,8 @@ function screenSnapshot() {
           ids: items.flatMap((it) => it.ids),
         }))
       : [],
-    card: terminal ? showCardSnapshot(dockId === RAIL_CARD) : null,
-    dock: terminal ? dockItems().map(({ id, title }) => ({ id, title, open: id === dockId })) : [],
+    card: rail ? showCardSnapshot(dockId === RAIL_CARD) : null,
+    dock: rail ? dockItems().map(({ id, title }) => ({ id, title, open: id === dockId })) : [],
     dialogs: visibleDialogs(),
     drawer: !shellDrawerEl().hidden,
     ask: terminal && isAskOnScreen(),
@@ -22645,7 +22820,8 @@ function showCardSnapshot(open) {
   const { posts, idx, collapsed, docked } = showState;
   const p = posts[idx];
   if (!p) return null;
-  const place = !open ? 'closed' : collapsed ? 'collapsed' : docked ? 'docked' : 'floating';
+  const closed = cardOpen() ? 'over the terminal, out of view' : 'closed';
+  const place = !open ? closed : collapsed ? 'collapsed' : docked ? 'docked' : 'floating';
   return { title: p.title, key: p.key, position: idx + 1, count: posts.length, place };
 }
 
@@ -22703,7 +22879,7 @@ function showCommand(cmd) {
     showState.collapsed = false;
     if (showState.docked) return setDockExpanded(!dockExpanded);
     showState.expanded = !showState.expanded;
-  } else if (cmd === 'close') saveRail(railOwner(), { open: null });
+  } else if (cmd === 'close') return closeRailPanel();
   else if (cmd === 'remove') {
     const id = showState.posts[showState.idx]?.id;
     if (!id) return;

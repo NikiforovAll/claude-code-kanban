@@ -37,7 +37,7 @@ function board(root, saved = {}) {
     },
     broadcast: (e) => events.push(e),
     onRemoved: (sessionId, paths) => state.removed.push({ sessionId, paths }),
-    hasDockItem: (_terminalId, id) => id === 'a1',
+    hasDockItem: (_owner, id) => id === 'a1',
     askPages: async (event) => { state.asked.push(event); return { status: 'shown' }; },
   });
   return { app, store, events, state };
@@ -320,6 +320,21 @@ describe('dock route', () => {
       { ...event, item: 'card', action: 'hide' },
       { ...event, item: 'addon', action: 'show', target: 'a1' },
     ]);
+  });
+
+  it('takes an add-on, and no card, for a session with no terminal', async () => {
+    const session = (body, token) => api.call('POST', `/api/sessions/${B}/dock`, body, token);
+    b.state.asked.length = 0;
+    assert.equal((await session({ item: 'addon', action: 'show', id: 'a1' })).status, 200);
+    assert.equal((await session({ item: 'addon', action: 'hide' })).status, 200);
+    const refused = [
+      await session({ item: 'addon', action: 'show', id: 'a9' }),
+      await session({ item: 'card', action: 'hide' }),
+      await session({ item: 'addon', action: 'hide' }, 'bad'),
+    ];
+    assert.deepEqual(refused.map((x) => x.status), [404, 400, 401]);
+    const event = { type: 'dock:view', sessionId: B, item: 'addon' };
+    assert.deepEqual(JSON.parse(JSON.stringify(b.state.asked)), [{ ...event, action: 'show', target: 'a1' }, { ...event, action: 'hide' }]);
   });
 
   it('needs the token and a live terminal, and refuses a bad body', async () => {

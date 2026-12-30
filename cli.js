@@ -16,6 +16,7 @@ const SESSION_FLAG_HELP = 'Session, full id or unique prefix (default: $PREVIEW_
 const RELAY_ID_HELP = 'The id `addon list` printed, or the id in its addon.json. When a session add-on and a global one share that id, the session\'s is used';
 const FORCE_HELP = 'Change a value that the user set. Use only when the user asked for this change';
 const DOCK_SESSION_HELP = 'A session in the board\'s terminal, full id or unique prefix (default: the terminal this runs in, $CCK_TERMINAL_ID)';
+const RAIL_SESSION_HELP = 'A session, full id or unique prefix (default: the terminal this runs in, $CCK_TERMINAL_ID, else $CLAUDE_CODE_SESSION_ID)';
 
 const COMMANDS = {
   doc: {
@@ -94,7 +95,7 @@ const COMMANDS = {
         run: runCardListCli,
       },
       show: {
-        summary: 'Open a show card; --dock puts it on the side, beside the terminal',
+        summary: 'Open a show card; --dock puts it on the side, beside the page',
         usage: 'claude-code-kanban card show [<card>] [--dock | --float] [--session <id>]',
         flags: {
           '<card>': 'Its key, or its number from `card list`. Default: the last one shown',
@@ -215,7 +216,7 @@ const COMMANDS = {
     },
   },
   addon: {
-    summary: 'Put web pages on the dock rail beside the embedded terminal, or in a tab that stays, for this session, its project or every session',
+    summary: 'Put web pages on the dock rail at the side of the session, or in a tab that stays, for this session, its project or every session',
     verbs: {
       add: {
         summary: 'Add a URL to the dock rail, or as a tab; the user opens it from there',
@@ -229,7 +230,7 @@ const COMMANDS = {
           '--icon <glyph>': 'One or two characters on the rail button or the tab (default: the first letter of the title). An SVG file goes in `icon` of addon.json. With --manifest, later updates keep it',
           '--set <k=v>': 'A value for setting k of its addon.json, saved for the place the add-on goes to; repeat for each. `addon set` changes it later',
           '--force': FORCE_HELP,
-          '--place <rail|pane>': '`rail`: a button beside the terminal. `pane`: a tab in the session\'s tab row. The default is the manifest\'s place, else `rail`. Use it only when the user asks for a place. A repeat add without it keeps the place',
+          '--place <rail|pane>': '`rail`: a button at the side of the session. `pane`: a tab in the session\'s tab row. The default is the manifest\'s place, else `rail`. Use it only when the user asks for a place. A repeat add without it keeps the place',
           '--global': 'Show it in every session. Use only when the user asks for every session',
           '--project [<dir>]': 'Show it in every session of the project in <dir> (default: the project of the calling session), with its worktrees. Use only when the user asks for the project. Kanban saves it privately, not in the repo',
           '--from-sessions': 'With --global: take the add-on off the projects and the single sessions that have it. With --project: off the sessions of that project only. The values of its settings stay',
@@ -309,7 +310,7 @@ const COMMANDS = {
         usage: 'claude-code-kanban addon move <id> --place rail|pane [--session <id>]',
         flags: {
           '<id>': 'The id `addon add` or `addon list` printed',
-          '--place <rail|pane>': '`rail`: a button beside the terminal. `pane`: a tab in the session\'s tab row',
+          '--place <rail|pane>': '`rail`: a button at the side of the session. `pane`: a tab in the session\'s tab row',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
         },
         notes: 'A global add-on moves in every session, a project one in every session of the project. A session add-on moves only from its own session. It opens nothing: the line it prints names the command that does.',
@@ -317,13 +318,13 @@ const COMMANDS = {
         run: runAddonMoveCli,
       },
       show: {
-        summary: 'Open an add-on: in the dock beside the terminal, or its tab',
+        summary: 'Open an add-on: in the dock at the side of the session, or its tab',
         usage: 'claude-code-kanban addon show <addon> [--session <id>]',
         flags: {
           '<addon>': 'Its id or title, as `addon list` prints them; part of the title is enough',
-          [SESSION_FLAG]: DOCK_SESSION_HELP,
+          [SESSION_FLAG]: RAIL_SESSION_HELP,
         },
-        notes: 'Starts the page\'s server when the add-on has a run command and the server is down. An add-on in a tab opens as `pane show` does and needs no terminal. On the rail, it covers a docked show card; `card show --dock` brings the card back. It takes no focus. "Saved" means the user does not see that terminal now: the add-on opens when they go there.',
+        notes: 'Starts the page\'s server when the add-on has a run command and the server is down. An add-on in a tab opens as `pane show` does. Neither place needs a terminal. On the rail, it covers a docked show card; `card show --dock` brings the card back. It takes no focus. "Saved" means the user does not see that rail now: the add-on opens when they do. In Quake style the rail is on screen only with the terminal.',
         examples: ['claude-code-kanban addon show changes'],
         run: runAddonShowCli,
       },
@@ -331,7 +332,7 @@ const COMMANDS = {
         summary: 'Close the add-on open in the dock; it stays on the rail. A tab has no such state: use `pane show board`',
         usage: 'claude-code-kanban addon hide [--session <id>]',
         strayHint: 'it closes the dock, not a tab. To leave a tab: claude-code-kanban pane show board',
-        flags: { [SESSION_FLAG]: DOCK_SESSION_HELP },
+        flags: { [SESSION_FLAG]: RAIL_SESSION_HELP },
         run: runAddonHideCli,
       },
       rm: {
@@ -1184,27 +1185,33 @@ async function resolveBesideArg(sessionId, args) {
 }
 
 // The terminal whose dock a command changes: the caller's own, which outlives /clear, or the
-// session's with --session.
-async function resolveDockTerminal(entry, args) {
+// session's with --session. An add-on needs no terminal, so `noTerminal` gives the session alone.
+async function resolveDockTarget(entry, args, { noTerminal = false } = {}) {
   if (flagLacksValue(args, 'session')) {
     usageError(entry, '--session needs a session id');
     return null;
   }
   const { sessions } = await cliGetJson('/api/terminals?show=1', 'Terminal list');
   const terminals = sessions.filter((t) => t.terminalId && t.mode !== 'shell').map((t) => ({ ...t, sessionId: t.showSession || t.id }));
-  const sessionArg = getArgValue(args, 'session');
+  let sessionArg = getArgValue(args, 'session');
   if (!sessionArg) {
     const own = terminals.find((t) => t.terminalId === process.env.CCK_TERMINAL_ID);
     if (own) return own;
-    usageError(entry, 'This session is not in the board\'s terminal, so it has no dock. Pass --session <id> for one that is, or use `pane add` to show a file or page.');
-    return null;
+    if (noTerminal) sessionArg = callingSession();
+    if (!sessionArg) {
+      usageError(entry, noTerminal
+        ? 'No session calls this. Pass --session <id>.'
+        : 'This session is not in the board\'s terminal, so it has no show cards. Pass --session <id> for one that is, or use `pane add` to show a file or page.');
+      return null;
+    }
   }
   const resolved = await resolveSessionByIdOrPrefix(sessionArg);
   if (!resolved) return null;
   const found = terminals.filter((t) => t.id === resolved.id || t.sessionId === resolved.id);
   if (found.length === 1) return found[0];
+  if (!found.length && noTerminal) return { sessionId: resolved.id };
   const short = resolved.id.slice(0, 8);
-  if (!found.length) console.error(`Session ${short} has no running terminal on this board, so it has no dock. Use \`pane add\` to show it a file or page.`);
+  if (!found.length) console.error(`Session ${short} has no running terminal on this board, so it has no show cards. Use \`pane add\` to show it a file or page.`);
   else {
     console.error(`Session ${short} is in ${found.length} terminals; end all but one:`);
     for (const t of found) console.error(`  ${t.id}  ${t.name || '-'}`);
@@ -1212,9 +1219,9 @@ async function resolveDockTerminal(entry, args) {
   return null;
 }
 
-async function withDock(entry, args, run) {
+async function withDock(entry, args, run, opts) {
   try {
-    const target = await resolveDockTerminal(entry, args);
+    const target = await resolveDockTarget(entry, args, opts);
     return target ? await run(target) : 1;
   } catch (e) { reportCliError(e); return 1; }
 }
@@ -1228,14 +1235,16 @@ const withCards = (entry, args, run) => withDock(entry, args, async (target) => 
 async function runDockView({ terminalId, sessionId }, view, texts) {
   const token = readTerminalToken();
   if (!token) return 1;
-  const out = await cliPostJson(`/api/terminals/${terminalId}/dock`, view, view.item === 'card' ? 'Card' : 'Add-on', { 'x-terminal-token': token });
+  const owner = terminalId ? `terminals/${terminalId}` : `sessions/${encodeURIComponent(sessionId)}`;
+  const out = await cliPostJson(`/api/${owner}/dock`, view, view.item === 'card' ? 'Card' : 'Add-on', { 'x-terminal-token': token });
   if (!out) return 1;
   if (out.status === 'no_page' || NO_ANSWER[out.status]) {
     console.error(out.status === 'no_page' ? 'note: no board page is open, so nothing changed' : NO_ANSWER[out.status]);
     return 1;
   }
   const [now, later] = texts(out);
-  console.log(out.status === 'shown' ? now : `Saved: ${later} when the user goes to the terminal of session ${sessionId.slice(0, 8)}. They do not see it now; \`claude-code-kanban screen\` prints what they see.`);
+  const when = view.item === 'card' ? 'goes to the terminal' : 'sees the rail';
+  console.log(out.status === 'shown' ? now : `Saved: ${later} when the user ${when} of session ${sessionId.slice(0, 8)}. They do not see it now; \`claude-code-kanban screen\` prints what they see.`);
   return 0;
 }
 
@@ -1329,7 +1338,7 @@ async function sessionAddons(sessionId) {
   return addonRows(list);
 }
 
-// The rail also holds the panes docked beside the terminal, and `screen` lists them with the add-ons.
+// The rail also holds the docked panes, and `screen` lists them with the add-ons.
 async function railItems(sessionId) {
   const [addons, { panes }] = await Promise.all([sessionAddons(sessionId), cliGetJson(panesPath(sessionId), 'Pane list')]);
   return [
@@ -1365,7 +1374,6 @@ async function runAddonShowCli(args, entry) {
   const [word] = words;
   let caller;
   try {
-    // A tab needs no terminal, the dock does, so look for a tab before the terminal.
     caller = await callerRail(args);
     const tab = caller && oneNamed(caller.items, word);
     if (tab?.place === 'pane') return await openAddonTab(caller.sessionId, tab);
@@ -1377,11 +1385,11 @@ async function runAddonShowCli(args, entry) {
     if (addon.place === 'pane') return openAddonTab(target.sessionId, addon);
     const label = `add-on ${addon.id} "${addon.title}"`;
     return runDockView(target, { item: 'addon', action: 'show', id: addon.id }, () => [`Showing ${label}`, `${label} opens`]);
-  });
+  }, { noTerminal: true });
 }
 
 async function runAddonHideCli(args, entry) {
-  return withDock(entry, args, (target) => runDockView(target, { item: 'addon', action: 'hide' }, () => ['Add-on closed. It stays on the rail.', 'the add-on is closed']));
+  return withDock(entry, args, (target) => runDockView(target, { item: 'addon', action: 'hide' }, () => ['Add-on closed. It stays on the rail.', 'the add-on is closed']), { noTerminal: true });
 }
 
 async function runScreenCli(args) {

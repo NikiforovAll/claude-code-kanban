@@ -482,7 +482,7 @@ body::before {
 }
 .sidebar-right .app > .detail-panel:not(.expanded),
 .sidebar-right .app > .message-panel {
-  left: 0;
+  left: var(--rail-inset, 0);
   right: auto;
   border-left: none;
   border-right: 1px solid color-mix(in srgb, var(--border) 35%, transparent);
@@ -2735,7 +2735,7 @@ body.booting .boot-splash {
 .detail-panel {
   position: fixed;
   top: 0;
-  right: 0;
+  right: var(--rail-inset, 0);
   width: var(--detail-panel-width, 540px);
   height: 100vh;
   background: var(--bg-surface);
@@ -4365,7 +4365,13 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
   position: relative;
 }
 
-.terminal-pane {
+/* Holds the page of the session, and beside it the rail with its open panel. */
+.rail-box {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
   --dock-rail-w: 0px;
   --dock-panel-w: 0px;
   --rail-start: 0px;
@@ -4374,31 +4380,33 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
   --dock-end: calc(var(--dock-panel-w) + var(--rail-end));
 }
 
-.terminal-pane.dock-rail-on {
-  --dock-rail-w: 30px;
+.rail-box.dock-rail-on {
+  --dock-rail-w: var(--rail-w);
 }
 
-.terminal-pane.show-docked {
+.rail-box.show-docked {
   --dock-panel-w: var(--show-dock-w);
 }
 
-.terminal-pane.dock-rail-on,
-.terminal-pane.show-docked {
+.rail-box.panel-over {
+  --dock-panel-w: 0px;
+}
+
+.rail-box > .pane-split {
+  min-width: 0;
+  margin-left: var(--dock-start);
+  margin-right: var(--dock-end);
+}
+
+.rail-box:is(.dock-rail-on, .show-docked) .terminal-pane {
   padding-top: 0;
   padding-right: 0;
   padding-bottom: 0;
 }
 
-.terminal-pane.dock-rail-on .terminal-frame,
-.terminal-pane.show-docked .terminal-frame {
-  margin-left: var(--dock-start);
-  width: calc(100% - var(--dock-start) - var(--dock-end));
-}
-
-.terminal-pane.dock-rail-on .terminal-bar,
-.terminal-pane.show-docked .terminal-bar {
+.rail-box:is(.dock-rail-on, .show-docked) .terminal-bar {
   top: 8px;
-  right: calc(8px + var(--dock-end));
+  right: 8px;
 }
 
 .dock-rail {
@@ -4502,12 +4510,24 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
   outline: none;
 }
 
-/* Stops above the prompt rows, as the expanded show card does. */
+/* Over the panes' divider and their marks, under the question card. */
+.panel-over > .dock-addon,
+.panel-over > .show-card,
+.dock-addon.expanded,
+.show-card.docked.expanded {
+  z-index: 4;
+}
+
 .dock-addon.expanded,
 .show-card.docked.expanded {
   left: var(--rail-start);
-  bottom: calc(7.2 * var(--show-term-font, 13px));
   width: auto;
+}
+
+/* Stops above the prompt rows, as the expanded show card does. */
+.terminal-on > .dock-addon.expanded,
+.terminal-on > .show-card.docked.expanded {
+  bottom: calc(7.2 * var(--show-term-font, 13px));
   border-bottom: 1px solid var(--border);
 }
 
@@ -4534,7 +4554,7 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
   height: 100%;
 }
 
-.terminal-pane.addon-docked .show-card {
+.rail-box.addon-docked .show-card {
   display: none;
 }
 
@@ -4545,7 +4565,7 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
   position: absolute;
   z-index: 2;
   top: var(--show-inset);
-  right: calc(var(--show-inset) + var(--rail-end));
+  right: var(--show-inset);
   display: none;
   flex-direction: column;
   box-sizing: border-box;
@@ -4586,7 +4606,7 @@ body.light .show-card {
 }
 
 .show-card.expanded {
-  left: calc(var(--show-inset) + var(--rail-start));
+  left: var(--show-inset);
   bottom: var(--show-prompt-inset);
   width: auto;
   height: auto;
@@ -5058,23 +5078,13 @@ body.show-resizing iframe {
   pointer-events: none;
 }
 
-.sidebar-right .terminal-pane {
+.sidebar-right .rail-box {
   --rail-start: var(--dock-rail-w);
   --rail-end: 0px;
 }
-.sidebar-right .terminal-pane.dock-rail-on,
-.sidebar-right .terminal-pane.show-docked {
-  padding-left: 0;
-}
-.sidebar-right .terminal-pane.addon-docked {
+.sidebar-right .rail-box.addon-docked {
   --dock-start: calc(var(--dock-panel-w) + var(--rail-start));
   --dock-end: var(--rail-end);
-}
-/* The gap sits in the frame's border, not the host, so the host's focus ring stays hidden there. */
-.sidebar-right .terminal-pane.dock-rail-on .terminal-frame,
-.sidebar-right .terminal-pane.show-docked .terminal-frame {
-  box-sizing: border-box;
-  border-left: 12px solid var(--bg-deep);
 }
 .sidebar-right .dock-rail {
   right: auto;
@@ -5145,6 +5155,16 @@ body.show-resizing iframe {
 
 .ask-modal[hidden] {
   display: none;
+}
+
+/* Over the terminal alone it also covers the rail and its panel, which are outside the host. */
+.session-view.terminal-mode .ask-modal {
+  left: calc(-1 * var(--dock-start));
+  right: calc(-1 * var(--dock-end));
+}
+
+.session-view.terminal-mode .terminal-host:has(> .ask-modal:not([hidden])) {
+  overflow: visible;
 }
 
 .ask-box {
@@ -5971,11 +5991,6 @@ body.show-resizing iframe {
   z-index: 3;
 }
 
-.session-view.split-mode .terminal-pane.pane-focus::after {
-  left: var(--dock-start);
-  right: var(--dock-end);
-}
-
 .session-view.split-mode:not(.terminal-mode) .pane-divider {
   display: block;
   position: absolute;
@@ -6329,7 +6344,7 @@ body.show-resizing iframe {
 .message-panel {
   position: fixed;
   top: 0;
-  right: 0;
+  right: var(--rail-inset, 0);
   width: var(--message-panel-width, 540px);
   height: 100vh;
   background: var(--bg-deep);
@@ -6349,6 +6364,13 @@ body.show-resizing iframe {
 .message-panel.full-width {
   left: var(--sidebar-w, 0);
   width: auto;
+}
+/* In Tab style the rail stays on screen, so the side panels start beside it. */
+.app {
+  --rail-w: 30px;
+}
+.app.rail-beside {
+  --rail-inset: var(--rail-w);
 }
 .message-panel.full-width .panel-resize-handle {
   display: none;

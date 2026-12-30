@@ -7,10 +7,11 @@ const vm = require('node:vm');
 const src = readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
 const fn = (name) => new RegExp(`^function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(src)[0];
 
-// `at` is where the real focus is: body, sidebar, terminal, pane, drawer, dock or card.
+// `at` is where the real focus is: body, sidebar, terminal, pane, rail, drawer, dock or card. `rail` is also the
+// frame of the card or an add-on that activeElement stays on after a click into the terminal.
 function press({ at = 'body', zone = 'board', terminal = false, pane = null, drawer = false, modal = false, cards = true, closed = false }) {
   const calls = [];
-  const active = { at, closest: (sel) => (at === 'sidebar' && sel === '.sidebar' ? {} : null), blur: () => calls.push('blur') };
+  const active = { at, closest: (sel) => ({ sidebar: '.sidebar', rail: '#show-card, #dock-rail' }[at] === sel ? {} : null), blur: () => calls.push('blur') };
   const ctx = vm.createContext({
     document: { activeElement: active, querySelector: () => (cards ? {} : null) },
     terminalPane: { contains: (el) => el.at === 'terminal' },
@@ -37,7 +38,7 @@ function press({ at = 'body', zone = 'board', terminal = false, pane = null, dra
     focusPaneTarget: (to) => calls.push(to),
     focusTerminalPane: () => calls.push('terminal'),
   });
-  vm.runInContext(`${['focusArea', 'focusContent', 'contentTarget', 'toggleSidebarFocus'].map(fn).join('\n')}`, ctx);
+  vm.runInContext(`${['focusArea', 'focusContent', 'contentTarget', 'dropPanelFocus', 'toggleSidebarFocus'].map(fn).join('\n')}`, ctx);
   ctx.toggleSidebarFocus();
   assert.equal(at === 'card' && ctx.showState.frameFocused, modal && at === 'card');
   return calls;
@@ -47,6 +48,7 @@ describe('Alt+` moves between the sidebar and the content on screen', () => {
   it('goes from the content to the sidebar', () => {
     assert.deepEqual(press({ at: 'terminal', terminal: true }), ['sidebar']);
     assert.deepEqual(press({ at: 'pane', pane: 'doc' }), ['sidebar']);
+    assert.deepEqual(press({ at: 'rail', terminal: true }), ['sidebar']);
     assert.deepEqual(press({ at: 'drawer', terminal: true, drawer: true }), ['sidebar']);
     assert.deepEqual(press({ at: 'card', terminal: true }), ['sidebar']);
     assert.deepEqual(press({ at: 'dock', terminal: true }), ['dock false', 'sidebar']);

@@ -17,7 +17,7 @@ This session id is `${CLAUDE_SESSION_ID}`. `--session` defaults to it through `$
 | `doc` | `link`, `unlink` a file or URL to the session · `list` its links · `preview` a file in a modal, or close it with --close |
 | `screen` | none: prints what the user sees on the board now |
 | `pane` | `add` URLs or local files as tabs · `show` one, or the terminal · `move` one before or after another · `rename` · `rm` · `list` |
-| `card` | show cards beside the terminal, not task cards: `show` one, docked or floating · `hide` · `rm` · `list` |
+| `card` | show cards over or beside the terminal, not task cards: `show` one, docked or floating · `hide` · `rm` · `list` |
 | `session` | `map` the sidebar's tree, start here · `list` · `search <text>` · `open <id>` focuses it · `view <id>` stats and transcript path · `plan <id>` · `agents <id>` · `cost <id> [--agent <agent id>]` opens its costs · `pin <id>` · `group <id> <group>`, `ungroup <id>` in the sidebar |
 | `group` | `list` the sidebar groups, by name and id · `create <name>` · `rename <group> <name>` · `rm <group>` · `prune` the empty ones |
 | `task` | `list` for a session, a project or the whole board |

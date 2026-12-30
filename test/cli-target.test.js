@@ -915,6 +915,23 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       }
     });
 
+    it('opens and closes an add-on on the rail of a session with no terminal', async () => {
+      const b = await board({ terminals: [] });
+      const saved = await board({ terminals: [], view: { status: 'saved' } });
+      const calling = { CCK_TERMINAL_ID: '', CLAUDE_CODE_SESSION_ID: S1, PREVIEW_SESSION: '' };
+      const outside = { ...calling, CLAUDE_CODE_SESSION_ID: '' };
+      try {
+        assert.equal((await b.run(['addon', 'show', 'a1'], calling)).stdout, 'Showing add-on a1 "Changes"\n');
+        assert.equal((await b.run(['addon', 'hide', '--session', 'abc'], outside)).code, 0);
+        assert.deepEqual(b.sent.map((s) => s[1]), Array(2).fill(`/api/sessions/${S1}/dock`));
+        assert.match((await b.run(['addon', 'hide'], outside)).stderr, /Pass --session <id>/);
+        assert.match((await saved.run(['addon', 'show', 'a1'], calling)).stdout, /^Saved: add-on a1 "Changes" opens when the user sees the rail of session abcdef12\./);
+      } finally {
+        b.close();
+        saved.close();
+      }
+    });
+
     it('addon show lists several matches, and what the session has when none match', async () => {
       const b = await board();
       try {
