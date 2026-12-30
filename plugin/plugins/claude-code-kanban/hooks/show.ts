@@ -13,7 +13,7 @@ export function boardPort(cckUrl: string) {
 
 export function shownText({ title, key, index, count, path }: Shown, claim = false) {
   const at = `"${title}" (${key ? `${key}, ` : ''}${index}/${count})`
-  return claim ? `Card ${at} is ready. Write it to ${path}; the card refreshes on each save.` : `Shown ${at}`
+  return claim ? `Card ${at} is ready. Write it to ${path}; the card refreshes on each save.` : `Posted ${at}`
 }
 
 let cck: Promise<string> | undefined
@@ -127,7 +127,7 @@ const PANE_TOOL = {
 }
 
 const OVERLAY_TOOL = {
-  description: `Show a card in the cck overlay above this terminal. ${WHEN} Give each card a key that names what it shows (for example latency-chart), and post again with that key to update the card in place instead of adding a new one. Without file, the tool answers with a path: write the card there with Write, and change it with Edit; the card refreshes on each save. Pass file to show a file that already exists. To explain code with a call stack or a tree, load the claude-code-kanban:show skill first for the notation. The user sees the rendered card and knows you do not; in your reply, say what the card shows, and take the render as given.`,
+  description: `Show a card in the cck overlay above this terminal. ${WHEN} Give each card a key that names what it shows (for example latency-chart), and post again with that key to update the card in place instead of adding a new one. Without file, the tool answers with a path: write the card there with Write, and change it with Edit; the card refreshes on each save. Pass file to show a file that already exists. To explain code with a call stack or a tree, load the claude-code-kanban:show skill first for the notation. A new card opens by itself when the overlay is collapsed to its header. When the user reads another card, closed the overlay or has an add-on in its place, and on each update, the overlay only marks the card, so do not say that it is open. Only when the user asks you to open it, run claude-code-kanban card show <key>. The user knows you do not see the rendered card; in your reply, say what the card shows, and take the render as given.`,
   inputSchema: {
     type: 'object',
     properties: {

@@ -45,8 +45,8 @@ test('helpers: the port of CCK_URL, the answer lines', async () => {
   expect(boardPort('http://127.0.0.1:4100')).toBe('4100')
   expect(boardPort('http://localhost:3541/')).toBe('3541')
   expect(boardPort('http://localhost')).toBe(undefined)
-  expect(shownText({ title: 'Plan', key: 'plan', index: 3, count: 7 })).toBe('Shown "Plan" (plan, 3/7)')
-  expect(shownText({ title: 'Map', key: null, index: 1, count: 1 })).toBe('Shown "Map" (1/1)')
+  expect(shownText({ title: 'Plan', key: 'plan', index: 3, count: 7 })).toBe('Posted "Plan" (plan, 3/7)')
+  expect(shownText({ title: 'Map', key: null, index: 1, count: 1 })).toBe('Posted "Map" (1/1)')
   expect(shownText({ title: 'Plan', key: 'plan', index: 1, count: 1, path: 'C:/s/p1.md' }, true)).toBe(
     'Card "Plan" (plan, 1/1) is ready. Write it to C:/s/p1.md; the card refreshes on each save.',
   )
@@ -126,7 +126,7 @@ test('posts the body with the terminal token and answers with the position', asy
   })
   await $.session.start({ cwd: 'C:/proj', surface: 'terminal', isInteractive: true })
   const res = await $.tool.call(call({ title: 'Plan', key: 'plan', kind: 'markdown', file: 'C:/proj/plan.md' }))
-  expect(res.result).toBe('Shown "Plan" (plan, 2/3)')
+  expect(res.result).toBe('Posted "Plan" (plan, 2/3)')
   expect(board.requests).toEqual([
     {
       url: `${CCK_URL}/api/terminals/${TERMINAL_ID}/show`,

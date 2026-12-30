@@ -4710,6 +4710,11 @@ body.light .show-card {
   font-variant-numeric: tabular-nums;
 }
 
+.show-pos.dot {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .show-card.focused,
 body.light .show-card.focused {
   border-color: var(--accent);
@@ -5112,6 +5117,11 @@ body.show-resizing iframe {
 .show-reopen:hover {
   color: var(--text-primary);
   background: var(--bg-hover);
+}
+
+.show-reopen.dot {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .show-reopen svg {

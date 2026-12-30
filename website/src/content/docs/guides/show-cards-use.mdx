@@ -22,15 +22,28 @@ The header shows the title of the card on screen, the topic that Claude gave it,
 | Collapse | Show only the header. Click it again to open the card. |
 | Expand | Fill the terminal with the card. The card stops above the prompt, so you can still type to Claude. Not shown while the card is docked. |
 | Remove | Delete the post on screen, after a confirm. <kbd>Shift</kbd>+click removes every post of the session. |
-| Close | Hide the card until Claude posts again. To open it before that, click **show** in the terminal bar. |
+| Close | Hide the card. To open it again, click **show** in the terminal bar, or the card's icon on the rail. |
 
-Under the header, one tick stands for each post. Click a tick to go to that post. A dot on a tick means that Claude changed the post since you last saw it.
+Under the header, one tick stands for each post. Click a tick to go to that post. A tick and the count in the accent color mean that a post is new, or that Claude changed it since you last saw it.
 
 You can also ask Claude to open, dock, close or remove a card, such as "put it on the side" or "close the card". It runs the [`card`](/claude-code-kanban/reference/cli/#card) commands.
 
 Drag the card's edge to resize it. The text grows with the card's width.
 
 <Shot themed="14-show-callstack" alt="An expanded show card that fills the terminal with a call stack" />
+
+## When Claude posts a card
+
+A new card opens when the card is collapsed to its header, or when it is the first card of the session. It opens where the card was, floating or docked, and your cursor stays where it is. A post never takes the place of an add-on or of the card you read.
+
+- **You read a card:** it stays. The tick of the other card and the count get the accent color.
+- **The card is collapsed:** a new card opens. A card that Claude only changed gets a mark, and the card stays collapsed.
+- **The card is closed or behind an add-on:** it stays so. The new or changed card is selected, so you see it when you open the card.
+- **You are in another tab or session:** nothing switches. A collapsed card there is open on the new card when you go back.
+
+Until you see a new or changed card, a dot shows on the card's icon on the rail. Without a rail, **show** in the terminal bar or the count on the collapsed card gets the accent color.
+
+The mark goes when you see that card.
 
 ## Keys
 
@@ -42,7 +55,7 @@ Press <kbd>Ctrl+Alt+&#96;</kbd> to move focus between the terminal and the card.
 | <kbd>Alt+Enter</kbd> | Fill the terminal with the card, or go back to the card size |
 | <kbd>Alt+Shift+Enter</kbd> | Dock the card beside the terminal, or go back to the overlay |
 | <kbd>Esc</kbd> | Go back to the card size. If the card is not expanded, or it is docked, collapse it and focus the terminal. |
-| <kbd>Alt+W</kbd> | Close the card until the next post, and focus the terminal |
+| <kbd>Alt+W</kbd> | Close the card, and focus the terminal |
 | <kbd>Ctrl+D</kbd> | Remove the post on screen, after a confirm |
 | <kbd>Ctrl++</kbd>, <kbd>Ctrl+-</kbd>, <kbd>Ctrl+0</kbd> | Card text size |
 
@@ -64,7 +77,7 @@ To write an add-on that installs by name or from a folder, and that can send you
 
 To dock a web page that is already a pane, right-click its tab and click **Dock beside the terminal**. It stays a pane of the session.
 
-A rail appears at the right edge of the terminal, with one icon for the card and one for each add-on. Click an icon to put it in the dock. Click the icon on screen to hide the dock and give the terminal its width back. Drag an add-on icon up or down to reorder the rail for this session; the card icon stays first. <kbd>Alt+↑</kbd> and <kbd>Alt+↓</kbd> move to the previous or next icon while the terminal or the card has focus, and focus goes to the card or the add-on's header, so <kbd>Alt+Enter</kbd> expands it next. When Claude posts a card while an add-on is open, a dot shows on the card's icon.
+A rail appears at the right edge of the terminal, with one icon for the card and one for each add-on. Click an icon to put it in the dock. Click the icon on screen to hide the dock and give the terminal its width back. Drag an add-on icon up or down to reorder the rail for this session; the card icon stays first. <kbd>Alt+↑</kbd> and <kbd>Alt+↓</kbd> move to the previous or next icon while the terminal or the card has focus, and focus goes to the card or the add-on's header, so <kbd>Alt+Enter</kbd> expands it next. A dot on the card's icon means that a card is new or changed. See [When Claude posts a card](#when-claude-posts-a-card).
 
 Ask Claude to open or close an add-on, and it runs [`addon show`](/claude-code-kanban/reference/cli/#addon-show) or `addon hide`.
 
@@ -99,7 +112,6 @@ A card can ask you a question with buttons or a form. Click a button, or fill th
 ## What the card keeps
 
 - Each terminal opens the card the way you left it: collapsed, expanded or closed. This stays across a page reload.
-- A new post opens a closed card.
 - The posts belong to the session. `/clear` and a resume in the same terminal keep the card. After a board restart, the card comes back for each terminal.
 - Removed posts are gone. A post of an existing file deletes only the post, not the file.
 - Folds that you open in a call stack close again on the next render.

@@ -25,7 +25,7 @@ Put this week's test results on a chart.
 Explain the call path of the checkout handler as a call stack.
 ```
 
-Claude writes the card to a file and posts it. The card shows at once. When Claude changes the file, the card follows the change.
+Claude writes the card to a file and posts it. A new card opens when the card is collapsed to its header, as it is at the start. In other cases it can get only a mark: see [When Claude posts a card](/claude-code-kanban/guides/show-cards-use/#when-claude-posts-a-card). To have Claude open it, ask for that, such as "open the card". When Claude changes the file, the card follows the change.
 
 Each post is one card, and the card keeps all the posts of the session. Use the pager in the header to go back to an earlier card. A post with the same topic as an earlier card replaces that card in place, so a follow-up, such as the call stack after a fix, does not add a new one.
 

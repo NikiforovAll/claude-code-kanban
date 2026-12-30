@@ -43,6 +43,7 @@
       "lib/**/*.js",
       "evals/*/*.cjs",
       "test/**/*.js",
+      "test/e2e/*.mjs",
       "!test/vendor",
       "!!**/.claude/worktrees"
     ]
@@ -88,7 +89,7 @@
       }
     },
     {
-      "includes": ["server.js", "cli.js", "install.js", "lib/**/*.js", "test/**/*.js"],
+      "includes": ["server.js", "cli.js", "install.js", "lib/**/*.js", "test/**/*.js", "test/e2e/*.mjs"],
       "formatter": {
         "enabled": false
       }

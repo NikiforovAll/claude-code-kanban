@@ -95,9 +95,10 @@ describe('the card on screen per terminal', () => {
   });
 
   function loader(posts, state) {
-    const showState = { listSeq: 0, terminalId: 't1', posts: [], idx: 0, ...state };
+    const showState = { listSeq: 0, terminalId: 't1', posts: [], idx: 0, marked: {}, ...state };
     const load = appFunction('loadShowPosts', {
       showState,
+      showViews: {},
       apiPath: (s, ...v) => s.reduce((a, p, i) => a + p + (v[i] ?? ''), ''),
       getJson: async () => ({ sessionId: 's1', posts }),
     });
@@ -361,6 +362,54 @@ describe('Ctrl+Alt+` focuses the show card', () => {
 
   it('leaves AltGr+` to the terminal', () => {
     assert.equal(shortcut(tick({ ctrlKey: true, altKey: true, getModifierState: (m) => m === 'AltGraph' })), null);
+  });
+});
+
+describe('Ctrl+` with a dock item open', () => {
+  const toggleTerminal = () => {};
+  const leaveDockItem = () => {};
+  const openTerminalManager = () => {};
+  const map = ({ dock, terminal = true, ...mods }) =>
+    appFunction('terminalShortcut', {
+      toggleTerminal,
+      leaveDockItem,
+      openTerminalManager,
+      hubModDown: () => false,
+      paneNumberOf: () => 0,
+      zoomDelta: () => undefined,
+      matchKey: () => false,
+      shellDrawerFocused: () => false,
+      wantsTerminal: () => terminal,
+      isDockItemFocused: () => dock,
+    })(press('`', { code: 'Backquote', ctrlKey: true, getModifierState: () => false, ...mods }));
+
+  it('goes to the terminal from the item, and toggles the terminal from anywhere else', () => {
+    assert.equal(map({ dock: true }), leaveDockItem);
+    assert.equal(map({ dock: false }), toggleTerminal);
+    assert.equal(map({ dock: true, terminal: false }), toggleTerminal);
+    assert.equal(map({ dock: true, shiftKey: true }), openTerminalManager);
+  });
+
+  function leave({ addon = null, docked = false, collapsed = false, expanded = false }) {
+    const log = [];
+    appFunction('leaveDockItem', {
+      dockActivePane: () => addon,
+      dockExpanded: expanded,
+      showExpanded: () => expanded,
+      showState: { docked, collapsed },
+      setDockExpanded: (on) => log.push(`dock ${on}`),
+      showCommand: (cmd) => log.push(cmd),
+      focusTerminalPane: () => log.push('terminal'),
+    })();
+    return log;
+  }
+
+  it('takes an expanded item back to its size first, and leaves a collapsed card collapsed', () => {
+    assert.deepEqual(leave({}), ['terminal']);
+    assert.deepEqual(leave({ expanded: true }), ['expand', 'terminal']);
+    assert.deepEqual(leave({ expanded: true, collapsed: true }), ['terminal']);
+    assert.deepEqual(leave({ addon: {} }), ['terminal']);
+    assert.deepEqual(leave({ addon: {}, expanded: true }), ['dock false', 'terminal']);
   });
 });
 
@@ -632,7 +681,7 @@ describe('show chart palette', () => {
 
 describe('card and addon commands on the page', () => {
   const POSTS = [{ id: 'p1' }, { id: 'p2' }];
-  const FNS = ['setShowView', 'saveShowView', 'loadShowPosts', 'onShowPosted', 'resetShowPosts', 'dockShowOn', 'dockOnScreen', 'setDockAddon', 'openShowCard', 'closeDockAddon', 'handleDockView', 'drawDockView', 'moveDockFocus'];
+  const FNS = ['setShowView', 'saveShowView', 'loadShowPosts', 'onShowPosted', 'postOpensCard', 'rememberShowPost', 'markShowPost', 'showCardInView', 'resetShowPosts', 'dockShowOn', 'dockOnScreen', 'setDockAddon', 'openShowCard', 'closeDockAddon', 'handleDockView', 'drawDockView', 'moveDockFocus'];
 
   function page({ live = true, view = { collapsed: true }, addon, focused = false, posts = POSTS, loading = false } = {}) {
     const lists = [];
@@ -641,10 +690,11 @@ describe('card and addon commands on the page', () => {
       store: { writeJson() {} },
       showViews: live ? {} : { t1: { ...view } },
       dockAddons: addon ? { t1: addon } : {},
-      showState: { terminalId: live ? 't1' : 't2', sessionId: 's', posts: loading ? [] : [...posts], idx: 0, closed: false, collapsed: false, docked: false, expanded: false, ...(live && view), loading, listSeq: loading ? 1 : 0, listDone: 0, marked: new Set(), rendered: null },
+      showState: { terminalId: live ? 't1' : 't2', sessionId: 's', posts: loading ? [] : [...posts], idx: 0, closed: false, collapsed: false, docked: false, expanded: false, ...(live && view), loading, listSeq: loading ? 1 : 0, listDone: 0, marked: {}, rendered: null },
       apiPath: () => '',
       getJson: () => new Promise((resolve) => lists.push((p) => resolve({ sessionId: 's', posts: p }))),
       isOnScreen: () => true,
+      wantsTerminal: () => true,
       dockItemHasFocus: () => focused,
       dockActivePane: () => (ctx.dockAddons[ctx.showState.terminalId] ? { id: ctx.dockAddons[ctx.showState.terminalId] } : null),
       renderShow: () => {
@@ -719,6 +769,21 @@ describe('card and addon commands on the page', () => {
     await p.answer([...POSTS, { id: 'p3' }]);
     await posted;
     assert.deepEqual([p.flags(), p.showState.posts.length], [['closed'], 3]);
+  });
+
+  it('is not undone by a new card that was about to open', async () => {
+    const p = page();
+    const list = [...POSTS, { id: 'p3' }];
+    const post = (replaced) => p.onShowPosted({ terminalId: 't1', sessionId: 's', id: 'p3', replaced, count: 3 });
+    const posted = post(false);
+    p.run('card', 'hide');
+    await p.answer(list);
+    await p.answer(list);
+    await posted;
+    const saved = post(true);
+    await p.answer(list);
+    await saved;
+    assert.ok(p.flags().includes('closed'));
   });
 
   it('puts an add-on over a docked card, and closes it as the rail does', () => {

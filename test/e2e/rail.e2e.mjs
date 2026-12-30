@@ -1,0 +1,642 @@
+// The rail beside the terminal, the show card and the dock add-ons, with real keys and clicks in Chrome, in both terminal styles.
+// Run by hand: npm run test:e2e (needs Chrome and playwright-core, see board.mjs).
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
+import { startBoard, wait, waitFor } from './board.mjs';
+
+const STYLES = { 'Tab style': 'tab', 'Quake style': 'quake' };
+const DOCK = 'Alt+Shift+Enter';
+const TERMINAL = 'Control+Backquote';
+const RAIL = 'Control+Alt+Backquote';
+const SIDEBAR = 'Alt+Backquote';
+
+let board;
+let page;
+let errors = [];
+let resizes = [];
+let one;
+let two;
+
+before(async () => {
+  board = await startBoard();
+  one = await board.startSession('One');
+  two = await board.startSession('Two');
+  await board.addAddon(one, 'keys', 'Keys');
+  await board.addAddon(one, 'plain', 'Plain');
+  await board.addAddon(two, 'keys', 'Keys');
+});
+after(() => board?.stop());
+
+const terminalOf = async (sid) => {
+  const { sessions } = await board.call('GET', '/api/terminals');
+  return sessions.find((t) => t.id === sid)?.terminalId;
+};
+
+async function writePost(sid, key, html = `<p>${key}</p>`) {
+  const tid = await waitFor(() => terminalOf(sid), 'the terminal id');
+  // The board refuses a post until it has read the new session's transcript.
+  const { id, path } = await waitFor(
+    () => board.call('POST', `/api/terminals/${tid}/show`, { sessionId: sid, title: key, key, kind: 'html' }),
+    'the post',
+  );
+  fs.writeFileSync(path, html);
+  return id;
+}
+
+// The board sends the post, then the save of its file.
+const postSettles = () => wait(700);
+
+async function post(...args) {
+  const id = await writePost(...args);
+  await postSettles();
+  return id;
+}
+
+async function clearPosts(sid) {
+  const tid = await waitFor(() => terminalOf(sid), 'the terminal id');
+  await board.call('DELETE', `/api/terminals/${tid}/show`).catch(() => {});
+}
+
+const press = async (key) => {
+  await page.keyboard.press(key);
+  await wait(250);
+};
+
+const rail = (name) => page.locator(`#dock-rail [data-rail][title^="${name}"]`);
+const cardButton = (name) => page.locator(`#show-card [data-show="${name}"]`);
+const click = async (name) => {
+  await rail(name).click();
+  await wait(200);
+};
+const addonPage = (name) => page.frameLocator(`#dock-addon iframe[data-target$="/${name}"]`).locator('h1');
+
+// What the user sees: the open panel, the rail buttons that are on, and where the keys go.
+const look = () =>
+  page.evaluate(() => {
+    const card = document.getElementById('show-card');
+    const addon = document.getElementById('dock-addon');
+    const seen = (el) => el.checkVisibility() && el.getBoundingClientRect().width > 0;
+    let panel = null;
+    if (seen(addon)) panel = addon.querySelector('.show-title').textContent + (addon.classList.contains('expanded') ? ' expanded' : '');
+    else if (seen(card)) {
+      const how = ['collapsed', 'expanded', 'docked'].filter((c) => card.classList.contains(c)).join(' ') || 'floating';
+      panel = `card ${how}`;
+    }
+    return { panel, on: [...document.querySelectorAll('#dock-rail .on')].map((b) => b.title.split(' ')[0]).join() };
+  });
+
+const focus = () =>
+  page.evaluate(() => {
+    const el = document.activeElement;
+    // From one frame to another, the board's activeElement stays; the page and the card report their focus.
+    if (dockFrameFocused() || el.closest('#dock-addon iframe')) return 'page';
+    if (el.closest('#dock-addon')) return 'header';
+    if (isShowCardFocused() || (el.tagName !== 'IFRAME' && el.closest('#show-card'))) return 'card';
+    if (el.closest('#terminal-pane')) return 'terminal';
+    return focusZone === 'sidebar' ? 'sidebar' : 'other';
+  });
+
+async function sees(panel, where) {
+  const on = !panel ? '' : panel.startsWith('card') ? 'Show' : panel.split(' ')[0];
+  const want = { panel, on, ...(where && { focus: where }) };
+  const get = async () => ({ ...(await look()), ...(where && { focus: await focus() }) });
+  await waitFor(async () => JSON.stringify(await get()) === JSON.stringify(want), '', 3000).catch(() => {});
+  assert.deepEqual(await get(), want);
+}
+
+const terminalShown = () => page.evaluate(() => wantsTerminal());
+
+async function onTerminal() {
+  await waitFor(() => page.evaluate(() => terminalIds.has(currentSessionId)), 'the session');
+  if (!(await terminalShown())) await press(TERMINAL);
+  await waitFor(() => page.evaluate(() => wantsTerminal() && termState.attached), 'the terminal');
+}
+
+async function clickTerminal() {
+  const { width } = await page.locator('#terminal-host').boundingBox();
+  const right = await page.evaluate(() => document.documentElement.classList.contains('sidebar-right'));
+  await page.locator('#terminal-host').click({ position: { x: right ? width - 60 : 60, y: 60 } });
+  await waitFor(async () => (await focus()) === 'terminal', 'the focus on the terminal');
+}
+
+async function openPage(style, sid = one, buttons = 3) {
+  await board.call('POST', '/api/config/terminal-tab', { value: style });
+  const context = await board.browser.newContext({ viewport: { width: 1500, height: 900 } });
+  page = await context.newPage();
+  errors = [];
+  resizes = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('websocket', (ws) =>
+    ws.on('framesent', ({ payload }) => {
+      if (String(payload).includes('"t":"resize"')) resizes.push(String(payload));
+    }),
+  );
+  await page.goto(`${board.url}/?session=${sid}#t=${board.token}`);
+  await waitFor(() => page.evaluate((id) => currentSessionId === id && terminalIds.has(id), sid), 'the session');
+  await onTerminal();
+  await waitFor(async () => (await page.locator('#dock-rail [data-rail]').count()) === buttons, 'the rail');
+  await clickTerminal();
+}
+
+async function switchTo(sid) {
+  await page.locator(`.session-item[data-session-id="${sid}"]`).first().click();
+  await waitFor(() => page.evaluate((id) => currentSessionId === id, sid), 'the session switch');
+  await onTerminal();
+  await wait(700);
+}
+
+async function scenario(style) {
+  await clearPosts(one);
+  await writePost(one, 'first');
+  await writePost(one, 'second');
+  await postSettles();
+  await openPage(style);
+}
+
+function withScenario(style) {
+  beforeEach(() => scenario(style));
+  afterEach(async () => {
+    await page?.context().close();
+    assert.deepEqual(errors, []);
+  });
+}
+
+for (const [name, style] of Object.entries(STYLES)) {
+  describe(`the rail, ${name}`, () => {
+    withScenario(style);
+
+    it('opens, switches and closes the items with clicks', async () => {
+      await sees('card collapsed');
+      await click('Show');
+      await sees('card floating');
+      await click('Keys');
+      await sees('Keys');
+      await click('Plain');
+      await sees('Plain');
+      await click('Show');
+      await sees('card floating');
+      await click('Show');
+      await sees(null);
+      await click('Plain');
+      await sees('Plain');
+      await click('Plain');
+      await sees(null);
+      await click('Keys');
+      await page.locator('#dock-addon [data-dock="close"]').click();
+      await sees(null);
+    });
+
+    it('docks and floats the card with its button and its key', async () => {
+      await click('Show');
+      await cardButton('dock').click();
+      await sees('card docked');
+      await cardButton('dock').click();
+      await sees('card floating');
+      await press(DOCK);
+      await sees('card docked', 'card');
+      await press(DOCK);
+      await sees('card floating', 'card');
+    });
+
+    it('Ctrl+Alt+` goes to the last item and back to the terminal', async () => {
+      await click('Keys');
+      await clickTerminal();
+      await press(RAIL);
+      await sees('Keys', 'header');
+      await press(RAIL);
+      await sees('Keys', 'terminal');
+      await click('Keys');
+      await clickTerminal();
+      await press(RAIL);
+      await sees('Keys', 'header');
+      await addonPage('keys').click();
+      await sees('Keys', 'page');
+      await press(RAIL);
+      await sees('Keys', 'terminal');
+      await click('Show');
+      await clickTerminal();
+      await press(RAIL);
+      await sees('card floating', 'card');
+      await press(RAIL);
+      await sees('card floating', 'terminal');
+    });
+
+    it('Alt+` goes to the sidebar and back to the terminal', async () => {
+      await click('Keys');
+      await clickTerminal();
+      await press(SIDEBAR);
+      await sees('Keys', 'sidebar');
+      await press(SIDEBAR);
+      await sees('Keys', 'terminal');
+      await press(RAIL);
+      await press(SIDEBAR);
+      await sees('Keys', 'sidebar');
+      await press(SIDEBAR);
+      await sees('Keys', 'terminal');
+      await addonPage('keys').click();
+      await press(SIDEBAR);
+      await sees('Keys', 'sidebar');
+      await press(SIDEBAR);
+      await sees('Keys', 'terminal');
+    });
+
+    it('Ctrl+` leaves the terminal and comes back to the same open panel', async () => {
+      await click('Keys');
+      await clickTerminal();
+      await press(TERMINAL);
+      assert.equal(await terminalShown(), false);
+      await press(TERMINAL);
+      assert.equal(await terminalShown(), true);
+      await sees('Keys', 'terminal');
+    });
+
+    it('Ctrl+` goes from an add-on to the terminal, and the add-on stays', async () => {
+      await click('Keys');
+      for (const from of ['header', 'page']) {
+        for (const expanded of [false, true]) {
+          await clickTerminal();
+          await press(RAIL);
+          if (expanded) await press('Alt+Enter');
+          if (from === 'page') await addonPage('keys').click();
+          await sees(expanded ? 'Keys expanded' : 'Keys', from);
+          await press(TERMINAL);
+          await sees('Keys', 'terminal');
+          assert.equal(await terminalShown(), true);
+        }
+      }
+    });
+
+    it('Ctrl+` leaves the terminal after a click from the card into it', async () => {
+      await click('Show');
+      await cardButton('dock').click();
+      await page.frameLocator('#show-card iframe').locator('p').click();
+      await sees('card docked', 'card');
+      await clickTerminal();
+      const typed = board.keysLog().length;
+      await press('q');
+      await waitFor(() => board.keysLog().slice(typed).includes('q'), 'the key in claude');
+      await press(TERMINAL);
+      assert.equal(await terminalShown(), false);
+    });
+
+    it('Ctrl+` goes from the card to the terminal, and the card stays', async () => {
+      const header = page.locator('#show-card .show-head [data-show="expand"]');
+      await click('Show');
+      for (const panel of ['card floating', 'card docked']) {
+        if (panel === 'card docked') await cardButton('dock').click();
+        for (const from of ['header', 'body']) {
+          for (const expanded of [false, true]) {
+            await clickTerminal();
+            await press(RAIL);
+            if (expanded) await press('Alt+Enter');
+            if (from === 'header') await header.focus();
+            await waitFor(() => page.evaluate((body) => isShowCardFocused() === body, from === 'body'), `the focus on the ${from}`);
+            assert.match((await look()).panel, expanded ? /expanded/ : new RegExp(panel));
+            await press(TERMINAL);
+            await sees(panel, 'terminal');
+            assert.equal(await terminalShown(), true);
+          }
+        }
+      }
+      await cardButton('collapse').click();
+      await cardButton('collapse').focus();
+      await press(TERMINAL);
+      await sees('card collapsed', 'terminal');
+      assert.equal(await terminalShown(), true);
+    });
+
+    it('Alt+W closes the panel that has the focus, and goes to claude from the terminal', async () => {
+      await click('Keys');
+      await clickTerminal();
+      const typed = board.keysLog().length;
+      await press('Alt+w');
+      await sees('Keys', 'terminal');
+      await waitFor(() => board.keysLog().slice(typed).includes('\x1bw'), 'Alt+W in claude');
+      await press(RAIL);
+      await press('Alt+w');
+      await sees(null, 'terminal');
+      await click('Keys');
+      await addonPage('keys').click();
+      await press('Alt+w');
+      await sees(null, 'terminal');
+      await click('Show');
+      await page.locator('#show-card .show-head .show-title').click();
+      await press('Alt+w');
+      await sees(null, 'terminal');
+    });
+
+    it('Esc steps back from the panel, and goes to claude from the terminal', async () => {
+      await click('Keys');
+      await clickTerminal();
+      const typed = board.keysLog().length;
+      await press('Escape');
+      await sees('Keys', 'terminal');
+      await waitFor(() => board.keysLog().slice(typed).includes('\x1b'), 'Esc in claude');
+      await press(RAIL);
+      await press('Alt+Enter');
+      await sees('Keys expanded', 'header');
+      await press('Escape');
+      await sees('Keys', 'header');
+      await press('Escape');
+      await sees('Keys', 'terminal');
+      await addonPage('keys').click();
+      await press('Escape');
+      await sees('Keys', 'page');
+      await click('Show');
+      await page.locator('#show-card .show-head .show-title').click();
+      await press('Escape');
+      await sees('card collapsed', 'terminal');
+    });
+
+    it('Alt+Down and Alt+Up step through the items from each place', async () => {
+      await click('Keys');
+      await clickTerminal();
+      await press('Alt+ArrowDown');
+      await sees('Plain', 'header');
+      await press('Alt+ArrowDown');
+      await sees('card floating', 'card');
+      await press('Alt+ArrowUp');
+      await sees('Plain', 'header');
+      await press('Alt+ArrowUp');
+      await sees('Keys', 'header');
+      await addonPage('keys').click();
+      await press('Alt+ArrowDown');
+      await sees('Plain', 'header');
+    });
+
+    it('a page that does not share its keys keeps them', async () => {
+      await click('Plain');
+      await addonPage('plain').click();
+      for (const key of [RAIL, SIDEBAR, 'Alt+w', 'Escape', 'Alt+ArrowDown']) {
+        await press(key);
+        await sees('Plain', 'page');
+      }
+    });
+
+    it('keeps the open item per session over a switch', async () => {
+      await click('Keys');
+      await switchTo(two);
+      await sees(null);
+      await click('Keys');
+      await sees('Keys');
+      await click('Keys');
+      await switchTo(one);
+      await sees('Keys');
+      await click('Show');
+      await cardButton('dock').click();
+      await switchTo(two);
+      await sees(null);
+      await switchTo(one);
+      await sees('card docked');
+    });
+
+    it('keeps the open item over a reload', async () => {
+      for (const [item, panel] of [['Plain', 'Plain'], ['Show', 'card floating']]) {
+        await click(item);
+        await page.reload();
+        await onTerminal();
+        await sees(panel);
+      }
+    });
+
+    it('is on the side away from the sidebar', async () => {
+      await click('Keys');
+      const order = () =>
+        page.evaluate(() => {
+          const left = (s) => document.querySelector(s).getBoundingClientRect().left;
+          return ['.sidebar', '#dock-addon', '#dock-rail'].sort((a, b) => left(a) - left(b));
+        });
+      assert.deepEqual(await order(), ['.sidebar', '#dock-addon', '#dock-rail']);
+      await page.evaluate(() => applyHubSettings({ sidebarSide: 'right' }));
+      await wait(300);
+      assert.deepEqual(await order(), ['#dock-rail', '#dock-addon', '.sidebar']);
+      await clickTerminal();
+      await press(SIDEBAR);
+      await sees('Keys', 'sidebar');
+      await press(SIDEBAR);
+      await sees('Keys', 'terminal');
+    });
+
+    const over = (selector) =>
+      page.evaluate((s) => {
+        const r = document.getElementById('dock-rail').getBoundingClientRect();
+        return !!document.elementFromPoint(r.left + r.width / 2, r.top + 20)?.closest(s);
+      }, selector);
+
+    it('the Session Log covers the rail and leaves the open item', async () => {
+      await click('Keys');
+      await clickTerminal();
+      resizes.length = 0;
+      await press('Control+Shift+l');
+      await waitFor(() => over('#message-panel'), 'the Session Log over the rail');
+      await sees('Keys');
+      await press('Control+Shift+l');
+      await waitFor(() => over('#dock-rail'), 'the rail back');
+      await sees('Keys');
+      assert.deepEqual(resizes, []);
+    });
+
+    it('the task details cover the rail and leave the open item', async () => {
+      await click('Keys');
+      await clickTerminal();
+      await press(TERMINAL);
+      await page.locator('.task-card').first().click();
+      await press(TERMINAL);
+      await waitFor(() => over('#detail-panel'), 'the task details over the rail');
+      await sees('Keys');
+      await page.locator('#close-detail').click();
+      await waitFor(() => over('#dock-rail'), 'the rail back');
+      await sees('Keys');
+    });
+
+    it('does not resize the terminal when the terminal goes and comes back', async () => {
+      for (const item of ['Keys', 'Show']) {
+        await click(item);
+        if (item === 'Show') await cardButton('dock').click();
+        await wait(500);
+        resizes.length = 0;
+        for (let i = 0; i < 2; i++) {
+          await press(TERMINAL);
+          await wait(300);
+          await press(TERMINAL);
+          await wait(500);
+        }
+        assert.deepEqual(resizes, [], item);
+      }
+    });
+  });
+
+  describe(`/clear, ${name}`, () => {
+    it('keeps an add-on of every session open, and drops one of the old session', async () => {
+      const sid = await board.startSession('Cleared');
+      const id = await board.addAddon('global', 'keys?everywhere', 'Everywhere');
+      await board.addAddon(sid, 'plain', 'Plain');
+      await openPage(style, sid, 2);
+      try {
+        await click('Everywhere');
+        await clickTerminal();
+        await page.keyboard.type('/clear');
+        await page.keyboard.press('Enter');
+        const next = await board.clearedTo(sid);
+        await waitFor(() => page.evaluate((x) => currentSessionId === x, next), 'the page to follow');
+        await waitFor(async () => (await page.locator('#dock-rail [data-rail]').count()) === 1, 'the new rail');
+        await sees('Everywhere', 'terminal');
+      } finally {
+        await page.context().close();
+        await board.call('DELETE', `/api/addons/${id}?session=${sid}`);
+      }
+    });
+  });
+
+  describe(`a post, ${name}`, () => {
+    withScenario(style);
+
+    const marked = () => rail('Show').evaluate((b) => b.classList.contains('dot'));
+    const title = () => page.locator('#show-card .show-title').textContent();
+    const pager = () => page.locator('#show-card .show-pos').evaluate((el) => [el.textContent, el.classList.contains('dot')]);
+
+    async function opensOnClick() {
+      assert.equal(await marked(), true);
+      await click('Show');
+      await sees('card floating');
+      assert.equal(await title(), 'third');
+      assert.equal(await marked(), false);
+    }
+
+    for (const docked of [false, true]) {
+      const panel = docked ? 'card docked' : 'card floating';
+      it(`opens the collapsed card on a new card, ${panel}, and keeps the keys in the terminal`, async () => {
+        if (docked) {
+          await click('Show');
+          await cardButton('dock').click();
+          await cardButton('collapse').click();
+        }
+        await clickTerminal();
+        await sees('card collapsed', 'terminal');
+        await post(one, 'third');
+        await sees(panel, 'terminal');
+        assert.equal(await title(), 'third');
+        assert.equal(await marked(), false);
+        await page.keyboard.type('abc', { delay: 60 });
+        await sees(panel, 'terminal');
+      });
+    }
+
+    it('leaves the card collapsed on an update', async () => {
+      await clickTerminal();
+      await post(one, 'first');
+      await sees('card collapsed', 'terminal');
+      assert.equal(await marked(), true);
+      await click('Show');
+      assert.equal(await title(), 'first');
+    });
+
+    it('with the card closed', async () => {
+      await click('Show');
+      await click('Show');
+      await clickTerminal();
+      await post(one, 'third');
+      await sees(null, 'terminal');
+      await opensOnClick();
+    });
+
+    it('with an add-on in the dock', async () => {
+      await click('Keys');
+      await clickTerminal();
+      resizes.length = 0;
+      await post(one, 'third');
+      await sees('Keys', 'terminal');
+      assert.deepEqual(resizes, []);
+      await opensOnClick();
+    });
+
+    it('with another card on screen, which stays', async () => {
+      await click('Show');
+      await clickTerminal();
+      const reading = await title();
+      await post(one, 'third');
+      await sees('card floating', 'terminal');
+      assert.equal(await title(), reading);
+      assert.deepEqual(await pager(), ['2/3', true]);
+      assert.equal(await marked(), true);
+      await cardButton('next').click();
+      assert.equal(await title(), 'third');
+      assert.deepEqual(await pager(), ['3/3', false]);
+      assert.equal(await marked(), false);
+      await post(one, 'first');
+      assert.equal(await title(), 'third');
+      assert.deepEqual(await pager(), ['3/3', true]);
+    });
+
+    it('with the terminal out of view, and after a reload', async () => {
+      await click('Keys');
+      await clickTerminal();
+      await press(TERMINAL);
+      await post(one, 'third');
+      assert.equal(await terminalShown(), false);
+      await page.reload();
+      await onTerminal();
+      await sees('Keys');
+      await opensOnClick();
+    });
+
+    it('with another session on screen', async () => {
+      await click('Show');
+      await click('Show');
+      await switchTo(two);
+      await post(one, 'third');
+      assert.equal(await page.evaluate(() => currentSessionId), two);
+      await sees(null);
+      await switchTo(one);
+      await sees(null);
+      await opensOnClick();
+    });
+
+    it('opens the collapsed card of another session for when the user is back', async () => {
+      await switchTo(two);
+      await post(one, 'third');
+      assert.equal(await page.evaluate(() => currentSessionId), two);
+      await sees(null);
+      await switchTo(one);
+      await sees('card floating');
+      assert.equal(await title(), 'third');
+      assert.equal(await marked(), false);
+    });
+
+    it('while `card show` still opens it', async () => {
+      const id = await post(one, 'third');
+      await click('Keys');
+      await board.call('POST', `/api/terminals/${await terminalOf(one)}/dock`, { item: 'card', action: 'show', id });
+      await sees('card floating');
+      assert.equal(await title(), 'third');
+      assert.equal(await marked(), false);
+    });
+  });
+
+  describe(`a post with no rail, ${name}`, () => {
+    it('opens the first card, then marks the button in the terminal bar', async () => {
+      const sid = await board.startSession('Bare');
+      await openPage(style, sid, 0);
+      try {
+        const count = page.locator('#show-card .show-pos');
+        await post(sid, 'one');
+        assert.equal((await look()).panel, 'card floating');
+        assert.equal(await count.evaluate((el) => el.classList.contains('dot')), false);
+        await cardButton('close').click();
+        const chip = page.locator('#show-reopen');
+        const dot = () => chip.evaluate((el) => el.classList.contains('dot'));
+        assert.equal(await chip.isVisible(), true);
+        await post(sid, 'two');
+        assert.equal((await look()).panel, null);
+        assert.equal(await dot(), true);
+        await chip.click();
+        await wait(200);
+        assert.deepEqual([(await look()).panel, await page.locator('#show-card .show-title').textContent()], ['card floating', 'two']);
+        assert.equal(await dot(), false);
+      } finally {
+        await page.context().close();
+      }
+    });
+  });
+}
