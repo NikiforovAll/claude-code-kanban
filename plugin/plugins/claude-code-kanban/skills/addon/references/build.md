@@ -126,7 +126,7 @@ Call `connect` once and use the result for the settings and the contract.
 
 ## 7. Talk to the session
 
-Skip this when the page only shows things. An add-on talks to a session through a contract: the agent sends data and requests, the user answers on the page, and the board checks both, stores them for each session and delivers the answers. Your server needs no files, no watcher and no route for it. Add a `contract` to the `addon.json`:
+Skip this when the page only shows things. An add-on talks to a session through a contract: the agent sends data and requests, the user answers on the page, and the board checks both, stores them for each session and delivers the answers. Your server needs no files and no watcher for it, and no route unless you use `unsettled`. Add a `contract` to the `addon.json`:
 
 ```json
 "contract": {
@@ -147,6 +147,7 @@ Skip this when the page only shows things. An add-on talks to a session through 
 - `data` is the JSON Schema (draft-07) of what the page shows all the time. Leave it out when there is none.
 - `inputs` are the kinds of request the agent can send, each with its own schema. Its `actions` are what the user can answer with. Leave `inputs` out when the agent asks nothing.
 - `actions` are what the page can send. One that an input lists always answers a request, and one that no input lists never does. An action with no `schema` takes no data.
+- `unsettled` is optional: a path on your server, such as `/unsettled`, that says how many items wait for the user (only for an add-on with `run`). The board shows the number on the add-on's tab and a mark on its rail icon. After each change of the record, the board sends `POST` with JSON `{sessionId, record}` there, and the server answers `{"count": 2}`. Count from that record only, with the same rule as the page, and answer fast. 0 shows nothing. Send no titles or other text.
 - At most 20 inputs and 20 actions, each with a `description` of at most 200 characters.
 - Not allowed in a schema: `pattern`, `patternProperties`, `format`, and a `$ref` that does not start with `#`. The contract holds at most 8 KB. After a change, run `addon add --manifest` again.
 

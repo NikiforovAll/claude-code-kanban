@@ -18,7 +18,7 @@ The header shows the title of the card on screen, the topic that Claude gave it,
 |---|---|
 | <kbd>‹</kbd> <kbd>›</kbd> and the count | Go to the previous or next post. |
 | Pane | Add the card's file as a pane of the session, next to Board. While the terminal covers the board, a toast says "Card added as a pane", with an Open button. |
-| Dock | Put the card in a side panel. The terminal gets narrower, so long lines are easier to read and you see both at once. In the **Tab** style the panel stays when you go to the board or a pane. Drag the panel's left edge to change its width; double-click the edge to reset it. Collapse or close gives the full width back. Each terminal keeps its own choice. Off by default. |
+| Dock | Put the card in the panel beside the rail, where the add-ons open. The terminal gets narrower, so long lines are easier to read and you see both at once. In the **Tab** style the panel stays when you go to the board or a pane. Drag the edge between the panel and the page to change its width; double-click the edge to reset it. Collapse or close gives the full width back. Each terminal keeps its own choice. Off by default. |
 | Collapse | Show only the header. Click it again to open the card. |
 | Expand | Fill the terminal with the card. The card stops above the prompt, so you can still type to Claude. Not shown while the card is docked. |
 | Remove | Delete the post on screen, after a confirm. <kbd>Shift</kbd>+click removes every post of the session. |
@@ -34,7 +34,7 @@ Drag the card's edge to resize it. The text grows with the card's width.
 
 ## When Claude posts a card
 
-A new card opens when the card is collapsed to its header, or when it is the first card of the session. It opens where the card was, floating or docked, and your cursor stays where it is. A post never takes the place of an add-on or of the card you read.
+A new card opens when the card is collapsed to its header, or when it is the first card of the session. It opens where the card was, floating or docked, and your cursor stays where it is. When the terminal is not on screen, the card waits: you see only the dot on its icon until you go to the terminal. A post never takes the place of an add-on or of the card you read.
 
 - **You read a card:** it stays. The tick of the other card and the count get the accent color.
 - **The card is collapsed:** a new card opens. A card that Claude only changed gets a mark, and the card stays collapsed.
@@ -81,13 +81,13 @@ The rail is at the outer edge of the page, with one icon for the card and one fo
 
 Click an icon to put it in the dock. Click the icon on screen to hide the dock and give the page its width back. In the **Tab** style the dock takes turns with the session log and the task details: when you open one, the other closes. On a narrow window the dock lies over the page.
 
-A card that is not docked shows only over the terminal. Click its icon on another tab to dock it.
+The card's icon opens the card in the way you used it last, floating or docked. In the **Tab** style you can also open a floating card on the board or a pane: it is at the top right of the page and stays when you change the tab, until you close it. A floating card that you opened over the terminal stays with the terminal.
 
- Drag an add-on icon up or down to reorder the rail for this session; the card icon stays first. <kbd>Alt+↑</kbd> and <kbd>Alt+↓</kbd> move to the previous or next icon while the terminal or the card has focus, and focus goes to the card or the add-on's header, so <kbd>Alt+Enter</kbd> expands it next. A dot on the card's icon means that a card is new or changed. See [When Claude posts a card](#when-claude-posts-a-card).
+ Drag an add-on icon up or down to reorder the rail for this session; the card icon stays first. <kbd>Alt+↑</kbd> and <kbd>Alt+↓</kbd> move to the previous or next icon while the terminal or the card has focus, and focus goes to the card or the add-on's header, so <kbd>Alt+Enter</kbd> expands it next. A dot on the card's icon means that a card is new or changed. A short line below an add-on's icon means that items in it wait for you: hold the pointer on the icon to see how many. On a tab, the number is after the name, such as **Judgment Calls (2)**. Only an add-on that counts its items shows this. See [When Claude posts a card](#when-claude-posts-a-card).
 
 Ask Claude to open or close an add-on, and it runs [`addon show`](/claude-code-kanban/reference/cli/#addon-show) or `addon hide`.
 
-Right-click an add-on's icon, or its tab, for its menu. With the focus on the icon or in the dock, press <kbd>Shift+F10</kbd> or the <kbd>Menu</kbd> key. The menu says where the add-on is installed, and has **Settings…** (only for an add-on with settings), **Copy URL**, **Open in new tab**, **Reload**, **Zoom** (only for a tab), **Move to a tab** or **Move to the rail**, and **Remove from…**.
+Right-click an add-on's icon, or its tab, for its menu. With the focus on the icon, in the dock or in the add-on's tab, press <kbd>Shift+F10</kbd> or the <kbd>Menu</kbd> key. The menu says where the add-on is installed, and has **Settings…** (only for an add-on with settings), **Copy URL**, **Open in new tab**, **Reload**, **Move to a tab** or **Move to the rail**, **Remove from…**, and **Zoom** (only for a tab).
 
 **Settings…** opens a window with each setting and its value for this session, for this project and for every session, then the default. The value in use is marked. **Set** or **Change** opens a field, <kbd>Enter</kbd> saves it, and **Clear** takes the value away, so the next one in the list is in use. <kbd>Esc</kbd> saves the open field and closes the window. If the value is not valid, the window stays open and says why, and a second <kbd>Esc</kbd> closes it without the value.
 

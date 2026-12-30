@@ -12501,6 +12501,8 @@ function setupEventSource() {
         refreshRelays((relay) => relay.sid === data.sessionId && relay.id === data.addonId);
       }
 
+      if (data.type === 'addon:unsettled') takeUnsettled(data);
+
       if (data.type === 'addon:restarted') {
         const ids = Array.isArray(data.ids) ? data.ids : [data.id];
         const open = ids.filter((id) => dockFrames.has(id));
@@ -17287,8 +17289,8 @@ function renderPaneTabs(sid) {
       return tab(
         id,
         '',
-        `<span class="kind addon-glyph">${addonIconHtml(p)}</span><span class="pane-title">${escapeHtml(p.title)}</span>`,
-        p.loading ? p.title : `${p.title} · add-on, ${addonScopeText(p)}`,
+        `<span class="kind addon-glyph">${addonIconHtml(p)}</span><span class="pane-title">${escapeHtml(p.title)}</span>${p.unsettled ? `<span class="pin-meta">(${p.unsettled})</span>` : ''}`,
+        p.loading ? p.title : `${p.title}${unsettledText(p)} · add-on, ${addonScopeText(p)}`,
       );
     }
     const frame = !paneFrameable(p) ? 'blocked' : paneFrames.has(`${sid}/${p.id}`) ? 'loaded' : '';
@@ -19342,7 +19344,6 @@ function toggleShowFocus() {
     focusDockItem(pick);
     return;
   }
-  if (onScreen && onScreen !== RAIL_CARD) showState.docked = true;
   if (onScreen !== RAIL_CARD || showState.collapsed) {
     openCardHere();
     renderShow();
@@ -19715,13 +19716,13 @@ function sendBridgeClaimsAll(frames, base) {
 }
 
 // A hub app in a URL pane runs the SDK, which hands back these keys (hub protocol §5.2). Only keys with
-// Ctrl, Alt or Meta, so the page keeps Escape, brackets and its own letter keys, plus the plain keys
-// its hub:hostReady named.
+// Ctrl, Alt or Meta and the menu key, so the page keeps Escape, brackets and its own letter keys, plus the
+// plain keys its hub:hostReady named.
 function sendHostKeys(frames, bridged) {
   const modified = (k) => k.ctrlKey || k.altKey || k.metaKey;
   for (const f of frames) {
     const plain = f.hostPlainKeys || [];
-    const keys = bridged.keys.filter((k) => modified(k) || plain.includes(k.key));
+    const keys = bridged.keys.filter((k) => modified(k) || isMenuKey(k) || plain.includes(k.key));
     const sig = JSON.stringify(keys);
     const origin = URL.parse(f.src)?.origin;
     if (!origin || origin === 'null' || f.hostKeysSig === sig) continue;
@@ -21275,6 +21276,7 @@ const showState = {
   expanded: false,
   collapsed: false,
   docked: false,
+  away: false,
   held: false,
   loading: false,
   opening: null,
@@ -21345,9 +21347,10 @@ function railOwner() {
 
 const railWanted = () => wantsTerminal() || (hasTerminalTab() && !!paneSessionId());
 
-// A floating card is over the terminal, so away from it only a docked card shows. `held`: a new post opened the card
-// while the user was on another tab, so it waits for the terminal.
-const cardPlaced = () => wantsTerminal() || (showState.docked && !showState.collapsed && !showState.held);
+// Without the terminal on screen, the card shows when it is docked, or when the user opened it on such a tab (`away`).
+// `held`: a new post opened the card while the user was on another tab, so it waits for the terminal.
+const cardPlaced = () =>
+  wantsTerminal() || ((showState.docked || showState.away) && !showState.collapsed && !showState.held);
 
 // In Tab style the rail's panel and a side panel of the window take turns in one place.
 const railPanelBeside = () => hasTerminalTab() && railBox.classList.contains('show-docked');
@@ -21491,8 +21494,8 @@ function forgetEndedTerminals() {
 
 // `post` is the id of the selected card; a view without one keeps the saved id, so an empty list
 // while a terminal's posts load does not forget it.
-function setShowView(tid, { collapsed, expanded, docked, marked }, post) {
-  saveRail(tid, { collapsed, expanded, docked, marked, ...(post && { post }) });
+function setShowView(tid, { collapsed, expanded, docked, away, marked }, post) {
+  saveRail(tid, { collapsed, expanded, docked, away, marked, ...(post && { post }) });
 }
 
 function saveShowView() {
@@ -21518,8 +21521,11 @@ function syncShowCard() {
   const tab = pty && hasTerminalTab() && paneLayouts.has(pty) ? activeTabId(pty) : null;
   const drawn = [pty, tid, onTerminal, runningTerminals.has(pty), hasTerminalTab(), !!shownPaneSplit()].join();
   // An expanded item would hide the tab that comes on screen.
-  const covers = dockExpanded && pty === showState.pty && tab && railTab && tab !== railTab;
-  if (covers) saveDockExpanded(false);
+  const newTab = pty === showState.pty && tab && railTab && tab !== railTab;
+  const cardFills = showState.expanded && showState.away && !showState.docked && cardChosen();
+  const covers = newTab && (dockExpanded || cardFills);
+  if (covers && cardFills) showState.expanded = false;
+  if (covers && dockExpanded) saveDockExpanded(false);
   railTab = tab;
   if (drawn === railDrawn && !covers) return;
   railDrawn = drawn;
@@ -21735,13 +21741,15 @@ function drawShowCard({ flash = false } = {}) {
   if (!showHostObserver) {
     showHostObserver = new ResizeObserver(() => layoutShow());
     showHostObserver.observe(document.getElementById('terminal-host'));
+    showHostObserver.observe(paneSplitBox);
     showHostObserver.observe(card.querySelector('.show-review'));
   }
 }
 
-// Docked, the card is beside the page of the session, else over the terminal. moveBefore keeps its frame loaded.
+// Docked, the card is beside the page of the session, else over the terminal, or over the page without one. moveBefore
+// keeps its frame loaded.
 function placeShowCard(card, docked) {
-  const next = document.getElementById(docked ? 'dock-addon' : 'ask-modal');
+  const next = document.getElementById(docked ? 'dock-addon' : wantsTerminal() ? 'ask-modal' : 'terminal-pane');
   const home = next.parentNode;
   if (card.parentNode === home) return;
   if (home.moveBefore) home.moveBefore(card, next);
@@ -22090,6 +22098,8 @@ const addonScope = ({ global, project }) => (global ? 'global' : project ? 'proj
 const addonScopeText = (item) =>
   item.project ? `every session of the project ${item.project}` : ADDON_SCOPES[addonScope(item)].toLowerCase();
 const addonsLoaded = (sid) => addonLists.has(sid) && !addonRequests.has(sid);
+const unsettledText = ({ unsettled }) =>
+  unsettled ? ` · ${unsettled} ${unsettled === 1 ? 'waits' : 'wait'} for you` : '';
 const addonGlyph = (p) => p.icon || [...p.title][0]?.toUpperCase() || '?';
 
 // A mask takes the color of the text, and a script or a link in the file cannot run.
@@ -22119,6 +22129,7 @@ function addonItems(sid, place) {
     place: a.place,
     run: !!a.run,
     hasSettings: !!a.settings?.length,
+    unsettled: list.unsettled?.[a.id] || 0,
   }));
 }
 
@@ -22206,6 +22217,17 @@ function applyAddons(sid, list) {
   if (sid === paneSessionId()) syncTerminal();
 }
 
+// Also for a session off screen: its list stays for the next time it shows.
+function takeUnsettled({ sessionId: sid, addonId, count }) {
+  // The answer on its way can be from before this number.
+  if (addonRequests.has(sid)) fetchAddons(sid);
+  const list = addonLists.get(sid);
+  if (!list || (list.unsettled?.[addonId] ?? 0) === count) return;
+  addonLists.set(sid, { ...list, unsettled: { ...list.unsettled, [addonId]: count } });
+  if (sid === dockSid) renderDockRail();
+  if (sid === paneSessionId()) renderPaneTabs(sid);
+}
+
 // A new session's project is known from its terminal, which starts after the first list came.
 function refetchUnknownProjects(ids) {
   for (const sid of addonsOnScreen()) {
@@ -22244,8 +22266,8 @@ function dockOnScreen(items = dockItems()) {
   return id === RAIL_CARD && !cardPlaced() ? null : id;
 }
 
-function dockRailButton(id, label, title, on, dot) {
-  return `<button type="button" class="dock-rail-btn${on ? ' on' : ''}${dot ? ' dot' : ''}" data-rail="${escapeHtml(id)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}" aria-pressed="${on ? 'true' : 'false'}">${label}</button>`;
+function dockRailButton(id, label, title, on, mark) {
+  return `<button type="button" class="dock-rail-btn${on ? ' on' : ''}${mark ? ` ${escapeHtml(mark)}` : ''}" data-rail="${escapeHtml(id)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}" aria-pressed="${on ? 'true' : 'false'}">${label}</button>`;
 }
 
 // The hub installs add-ons, so without it, or with a hub that has no picker, there is no button.
@@ -22295,16 +22317,25 @@ function renderDockRail() {
   let html = '';
   if (on) {
     if (card.count) {
-      html += dockRailButton(RAIL_CARD, showIcon('card'), `Show · ${card.count}`, onScreen === RAIL_CARD, card.marked);
+      html += dockRailButton(
+        RAIL_CARD,
+        showIcon('card'),
+        `Show · ${card.count}`,
+        onScreen === RAIL_CARD,
+        card.marked && 'dot',
+      );
     }
     for (const p of addons) {
-      html += dockRailButton(p.id, addonIconHtml(p), p.title, p === active, false);
+      html += dockRailButton(p.id, addonIconHtml(p), p.title + unsettledText(p), p === active, p.unsettled && 'waits');
     }
     html += dockRailAdd();
   }
-  if (html !== dockRailHtml) {
+  // The end of a drag draws it again.
+  if (html !== dockRailHtml && !rail.querySelector('.dragging')) {
     dockRailHtml = html;
+    const focused = rail.contains(document.activeElement) && document.activeElement.dataset.rail;
     rail.innerHTML = html;
+    if (focused) railButton(focused)?.focus();
   }
   const claimed = railIds(addons).length > 1;
   if (claimed !== dockRailClaimed) {
@@ -22536,14 +22567,15 @@ function focusDockFrame(frame) {
 }
 
 function openShowCard(tid = railOwner(), view = showState) {
+  if (view.collapsed || railOf(tid).open !== RAIL_CARD) view.away = false;
   saveRail(tid, { open: RAIL_CARD });
   view.collapsed = false;
   view.held = false;
 }
 
 function openCardHere() {
-  if (!wantsTerminal()) showState.docked = true;
   openShowCard();
+  showState.away = !wantsTerminal();
 }
 
 // `card show|hide` and `addon show|hide`. The rail and the card's buttons toggle; this sets, for a
@@ -22778,9 +22810,9 @@ function openAddonMenu(x, y, item, sid) {
       row('copy', 'Copy URL') +
       row('open', 'Open in new tab') +
       row('reload', 'Reload') +
-      (item.place === 'rail' ? '' : addonZoomHtml(item)) +
       row('move', item.place === 'rail' ? 'Move to a tab' : 'Move to the rail') +
-      row('remove', `Remove from ${ADDON_SCOPES[scope].toLowerCase()}`, 'danger'),
+      row('remove', `Remove from ${ADDON_SCOPES[scope].toLowerCase()}`, 'danger') +
+      (item.place === 'rail' ? '' : addonZoomHtml(item)),
     (act, arg) => {
       const now = addonItems(sid).find((a) => a.id === item.id);
       if (now) ADDON_ACTIONS[act](now, sid, arg);
@@ -23262,6 +23294,7 @@ function showCommand(cmd) {
   else if (cmd === 'dock') {
     showState.docked = !showState.docked;
     showState.collapsed = false;
+    showState.away = !wantsTerminal();
   } else if (cmd === 'expand') {
     showState.collapsed = false;
     if (showState.docked) return setDockExpanded(!dockExpanded);
@@ -23340,8 +23373,8 @@ function initShowCard() {
       grip.removeEventListener('pointerup', up);
       grip.removeEventListener('pointercancel', up);
       document.body.classList.remove('show-resizing');
-      const host = document.getElementById('terminal-host');
-      if (showSize) showSize = showClampSize(showSize, host.clientWidth, host.clientHeight);
+      const { clientWidth, clientHeight } = card.parentNode;
+      if (showSize) showSize = showClampSize(showSize, clientWidth, clientHeight);
       store.writeJson(SHOW_SIZE_KEY, showSize);
       layoutShow();
     };

@@ -4376,6 +4376,8 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
   --dock-panel-w: 0px;
   --rail-start: 0px;
   --rail-end: var(--dock-rail-w);
+  /* The sidebar's shadow, toward the page. */
+  --panel-shadow: -1px 0 12px rgba(0, 0, 0, 0.04);
   --dock-start: var(--rail-start);
   --dock-end: calc(var(--dock-panel-w) + var(--rail-end));
 }
@@ -4485,6 +4487,17 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
   background: var(--accent);
 }
 
+.dock-rail-btn.waits::after {
+  content: '';
+  position: absolute;
+  bottom: 1px;
+  left: 7px;
+  width: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--text-secondary);
+}
+
 .dock-addon {
   position: absolute;
   z-index: 2;
@@ -4493,6 +4506,7 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
   flex-direction: column;
   border: solid var(--border);
   border-width: 0 0 1px 1px;
+  box-shadow: var(--panel-shadow);
   background: var(--bg-surface);
   color: var(--text-secondary);
   font-family: var(--font-mono);
@@ -4540,6 +4554,12 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
   position: relative;
   flex: 1;
   min-height: 0;
+}
+
+/* Chrome aligns a frame to whole pixels of the screen, so at a scale such as 125% it covers a part of a border beside it. */
+.dock-addon-body,
+.show-card.docked .show-body {
+  margin-inline: 1px;
 }
 
 .dock-addon-frame {
@@ -4614,6 +4634,15 @@ body.light .show-card {
   max-height: none;
 }
 
+/* Over a page without the terminal: above a split's divider, and with no prompt to keep clear. */
+.pane-split > .show-card {
+  z-index: 4;
+}
+
+.pane-split > .show-card.expanded {
+  bottom: var(--show-inset);
+}
+
 /* Off the bottom edge: the Windows 11 window frame covers the last pixel row, which hides the
    bottom border there. */
 .dock-addon,
@@ -4632,7 +4661,11 @@ body.light .show-card {
   max-height: none;
   border-width: 0 0 1px 1px;
   border-radius: 0;
-  box-shadow: none;
+}
+
+.show-card.docked,
+body.light .show-card.docked {
+  box-shadow: var(--panel-shadow);
 }
 
 .show-card.collapsed {
@@ -5081,8 +5114,9 @@ body.show-resizing iframe {
 .sidebar-right .rail-box {
   --rail-start: var(--dock-rail-w);
   --rail-end: 0px;
+  --panel-shadow: 1px 0 12px rgba(0, 0, 0, 0.04);
 }
-.sidebar-right .rail-box.addon-docked {
+.sidebar-right .rail-box.show-docked {
   --dock-start: calc(var(--dock-panel-w) + var(--rail-start));
   --dock-end: var(--rail-end);
 }
@@ -5092,15 +5126,15 @@ body.show-resizing iframe {
   border-left: 0;
   border-right: 1px solid var(--border);
 }
-.sidebar-right .dock-addon {
+.sidebar-right :is(.dock-addon, .show-card.docked) {
   right: auto;
   left: var(--rail-start);
   border-width: 0 1px 1px 0;
 }
-.sidebar-right .dock-addon.expanded {
+.sidebar-right :is(.dock-addon, .show-card.docked).expanded {
   right: 0;
 }
-.sidebar-right .dock-addon .show-dock-edge {
+.sidebar-right :is(.dock-addon, .show-card.docked) .show-dock-edge {
   left: auto;
   right: 0;
 }

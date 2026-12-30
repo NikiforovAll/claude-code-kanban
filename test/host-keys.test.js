@@ -21,7 +21,7 @@ function claimsOf({ plainKeys } = {}) {
     ${list('PANE_CLAIMS')}
     ${list('DOCK_CLAIMS')}
     ${list('REVIEW_SEND_CLAIMS')}
-    ${['bridgeClaims', 'comboClaims', 'sendHostKeys', 'pushTerminalClaims'].map(fn).join('\n')}
+    ${['bridgeClaims', 'comboClaims', 'isMenuKey', 'sendHostKeys', 'pushTerminalClaims'].map(fn).join('\n')}
     pushTerminalClaims();`,
     {
       URL,
@@ -59,6 +59,14 @@ describe('keys an add-on page hands back', () => {
     const isSend = (k) => k.ctrlKey && k.key === 'Enter';
     assert.ok(!tab.some(isSend));
     assert.ok(!rail.some(isSend));
+  });
+
+  it('include the menu key, so the menu of the tab opens from the page', () => {
+    const { tab, rail } = claimsOf();
+    for (const keys of [tab, rail]) {
+      assert.ok(keys.some((k) => k.key === 'F10' && k.shiftKey));
+      assert.ok(keys.some((k) => k.key === 'ContextMenu'));
+    }
   });
 
   it('include a plain key only when the page names it', () => {

@@ -137,7 +137,7 @@ for (const [name, style] of Object.entries(STYLES)) {
         const tab = document.querySelector(`[role="tab"][data-pane="${id}"]`) || document.querySelector(`[data-pane="${id}"]`);
         tab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 80 }));
       }, ids.settings);
-      assert.deepEqual(await menu(), [...items, '−', '100%', '+', 'Move to the rail', 'Remove from this session']);
+      assert.deepEqual(await menu(), [...items, 'Move to the rail', 'Remove from this session', '−', '100%', '+']);
       const zoom = () => page.evaluate(() => document.querySelector('.pane-menu-zoom [data-arg="0"]')?.textContent);
       await page.locator('.pane-menu-zoom [aria-label="Larger"]').click();
       await page.locator('.pane-menu-zoom [aria-label="Larger"]').click();
@@ -148,7 +148,7 @@ for (const [name, style] of Object.entries(STYLES)) {
       await waitFor(async () => (await saved()).place !== 'pane', 'the move back');
     });
 
-    it('zooms a tab with the keys, and leaves its corner to the page', { skip: style !== STYLES['Tab style'] }, async () => {
+    it('zooms a tab and opens its menu with the keys, and leaves its corner to the page', { skip: style !== STYLES['Tab style'] }, async () => {
       const id = await board.addAddon(sid, 'keys', 'Keys');
       await board.call('PUT', `/api/addons/${id}/place`, { session: sid, place: 'pane' });
       await page.locator(`[role="tab"][data-pane="${id}"]`).click();
@@ -160,6 +160,19 @@ for (const [name, style] of Object.entries(STYLES)) {
       await zoomIs('1.1');
       await press('Control+0');
       await zoomIs('1');
+      for (const key of ['Shift+F10', 'ContextMenu']) {
+        await press(key);
+        await waitFor(async () => (await menu())?.includes('Move to the rail'), `the menu with ${key}`, 3000);
+        await press('Escape');
+        assert.equal(await menu(), null);
+        await waitFor(() => frame.evaluate((el) => document.activeElement === el), 'the focus back in the page', 3000);
+      }
+      await board.call('PUT', `/api/addons/${id}/place`, { session: sid, place: 'rail' });
+      await page.locator('#dock-rail [data-rail][title^="Keys"]').click();
+      await page.locator('#dock-addon .dock-addon-frame').contentFrame().locator('h1').click();
+      await press('Shift+F10');
+      await waitFor(async () => (await menu())?.includes('Move to a tab'), 'the menu in the panel', 3000);
+      await press('Escape');
     });
 
     it('opens the menu with a right-click, and Show has none', async () => {

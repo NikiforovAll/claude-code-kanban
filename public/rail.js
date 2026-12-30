@@ -1,10 +1,11 @@
 // What the rail and its panel hold, apart from the page. Each owner (a terminal, or a session that has none) has one record:
-// `{open, last, collapsed, expanded, docked, post, marked}`. `open` is the item in the panel, RAIL_CARD, the id of an
+// `{open, last, collapsed, expanded, docked, away, post, marked}`. `open` is the item in the panel, RAIL_CARD, the id of an
 // add-on or null, and `last` the item last on screen. The rest is the show card's view: its flags, the id of the
-// selected post, and the posts not seen yet as {id: 'new' | 'updated'}.
+// selected post, and the posts not seen yet as {id: 'new' | 'updated'}. `away`: the user opened the card on a tab without the
+// terminal, so while it floats it shows on these tabs too.
 
 const RAIL_CARD = 'show';
-const CARD_FLAGS = ['collapsed', 'expanded', 'docked'];
+const CARD_FLAGS = ['collapsed', 'expanded', 'docked', 'away'];
 const SESSION_OWNER = 's:';
 const SESSION_RAILS_MAX = 100;
 

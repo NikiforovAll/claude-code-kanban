@@ -71,6 +71,7 @@ async function board({ view, posts = ['p1', 'p2'], terminals = { s1: 't1', s2: '
     paneSessionId: () => ctx.currentSessionId,
     shownPaneSplit: () => null,
     placeShowCard() {},
+    paneSplitBox: null,
     closeSidePanels: () => false,
     dockItems: () => ctx.addons,
     getJson: async (url) => structuredClone(server[/terminals\/(\w+)\//.exec(url)[1]]),
@@ -441,10 +442,32 @@ describe('the rail on a tab without the terminal, Tab style', () => {
     assert.deepEqual([b.ctx.dockOnScreen(), b.bodies], ['show', ['p1']]);
   });
 
-  it('docks the card on a click on the rail', async () => {
+  it('opens the card on a click on the rail in the way last used', async () => {
+    for (const docked of [false, true]) {
+      const b = await away({ view: { ...OPEN, open: null, docked } });
+      b.ctx.dockRailCommand('show');
+      assert.deepEqual([b.ctx.dockOnScreen(), b.flags()], ['show', { ...NOTHING, docked }]);
+      await go(b, true);
+      await go(b, false);
+      assert.equal(b.ctx.dockOnScreen(), 'show');
+    }
+  });
+
+  it('keeps a card opened over the terminal, by a click or a post, off the other tabs', async () => {
     const b = await away({ view: OPEN });
     b.ctx.dockRailCommand('show');
-    assert.deepEqual([b.ctx.dockOnScreen(), b.flags()], ['show', { ...NOTHING, docked: true }]);
+    b.ctx.dockRailCommand('show');
+    await go(b, true);
+    b.ctx.dockRailCommand('show');
+    await go(b, false);
+    assert.equal(b.ctx.dockOnScreen(), null);
+    const c = await away({ view: { ...OPEN, collapsed: true, away: true } });
+    await c.post('p3');
+    assert.equal(c.ctx.dockOnScreen(), null);
+    await go(c, true);
+    assert.equal(c.ctx.dockOnScreen(), 'show');
+    await go(c, false);
+    assert.equal(c.ctx.dockOnScreen(), null);
   });
 
   it('opens a collapsed docked card on a new post only when the terminal shows', async () => {
