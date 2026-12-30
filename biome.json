@@ -74,6 +74,8 @@
           "PANE_GROUP_COLORS",
           "PANE_GROUP_NAME_MAX",
           "isAddonId",
+          "comesBack",
+          "canClose",
           "isFixedTab",
           "joinsNoGroup",
           "defaultTabs",

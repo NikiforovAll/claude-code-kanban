@@ -39,18 +39,18 @@ describe('terminal style config', () => {
   });
 });
 
-const CONSTS = ['pairOf', 'partnerIn', 'paneTabIds', 'getPanePairs', 'getPaneGroups', 'withClosed', 'addonsOf', 'allAddons', 'addonsLoaded', 'paneViewKey', 'lastSeenTab', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems', 'unsplitTab', 'inSplit', 'terminalModeOn', 'TAB_HISTORY_CAP'];
-const FNS = ['tabList', 'tabRow', 'tabPanes', 'withRowChange', 'changeTabRow', 'holdTab', 'leaveGoneTab', 'applyPaneLayout', 'applyAddons', 'addonItems', 'fillAddonUrl', 'closeFocusedPane', 'closePane', 'focusedPaneId', 'activePane', 'paneById', 'paneLayout', 'setGroupClosed', 'openGroupOf', 'openGrownGroups', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'noteTab', 'leaveTerminalSplit', 'showTerminalSplit', 'setTerminalTab', 'noteRunningTerminals', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'selectBeside', 'leaveTab', 'handlePaneShowEvent', 'handleTerminalShowEvent', 'offerTab', 'revealPane', 'togglePaneGroup', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'paneDropAction', 'wantsTerminal', 'wantsTerminalFor', 'setTerminalMode'];
+const CONSTS = ['pairOf', 'splitFills', 'partnerIn', 'paneTabIds', 'getPanePairs', 'getPaneGroups', 'withClosed', 'addonsOf', 'allAddons', 'addonsLoaded', 'paneViewKey', 'lastSeenTab', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems', 'unsplitTab', 'inSplit', 'terminalModeOn', 'TAB_HISTORY_CAP'];
+const FNS = ['tabList', 'savedTabRow', 'openClosedTab', 'canCloseTab', 'takeTabOff', 'closeTab', 'setClosedNews', 'noteClosedNews', 'closedTabItems', 'tabRow', 'tabPanes', 'withRowChange', 'changeTabRow', 'holdTab', 'leaveGoneTab', 'applyPaneLayout', 'applyAddons', 'addonItems', 'fillAddonUrl', 'closeFocusedPane', 'closePane', 'focusedPaneId', 'activePane', 'paneById', 'paneLayout', 'setGroupClosed', 'openGroupOf', 'openGrownGroups', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'noteTab', 'leaveTerminalSplit', 'showTerminalSplit', 'setTerminalTab', 'noteRunningTerminals', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'selectBeside', 'leaveTab', 'handlePaneShowEvent', 'handleTerminalShowEvent', 'offerTab', 'revealPane', 'togglePaneGroup', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'paneDropAction', 'wantsTerminal', 'wantsTerminalFor', 'setTerminalMode'];
 
 // A page with one session, 's', and a stand-in for the server, which keeps the row in `served`. `mode` is whether the
 // terminal is on screen, and `f: 'r'` in a split says that its right side was selected last.
-function board({ tab = true, panes = ['p1', 'p2'], order = [], running = true, available = true, mode = false, active, pairs = [], groups = [], closed = [], forwards = false, addons, loadedPanes = true } = {}) {
+function board({ tab = true, panes = ['p1', 'p2'], order = [], running = true, available = true, mode = false, active, pairs = [], groups = [], closed = [], closedTabs = [], forwards = false, addons, loadedPanes = true } = {}) {
   const plain = (v) => JSON.parse(JSON.stringify(v ?? null));
   const log = [];
   const classes = new Set(tab ? ['terminal-tab'] : []);
   const list = (ids) => ids.map((id) => ({ id }));
-  const row = { order, groups: groups.map((g) => ({ name: g.id, color: 'blue', ...g })), splits: pairs.map(({ l, r }) => ({ l, r })) };
-  const served = { rev: 1, panes: list(panes), ...((order.length || groups.length || pairs.length) && { row }) };
+  const row = { order, groups: groups.map((g) => ({ name: g.id, color: 'blue', ...g })), splits: pairs.map(({ l, r }) => ({ l, r })), closed: closedTabs };
+  const served = { rev: 1, panes: list(panes), ...((order.length || groups.length || pairs.length || closedTabs.length) && { row }) };
   const seen = [...(active ? [active] : []), ...pairs.filter((p) => p.f === 'r').map((p) => p.r)];
   const kept = {};
   const area = { readJson: (k) => kept[k] ?? null, writeJson: (k, v) => { kept[k] = v; } };
@@ -68,7 +68,7 @@ function board({ tab = true, panes = ['p1', 'p2'], order = [], running = true, a
     paneLayouts: new Map(loadedPanes ? [['s', structuredClone(served)]] : []),
     addonLists: new Map(addons === null ? [] : [['s', { global: [], session: [], ...addons }]]), addonRequests: new Map(), lastGlobalAddons: [], ADDON_VIEW: 'addon',
     addonValues: (sid) => ({ sessionId: sid }), dockSid: null, previewSessionId: null, _planSessionId: null,
-    refreshSettings() {}, redrawAddonSettings() {}, unmountPane: (_sid, id) => log.push(`unmount ${id}`), showToast: (text) => log.push(text), syncMsgDetailPaneBtn() {},
+    refreshSettings() {}, redrawAddonSettings() {}, unmountPane: (_sid, id) => log.push(`unmount ${id}`), showToast: (text, _type, action) => { log.push(text); ctx.toast = action; }, closedNews: {}, CLOSED_NEWS_KEY: '', renderPaneTabs: () => log.push('draw tabs'), syncMsgDetailPaneBtn() {},
     paneSessionId: () => 's', apiPath: String.raw, fetchAddons: () => log.push('fetch add-ons'),
     paneRequest: async (method, _path, body) => {
       log.push(method === 'DELETE' ? 'DELETE' : body.kind);
@@ -151,13 +151,53 @@ describe('add-on tabs', () => {
     assert.deepEqual(board({ order: ['terminal', 'p1', 'board', 'p2'], addons: { session: [addon('a2')] } }).items(), ['terminal', 'p1', 'board', 'a2', 'p2']);
   });
 
-  it('close with no key', () => {
-    const b = board({ active: 'a2', addons: { session: [addon('a2')] } });
+  it('close with Alt+W to the tab before, and Undo brings the tab and its split back', async () => {
+    const b = board({ active: 'a2', pairs: [{ l: 'a2', r: 'p1' }], addons: { session: [addon('a2')] } });
     assert.equal(b.closeFocusedPane(), true);
-    assert.deepEqual(b.log, ['Ta2 is an add-on. Remove it from its tab menu.']);
-    b.setActiveTab('s', 'p1');
-    b.closeFocusedPane();
-    assert.deepEqual(b.log.slice(1), ['DELETE', 'unmount p1', 'focus pane', 'focus pane']);
+    assert.deepEqual([b.now(), b.items()], [{ tab: 'p1', shown: ['p1'] }, ['terminal', 'board', 'p1', 'p2']]);
+    await settled();
+    assert.deepEqual(b.log, ['unmount a2', 'focus pane', 'Ta2 closed', 'focus pane', 'close', 'unmount a2']);
+    assert.deepEqual(b.served.row.closed, ['a2']);
+    b.toast.onClick();
+    await settled();
+    assert.deepEqual([b.now(), b.served.row.closed], [{ tab: 'a2', shown: ['a2', 'p1'] }, []]);
+  });
+
+  it('that are closed come back when they are selected, and the board fills in while no other tab shows', async () => {
+    const b = board({ panes: [], running: false, closedTabs: ['board'], active: 'a2', addons: { session: [addon('a2')] } });
+    assert.deepEqual(b.items(), ['terminal', 'a2']);
+    b.closePane('a2');
+    await settled();
+    assert.deepEqual([b.items(), b.now().tab, b.served.row.closed], [['terminal', 'board'], 'board', ['board', 'a2']]);
+    b.selectTab('a2');
+    await settled();
+    assert.deepEqual([b.items(), b.now().tab], [['terminal', 'a2'], 'a2']);
+    b.selectTab('board');
+    assert.deepEqual([b.items(), b.now().tab], [['terminal', 'board', 'a2'], 'board']);
+  });
+
+  it('get a dot when data comes while they are closed, until they are closed again', () => {
+    const b = board({ closedTabs: ['a2'], addons: { session: [addon('a2'), addon('a3')] } });
+    for (const addonId of ['a2', 'a3']) b.noteClosedNews({ sessionId: 's', addonId });
+    assert.deepEqual([JSON.stringify(b.closedNews), b.log], ['{"s":["a2"]}', ['draw tabs']]);
+    b.selectTab('a2');
+    b.closePane('a2');
+    assert.equal(JSON.stringify(b.closedNews), '{}');
+  });
+
+  it('let the board close only when another tab can take its place', async () => {
+    assert.equal(board({ panes: [], running: false }).closeFocusedPane(), false);
+    assert.equal(board({ panes: [], tab: false }).closeFocusedPane(), false);
+    const b = board({ panes: ['p1'] });
+    assert.equal(b.closeFocusedPane(), true);
+    await settled();
+    assert.deepEqual([b.items(), b.now().tab], [['terminal', 'p1'], 'p1']);
+  });
+
+  it('closed in another window leave the screen here', () => {
+    const b = board({ active: 'a2', addons: { session: [addon('a2')] } });
+    b.arrive({ kind: 'close', id: 'a2' });
+    assert.deepEqual([b.now().tab, b.log.slice(-1)], ['board', ['unmount a2']]);
   });
 
   const list = { global: [], session: [addon('a2')], params: {} };
@@ -530,10 +570,10 @@ describe('the strip', () => {
   function strip(opts) {
     const b = board(opts);
     Object.assign(b, {
-      panePin: {}, paneTabs: { querySelector: () => null }, paneDragId: null, stripRename: null, paneTabsHtml: '',
+      panePin: {}, paneClosed: {}, paneTabs: { querySelector: () => null }, paneDragId: null, stripRename: null, paneTabsHtml: '', paneClosedHtml: '',
       pushTerminalClaims() {}, paneTitle: (p) => p.id, escapeHtml: String, PANE_ICONS: { shell: '', board: '' }, TERMINAL_MARKS: {}, terminalMark: () => null, terminalTabTip: () => (b.runningTerminals.has('s') ? 'Terminal' : 'Resume in terminal'), currentTasks: [], updateScrollFades() {},
     });
-    vm.runInContext(fn('renderPaneTabs'), b);
+    vm.runInContext([fn('renderPaneTabs'), fn('closedTabsHtml')].join('\n'), b);
     b.renderPaneTabs('s', b.paneLayout());
     const html = b.panePin.innerHTML;
     return { html, tabs: [...html.matchAll(/class="(pane-tab[^"]*)"[^>]*data-pane="([^"]*)"/g)].map((m) => [m[2], m[1].replace(/\s+/g, ' ').trim()]) };
@@ -552,6 +592,11 @@ describe('the strip', () => {
     assert.match(html, /title="Resume in terminal"/);
   });
 
+  it('has no close button on the board while it is the only tab to show, and none on the terminal', () => {
+    assert.doesNotMatch(strip({ panes: [], running: false }).html, /data-close/);
+    assert.deepEqual(strip({ panes: [] }).html.match(/data-close="[^"]*"/g), ['data-close="board"']);
+  });
+
   it('has no Terminal tab in Quake style', () => {
     assert.doesNotMatch(strip({ panes: [], tab: false }).html, /data-pane="terminal"/);
   });
@@ -561,7 +606,7 @@ describe('the mark on the Terminal tab', () => {
   function page(session = {}, report, shown = false) {
     const ctx = {
       sessions: [{ id: 's', ...session }], trustWaiting: new Set(), runningTerminals: new Set(['s']),
-      reportedStatus: new Map(report ? [['s', report]] : []), currentSessionId: 's', wantsTerminal: () => shown, syncTerminalTab() {},
+      reportedStatus: new Map(report ? [['s', report]] : []), currentSessionId: 's', terminalInView: () => shown, syncTerminalTab() {},
       document: { querySelector: () => null }, CSS: { escape: String }, apiPath: String.raw, api: async () => {}, renderSessionViews() {}, renderActivityChip() {},
     };
     vm.createContext(ctx);

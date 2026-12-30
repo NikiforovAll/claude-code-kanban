@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { cleanRow, openRow, rowStops, changeRow, defaultTabs } = require('../public/tab-order');
 
 const group = (id, ids, over) => ({ id, name: id, color: 'blue', ids, ...over });
-const row = (over) => ({ order: [], groups: [], splits: [], ...over });
+const row = (over) => ({ order: [], groups: [], splits: [], closed: [], ...over });
 const tabs = (panes, addons = [], hidden = []) => ({ ids: defaultTabs([...addons, ...panes]), hidden });
 const P = tabs(['p1', 'p2', 'p3', 'p4']);
 const strip = (r, t = P) => rowStops(openRow(r, t)).flatMap((s) => s.items).map((it) => `${it.ids.join('|')}${it.group ? `@${it.group.id}` : ''}`);
@@ -53,8 +53,9 @@ describe('the tab row', () => {
 
   it('is cleaned of wrong types and of a color that is not in the palette', () => {
     assert.deepEqual(cleanRow({ order: ['p1', 7], groups: [null, { id: 'g', color: 'red;x', ids: ['p1', {}] }], splits: [{ l: 'p1' }, { l: 'a', r: 'b', f: 'l' }] }), {
-      order: ['p1'], groups: [{ id: 'g', name: '', color: 'blue', ids: ['p1'] }], splits: [{ l: 'a', r: 'b' }],
+      order: ['p1'], groups: [{ id: 'g', name: '', color: 'blue', ids: ['p1'] }], splits: [{ l: 'a', r: 'b' }], closed: [],
     });
+    assert.deepEqual(cleanRow({ closed: ['board', 'terminal', 'p1', 'a2', 3] }).closed, ['board', 'a2']);
     for (const bad of [undefined, null, 'x', { order: 'p1', groups: {}, splits: 1 }]) assert.deepEqual(cleanRow(bad), row());
   });
 });
@@ -129,5 +130,48 @@ describe('a change of the tab row', () => {
   it('is null when it names no tab, a hidden one, or an unknown kind', () => {
     const quake = tabs(['p1', 'p2'], [], ['terminal']);
     for (const c of [undefined, {}, { kind: 'constructor' }, move('p9', 'p1', true), move('p1', 'p1', true), move('p1', 'p2'), move('p1', 'terminal', true), { kind: 'split', l: 'p1', r: 'terminal' }, { kind: 'unsplit' }]) assert.equal(changeRow(undefined, quake, c), null);
+  });
+});
+
+describe('a closed tab', () => {
+  const T = tabs(['p1'], ['a1', 'a2']);
+  const close = (id) => ({ kind: 'close', id });
+  const open = (id) => ({ kind: 'open', id });
+
+  it('leaves the row and its split, and comes back to its place', () => {
+    const r = row({ order: ['terminal', 'a1', 'board', 'a2', 'p1'], splits: [{ l: 'a1', r: 'p1' }] });
+    const closed = changeRow(r, T, close('a1'));
+    assert.deepEqual([strip(closed, T), openRow(closed, T).closed, closed.splits], [['terminal', 'board', 'a2', 'p1'], ['a1'], []]);
+    assert.deepEqual(after(closed, open('a1'), T), ['terminal', 'a1', 'board', 'a2', 'p1']);
+    assert.deepEqual(after(changeRow(closed, T, move('p1', 'terminal', false)), open('a1'), T), ['p1', 'terminal', 'a1', 'board', 'a2']);
+  });
+
+  it('is the board or an add-on, not the terminal and not a pane', () => {
+    for (const id of ['terminal', 'p1', 'a9']) assert.equal(changeRow(row(), T, close(id)), null, id);
+    assert.deepEqual(changeRow(row(), T, close('board')).closed, ['board']);
+    assert.deepEqual(changeRow(row({ closed: ['a1'] }), T, close('a1')).closed, ['a1'], 'two windows can close it');
+    assert.deepEqual(changeRow(row(), T, open('a1')), row());
+  });
+
+  it('cannot be moved, and a split brings it back', () => {
+    const r = row({ closed: ['a1'] });
+    for (const change of [move('a1', 'board', true), move('board', 'a1', true)]) assert.equal(changeRow(r, T, change), null);
+    for (const change of [{ kind: 'split', l: 'a1', r: 'p1' }, { kind: 'beside', id: 'p1', beside: 'a1' }]) {
+      assert.deepEqual(changeRow(r, T, change), row({ splits: [{ l: 'a1', r: 'p1' }] }), change.kind);
+    }
+  });
+
+  it('does not count while the add-on is on the rail', () => {
+    assert.deepEqual(openRow(row({ closed: ['a1'] }), { ...T, hidden: ['a1'] }).closed, []);
+  });
+
+  it('is not the board while nothing else can show', () => {
+    const r = row({ closed: ['board', 'a1'] });
+    const only = (over) => { const o = openRow(r, { ...tabs([], ['a1']), ...over }); return [o.order, o.closed]; };
+    assert.deepEqual(only({ idle: true }), [['terminal', 'board'], ['a1']]);
+    assert.deepEqual(only({ hidden: ['terminal'] }), [['board'], ['a1']]);
+    assert.equal(changeRow(row(), { ...tabs([], []), idle: true }, close('board')), null);
+    assert.deepEqual(only({}), [['terminal'], ['board', 'a1']]);
+    assert.deepEqual(openRow(r, { ...T, idle: true }).order, ['terminal', 'a2', 'p1']);
   });
 });

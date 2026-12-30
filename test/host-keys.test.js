@@ -8,7 +8,7 @@ const src = readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
 const fn = (name) => new RegExp(`^function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(src)[0];
 const list = (name) => new RegExp(`^const ${name} = \\[[\\s\\S]*?\\]?\\)*;$`, 'm').exec(src)[0];
 
-function claimsOf({ plainKeys } = {}) {
+function claimsOf({ plainKeys, split = false } = {}) {
   const frame = () => {
     const f = { src: 'http://localhost:4172/', hostPlainKeys: plainKeys, keys: [] };
     f.contentWindow = { postMessage: (m) => (f.keys = m.keys) };
@@ -21,12 +21,15 @@ function claimsOf({ plainKeys } = {}) {
     ${list('PANE_CLAIMS')}
     ${list('DOCK_CLAIMS')}
     ${list('REVIEW_SEND_CLAIMS')}
+    ${list('SPLIT_FILL_CLAIMS')}
+    const splitFillClaims = () => (splitKeysClaimed ? SPLIT_FILL_CLAIMS : []);
     ${['bridgeClaims', 'comboClaims', 'isMenuKey', 'sendHostKeys', 'pushTerminalClaims'].map(fn).join('\n')}
     pushTerminalClaims();`,
     {
       URL,
       queueMicrotask: (run) => run(),
       termFrame: {},
+      splitKeysClaimed: split,
       kanbotState: {},
       shellFrames: new Map(),
       bridgedFrameEls: () => [],
@@ -59,6 +62,12 @@ describe('keys an add-on page hands back', () => {
     const isSend = (k) => k.ctrlKey && k.key === 'Enter';
     assert.ok(!tab.some(isSend));
     assert.ok(!rail.some(isSend));
+  });
+
+  it('include Alt+Enter in a tab only while a split is on screen', () => {
+    const fills = (o) => claimsOf(o).tab.some((k) => k.altKey && k.key === 'Enter');
+    assert.equal(fills(), false);
+    assert.equal(fills({ split: true }), true);
   });
 
   it('include the menu key, so the menu of the tab opens from the page', () => {

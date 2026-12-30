@@ -383,6 +383,7 @@ describe('Ctrl+` with a dock item open', () => {
       matchKey: () => false,
       focusArea: () => (dock ? 'panel' : 'content'),
       wantsTerminal: () => terminal,
+      terminalInView: () => terminal,
     })(press('`', { code: 'Backquote', ctrlKey: true, getModifierState: () => false, ...mods }));
 
   it('goes to the terminal from the item, and toggles the terminal from anywhere else', () => {
@@ -402,6 +403,7 @@ describe('Ctrl+` with a dock item open', () => {
       setDockExpanded: (on) => log.push(`dock ${on}`),
       showCommand: (cmd) => log.push(cmd),
       wantsTerminal: () => terminal,
+      terminalInView: () => terminal,
       focusTerminalPane: () => log.push('terminal'),
       dropPanelFocus: () => log.push('drop'),
       selectTerminal: () => log.push('open terminal'),
@@ -705,6 +707,7 @@ describe('card and addon commands on the page', () => {
       getJson: () => new Promise((resolve) => lists.push((p) => resolve({ sessionId: 's', posts: p }))),
       isOnScreen: () => true,
       wantsTerminal: () => true,
+      terminalInView: () => true,
       closeSidePanels: () => false,
       dockOnScreen: () => rail.shownItem(ctx.rails.t1, rail.railItems(['a1'], ctx.showState.posts.length > 0)),
       dockItemHasFocus: () => focused,

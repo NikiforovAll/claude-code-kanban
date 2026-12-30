@@ -4439,7 +4439,8 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
   display: none;
 }
 
-.dock-rail-btn {
+.dock-rail-btn,
+.pane-closed-btn {
   position: relative;
   display: grid;
   place-items: center;
@@ -4460,7 +4461,8 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
-.dock-rail-btn:hover {
+.dock-rail-btn:hover,
+.pane-closed-btn:hover {
   color: var(--text-primary);
   background: var(--bg-hover);
 }
@@ -4476,12 +4478,14 @@ code.ct .ct-has[aria-expanded='false'] .ct-name::after {
   color: var(--text-muted);
 }
 
-.dock-rail-btn svg {
+.dock-rail-btn svg,
+.pane-closed-btn svg {
   width: 13px;
   height: 13px;
 }
 
-.dock-rail-btn.dot::after {
+.dock-rail-btn.dot::after,
+.pane-closed-btn.dot::after {
   content: '';
   position: absolute;
   top: 1px;
@@ -5825,6 +5829,11 @@ body.show-resizing iframe {
   margin-top: -1px;
 }
 
+/* A page's tab has no dot, so it leaves room for the button. */
+.pane-tab.closes {
+  padding-right: 25px;
+}
+
 .pane-tab .pane-x:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
@@ -5852,6 +5861,30 @@ body.show-resizing iframe {
 .pane-add {
   align-self: center;
   margin: 0 0 3px 4px;
+}
+
+.pane-closed {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin: 0 0 3px auto;
+}
+
+.pane-closed:empty {
+  display: none;
+}
+
+.pane-closed:not(:empty) + .pane-tools {
+  margin-left: 4px;
+}
+
+.pane-closed-btn {
+  opacity: 0.55;
+}
+
+.pane-closed-btn:is(:hover, :focus-visible, .dot) {
+  opacity: 1;
 }
 
 .pane-tools {
@@ -5897,6 +5930,7 @@ body.show-resizing iframe {
 
 .pane-split {
   --pane-split: 50%;
+  --pane-gap: 3px;
   position: relative;
   flex: 1;
   display: flex;
@@ -5983,11 +6017,11 @@ body.show-resizing iframe {
 
 .session-view.split-mode .side-l {
   left: 0;
-  right: calc(100% - var(--pane-split) + 3px);
+  right: calc(100% - var(--pane-split) + var(--pane-gap));
 }
 
 .session-view.split-mode .side-r {
-  left: calc(var(--pane-split) + 3px);
+  left: calc(var(--pane-split) + var(--pane-gap));
   right: 0;
 }
 
@@ -6002,13 +6036,13 @@ body.show-resizing iframe {
 }
 
 .pane-split > .message-panel.log-l {
-  right: calc(100% - var(--pane-split) + 3px);
-  width: min(var(--message-panel-width, 540px), calc(var(--pane-split) - 3px));
+  right: calc(100% - var(--pane-split) + var(--pane-gap));
+  width: min(var(--message-panel-width, 540px), calc(var(--pane-split) - var(--pane-gap)));
 }
 
 .pane-split > .message-panel.log-r {
   right: 0;
-  width: min(var(--message-panel-width, 540px), calc(100% - var(--pane-split) - 3px));
+  width: min(var(--message-panel-width, 540px), calc(100% - var(--pane-split) - var(--pane-gap)));
 }
 
 .pane-split > .message-panel.full-width.log-l {
@@ -6017,7 +6051,7 @@ body.show-resizing iframe {
 }
 
 .pane-split > .message-panel.full-width.log-r {
-  left: calc(var(--pane-split) + 3px);
+  left: calc(var(--pane-split) + var(--pane-gap));
   width: auto;
 }
 
@@ -6042,6 +6076,26 @@ body.show-resizing iframe {
   width: 6px;
   cursor: col-resize;
   z-index: 4;
+}
+
+.pane-split.fill-l :is(.side-l, .log-l) {
+  --pane-split: 100%;
+  --pane-gap: 0px;
+}
+
+.pane-split.fill-r :is(.side-r, .log-r) {
+  --pane-split: 0%;
+  --pane-gap: 0px;
+}
+
+/* The side below keeps its place, so nothing in it is laid out again. */
+.pane-split.fill-l :is(.side-r, .log-r),
+.pane-split.fill-r :is(.side-l, .log-l) {
+  visibility: hidden;
+}
+
+.session-view.split-mode:not(.terminal-mode) .pane-split:is(.fill-l, .fill-r) .pane-divider {
+  display: none;
 }
 
 .pane-split.resizing {

@@ -403,7 +403,7 @@ function markSessionRead(sessionId) {
   const report = reportedFinish(sessionId) && reportedStatus.get(sessionId);
   if (!unread && !report) return;
   // An open session counts as read on any of its tabs, so the Terminal tab keeps the finish until it is shown.
-  if (sessionId !== currentSessionId || !wantsTerminal()) terminalFinish.set(sessionId, report?.state || 'done');
+  if (sessionId !== currentSessionId || !terminalInView()) terminalFinish.set(sessionId, report?.state || 'done');
   if (unread) {
     session.unread = false;
     document.querySelector(`.session-item[data-session-id="${CSS.escape(sessionId)}"]`)?.classList.remove('unread');
@@ -8146,6 +8146,7 @@ const SHORTCUT_TABS = [
           { keys: ['Ctrl', 'Click'], combo: true, label: 'Open a file link as a pane beside the current tab' },
           { keys: ['Ctrl', 'Shift', 'Click'], combo: true, label: 'Open a file link as a pane on its own' },
           { keys: ['{', '}'], label: 'Focus left / right side of a split' },
+          { keys: ['Alt', 'Enter'], combo: true, label: 'Fill the split with this side, or show both' },
           ...(IS_MAC
             ? []
             : [{ keys: ['Alt', '← / →'], combo: true, label: 'Focus left / right side of a split, from anywhere' }]),
@@ -9733,6 +9734,10 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
+  if (altOnly && e.key === 'Enter' && (e.repeat ? shownPaneSplit() : toggleSplitFill())) {
+    e.preventDefault();
+    return;
+  }
   const toSide = plainShift && e.key === '{' ? -1 : plainShift && e.key === '}' ? 1 : altShift ? bracket : 0;
   if (toSide && focusPaneSide(toSide < 0 ? 'l' : 'r')) {
     e.preventDefault();
@@ -10665,6 +10670,9 @@ const PANE_CLAIMS = [
   ...['KeyL', 'KeyM', 'KeyP', 'KeyS', 'KeyZ'].map((code) => ({ shiftKey: true, key: 'Unidentified', code })),
   ...'123456789'.split('').map((n) => ({ ctrlKey: true, altKey: true, key: 'Unidentified', code: `Digit${n}` })),
 ];
+
+// Only while a split is on screen, so another page keeps the key. A shell and the terminal type it.
+const SPLIT_FILL_CLAIMS = [{ altKey: true, key: 'Enter', code: '' }];
 
 // Left, Right, Ctrl+D, Alt+Enter and Alt+Shift+Enter act on the show card (showCardKey); other pages keep them. Alt+W and Esc are in PANE_CLAIMS.
 const SHOW_CLAIMS = [
@@ -11627,6 +11635,7 @@ async function openAddonTab(sid, id, list) {
   takeAddons(sid, list);
   defaultToTerminalOnFirstOpen(sid);
   setTerminalMode(sid, false);
+  openClosedTab(sid, id);
   setActiveTab(sid, id);
   if (sid === paneSessionId()) syncTerminal();
   else if (newSpecs.has(sid)) openPlaceholder(sid);
@@ -12500,6 +12509,7 @@ function setupEventSource() {
 
       if (data.type === 'addon:relay') {
         refreshRelays((relay) => relay.sid === data.sessionId && relay.id === data.addonId);
+        noteClosedNews(data);
       }
 
       if (data.type === 'addon:unsettled') takeUnsettled(data);
@@ -16708,12 +16718,21 @@ function tabList(sid) {
 const rowChanges = new Map();
 const rowSends = new Map();
 
-function tabRow(sid, list = tabList(sid)) {
+function savedTabRow(sid, list) {
   const tabs = {
     ids: defaultTabs(list.map((p) => p.id)),
     hidden: hasTerminalTab() ? [] : ['terminal'],
+    // Read only while the board is closed.
+    get idle() {
+      return !runningTerminals.has(sid) && !wantsTerminalFor(sid);
+    },
   };
   const row = (rowChanges.get(sid) || []).reduce((r, c) => changeRow(r, tabs, c) ?? r, paneLayout(sid).row);
+  return { row, tabs };
+}
+
+function tabRow(sid, list = tabList(sid)) {
+  const { row, tabs } = savedTabRow(sid, list);
   return openRow(row, tabs);
 }
 
@@ -16765,7 +16784,7 @@ function holdTab(sid, change) {
 
 function leaveGoneTab(sid) {
   const active = getActivePaneId(sid);
-  if (active === 'board' || tabPanes(sid).some((p) => p.id === active)) return;
+  if (paneTabIds(sid).includes(active)) return;
   if (isAddonId(active) || paneLayouts.has(sid)) leaveTab(sid, active);
 }
 
@@ -16782,6 +16801,8 @@ function applyPaneLayout(sid, layout) {
   for (const p of held?.panes || []) {
     if (targets.get(p.id) !== p.target) unmountPane(sid, p.id);
   }
+  // Another window can have closed them. An add-on's page is shared, so a session off screen leaves it alone.
+  if (sid === paneSessionId()) for (const id of tabRow(sid).closed) unmountPane(sid, id);
   if (sid === dockSid) renderDockRail();
   if (sid === previewSessionId) syncPreviewPaneBtn();
   if (sid === _planSessionId) syncPlanPaneBtn();
@@ -16852,6 +16873,10 @@ const terminalSelected = () => wantsTerminal() && (!hasTerminalTab() || activeTa
 const terminalCovers = () => wantsTerminal() && !pairOf(currentSessionId, 'terminal');
 
 // With the Terminal tab, the terminal is on screen exactly when the selected tab is it or is split with it.
+function openClosedTab(sid, id) {
+  if (savedTabRow(sid, tabList(sid)).row?.closed?.includes(id)) changeTabRow(sid, { kind: 'open', id });
+}
+
 function setActiveTab(sid, id) {
   if (id !== 'terminal') setActivePaneId(sid, id);
   if (hasTerminalTab()) {
@@ -16881,14 +16906,12 @@ const focusedTabOf = (sid, { l, r }) => lastSeenTab(sid, [l, r]) ?? l;
 
 // Selects the tab that was on screen before `id`, which closes. A terminal on screen stays there.
 function leaveTab(sid, id) {
-  const panes = tabPanes(sid);
-  const isOpen = (t) =>
-    t !== id && (t === 'terminal' ? runningTerminals.has(sid) : t === 'board' || panes.some((p) => p.id === t));
+  const tabs = paneTabIds(sid).filter((t) => t !== 'terminal');
+  const isOpen = (t) => t !== id && (t === 'terminal' ? runningTerminals.has(sid) : tabs.includes(t));
   const seen = (tabHistory[sid] || []).filter(isOpen);
   tabHistory = savePaneState(TAB_HISTORY_KEY, tabHistory, sid, seen);
-  const tabs = paneTabIds(sid).filter((t) => t !== 'terminal');
   const i = tabs.indexOf(id);
-  const beside = i < 0 ? 'board' : tabs[i + 1] || tabs[i - 1];
+  const beside = i < 0 && tabs.includes('board') ? 'board' : tabs[i + 1] || tabs[i - 1] || 'board';
   const under = seen.findLast((t) => t !== 'terminal') || beside;
   setActivePaneId(sid, under);
   if (wantsTerminalFor(sid)) return;
@@ -17037,6 +17060,43 @@ function shownPaneSplit() {
   return sid && !terminalCovers() && getPaneSplit(sid);
 }
 
+// {[sessionId]: {id, l, r}}: the side that fills its split in this browser tab. The other side keeps its size under
+// it, so a terminal there does not redraw.
+const splitFills = new Map();
+
+function splitFillSide(sid, split) {
+  const fill = splitFills.get(sid);
+  return (fill && split && splitSideOf(split, fill.id)) || null;
+}
+
+// A change of the split, or a pick of the side below, shows both sides.
+function dropStaleSplitFill(sid) {
+  const fill = splitFills.get(sid);
+  if (!fill) return;
+  const pair = pairOf(sid, fill.id);
+  const active = activeTabId(sid);
+  const changed = pair?.l !== fill.l || pair.r !== fill.r;
+  if (changed || (active !== fill.id && splitSideOf(pair, active))) splitFills.delete(sid);
+}
+
+function terminalInView() {
+  if (!wantsTerminal()) return false;
+  if (!splitFills.has(currentSessionId)) return true;
+  const split = shownPaneSplit();
+  const side = splitFillSide(currentSessionId, split);
+  return !side || split[side] === 'terminal';
+}
+
+function toggleSplitFill() {
+  const sid = paneSessionId();
+  const split = shownPaneSplit();
+  if (!split) return false;
+  if (splitFillSide(sid, split)) splitFills.delete(sid);
+  else splitFills.set(sid, { ...split, id: activeTabId(sid) });
+  syncPanes();
+  return true;
+}
+
 function focusPaneSide(side) {
   const sid = paneSessionId();
   const split = shownPaneSplit();
@@ -17069,6 +17129,7 @@ function dropPaneOnSide(id, side) {
 
 // Shows the split of the tab and `partner`, which stays selected when it was.
 function selectBeside(sid, id, partner, selected) {
+  splitFills.delete(sid);
   setActivePaneId(sid, id);
   setActiveTab(sid, selected === partner ? partner : id);
 }
@@ -17121,12 +17182,14 @@ const railBox = document.getElementById('rail-box');
 const paneLog = document.getElementById('message-panel');
 const paneLogHome = { parent: paneLog.parentNode, next: paneLog.nextSibling };
 const paneTabs = document.getElementById('pane-tabs');
+const paneClosed = document.getElementById('pane-closed');
 const panePin = document.getElementById('pane-pin');
 const paneStrip = document.getElementById('pane-strip');
 const panePop = document.getElementById('pane-pop');
 const panePopInput = document.getElementById('pane-pop-input');
 const panePopDocs = document.getElementById('pane-pop-docs');
 const panePopDetect = document.getElementById('pane-pop-detect');
+let paneClosedHtml = '';
 let paneTabsHtml = '';
 let paneDragId = null;
 applyAgentFooterCollapsed();
@@ -17164,13 +17227,17 @@ function syncPanes() {
   const terminalSide = split ? splitSideOf(split, 'terminal') : null;
   sessionView.classList.toggle('pane-mode', split ? !boardSide : !!pane);
   sessionView.classList.toggle('split-mode', !!split);
+  if (sid) dropStaleSplitFill(sid);
+  const fillSide = splitFillSide(sid, split);
+  paneSplitBox.classList.toggle('fill-l', fillSide === 'l');
+  paneSplitBox.classList.toggle('fill-r', fillSide === 'r');
   const term = terminalCovers();
   if (splitKeysClaimed !== (!!split && !term)) {
     splitKeysClaimed = !splitKeysClaimed;
     pushTerminalClaims();
   }
   sessionView.classList.toggle('terminal-mode', term);
-  if (wantsTerminal()) terminalFinish.delete(sid);
+  if (terminalInView()) terminalFinish.delete(sid);
   const inTerminal = terminalSelected();
   const besideTerminal = !!terminalSide && inTerminal;
   if (!layout || (term && !hasTerminalTab())) closePanePop();
@@ -17262,16 +17329,20 @@ function renderPaneTabs(sid) {
   if (paneDragId || stripRename) return;
   const active = activeTabId(sid);
   const shown = shownPaneSplit();
-  const state = (id) => (active === id ? ' on' : shown && splitSideOf(shown, id) ? ' shown' : '');
+  const both = shown && !splitFillSide(sid, shown);
+  const state = (id) => (active === id ? ' on' : both && splitSideOf(shown, id) ? ' shown' : '');
   const tab = (id, cls, inner, tip) =>
     `<div class="pane-tab ${escapeHtml(cls)}${state(id)}" role="tab" draggable="true" data-pane="${escapeHtml(id)}" title="${escapeHtml(tip)}">${inner}</div>`;
   const byId = new Map(tabPanes(sid).map((p) => [p.id, p]));
+  const closeHtml = (id, name) =>
+    `<button class="pane-x" data-close="${escapeHtml(id)}" title="Close ${escapeHtml(name)} (Alt+W)" aria-label="Close ${escapeHtml(name)}">×</button>`;
   const tabHtml = (id) => {
     if (id === 'board') {
+      const closes = canCloseTab(sid, id);
       return tab(
         'board',
-        'pinned',
-        `${PANE_ICONS.board}<span class="pane-title">Board</span><span class="pin-meta">${currentTasks.length}</span>`,
+        closes ? 'pinned closes' : 'pinned',
+        `${PANE_ICONS.board}<span class="pane-title">Board</span><span class="pin-meta">${currentTasks.length}</span>${closes ? closeHtml(id, 'tab') : ''}`,
         'Board',
       );
     }
@@ -17289,8 +17360,8 @@ function renderPaneTabs(sid) {
     if (p.addon) {
       return tab(
         id,
-        '',
-        `<span class="kind addon-glyph">${addonIconHtml(p)}</span><span class="pane-title">${escapeHtml(p.title)}</span>${p.unsettled ? `<span class="pin-meta">(${p.unsettled})</span>` : ''}`,
+        'closes',
+        `<span class="kind addon-glyph">${addonIconHtml(p)}</span><span class="pane-title">${escapeHtml(p.title)}</span>${p.unsettled ? `<span class="pin-meta">(${p.unsettled})</span>` : ''}${closeHtml(id, 'tab')}`,
         p.loading ? p.title : `${p.title}${unsettledText(p)} · add-on, ${addonScopeText(p)}`,
       );
     }
@@ -17299,7 +17370,7 @@ function renderPaneTabs(sid) {
     return tab(
       p.id,
       '',
-      `${PANE_ICONS[p.kind] || PANE_ICONS.file}<span class="pane-title">${escapeHtml(p.title)}</span><span class="state ${escapeHtml(frame)}" title="${escapeHtml(frameTip)}"></span><button class="pane-x" data-close="${escapeHtml(p.id)}" title="Close pane (Alt+W)" aria-label="Close pane">×</button>`,
+      `${PANE_ICONS[p.kind] || PANE_ICONS.file}<span class="pane-title">${escapeHtml(p.title)}</span><span class="state ${escapeHtml(frame)}" title="${escapeHtml(frameTip)}"></span>${closeHtml(p.id, 'pane')}`,
       paneLabel(p),
     );
   };
@@ -17324,13 +17395,56 @@ function renderPaneTabs(sid) {
     .map((s) => itemHtml(s.items[0]))
     .join('');
   const html = rest.map(({ group, items }) => (group ? groupHtml(group, items) : itemHtml(items[0]))).join('');
+  const closed = closedTabsHtml(sid);
   // syncPanes runs on every task refresh and search keystroke; skip the rebuild and the reflows.
+  if (closed !== paneClosedHtml) paneClosed.innerHTML = paneClosedHtml = closed;
   if (pin + html === paneTabsHtml) return;
   paneTabsHtml = pin + html;
   panePin.innerHTML = pin;
   paneTabs.innerHTML = html;
   paneTabs.querySelector('.pane-tab.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   updateScrollFades(paneTabs);
+}
+
+function canCloseTab(sid, id) {
+  if (!comesBack(id)) return id !== 'terminal';
+  const { row, tabs } = savedTabRow(sid, tabList(sid));
+  return canClose(row, tabs, id);
+}
+
+// The closed tabs with what their icon needs, in the order they were closed.
+function closedTabItems(sid) {
+  const { closed } = tabRow(sid);
+  if (!closed.length) return [];
+  const addons = addonItems(sid, 'pane');
+  return closed.flatMap((id) => (id === 'board' ? { id, title: 'Board' } : addons.find((a) => a.id === id) || []));
+}
+
+function closedTabsHtml(sid) {
+  return closedTabItems(sid)
+    .map((p) => {
+      const news = p.unsettled || closedNews[sid]?.includes(p.id);
+      const tip = `${p.title}${unsettledText(p)} · closed${news && !p.unsettled ? ', has new data' : ''} · click to bring it back`;
+      return `<button class="pane-closed-btn${news ? ' dot' : ''}" data-reopen="${escapeHtml(p.id)}" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${p.addon ? addonIconHtml(p) : PANE_ICONS.board}</button>`;
+    })
+    .join('');
+}
+
+// {[sessionId]: closed add-on tabs that got data since they closed}, for the dot on the icon.
+const CLOSED_NEWS_KEY = 'closed-tab-news';
+let closedNews = loadPaneState(CLOSED_NEWS_KEY);
+
+function setClosedNews(sid, id, on) {
+  const ids = closedNews[sid] || [];
+  if (ids.includes(id) === on) return;
+  const next = on ? [...ids, id] : ids.filter((t) => t !== id);
+  closedNews = savePaneState(CLOSED_NEWS_KEY, closedNews, sid, next.length ? next : null);
+}
+
+function noteClosedNews({ sessionId: sid, addonId }) {
+  if (closedNews[sid]?.includes(addonId) || !tabRow(sid).closed.includes(addonId)) return;
+  setClosedNews(sid, addonId, true);
+  if (sid === paneSessionId()) renderPaneTabs(sid);
 }
 
 // Sessions that finished while their terminal was off screen: id → 'done' or 'error'.
@@ -17936,6 +18050,7 @@ function selectTab(id) {
   }
   const sid = paneSessionId();
   if (!sid) return;
+  openClosedTab(sid, id);
   setActiveTab(sid, id);
   closePanePop();
   syncTabs();
@@ -18052,38 +18167,62 @@ function openFocusedPaneMenu() {
 
 function closeFocusedPane() {
   const id = focusedPaneId();
-  if (!id || id === 'board') return false;
-  if (isAddonId(id)) {
-    showToast(`${paneById(id)?.title || id} is an add-on. Remove it from its tab menu.`);
-    return true;
-  }
+  if (!id || !canCloseTab(paneSessionId(), id)) return false;
   closePane(id);
   focusActivePane();
   return true;
 }
 
-async function closePane(paneId, sid = paneSessionId()) {
-  if (!sid) return;
+// Runs `change`, which takes the tab off the row at once, and puts the next tab on screen in its place.
+function takeTabOff(sid, id, change) {
   const split = getPaneSplit(sid);
-  const side = split && splitSideOf(split, paneId);
-  const selected = sid === paneSessionId() && activeTabId(sid) === paneId && !terminalSelected();
-  // The layout keeps the pane until the server answers, so its split goes now. The server drops it with the pane.
-  const closing = withRowChange(sid, { kind: 'unsplit', id: paneId }, () =>
-    paneRequest('DELETE', apiPath`/api/panes/${sid}/${paneId}`),
-  );
+  const side = split && splitSideOf(split, id);
+  const selected = sid === paneSessionId() && activeTabId(sid) === id && !terminalSelected();
+  const saving = change();
   if (side && split[otherSide(side)] !== 'terminal') {
     setActivePaneId(sid, split[otherSide(side)]);
-  } else if (getActivePaneId(sid) === paneId) {
-    leaveTab(sid, paneId);
+  } else if (getActivePaneId(sid) === id) {
+    leaveTab(sid, id);
   }
-  unmountPane(sid, paneId);
+  unmountPane(sid, id);
   const focus = selected && !isAnyModalOpen();
   if (focus && terminalSelected()) termState.focusNext = true;
   syncTerminal();
   if (focus) focusActivePane();
-  const { error, code } = await closing;
+  return { saving, shown: selected || !!side };
+}
+
+async function closePane(paneId, sid = paneSessionId()) {
+  if (!sid) return;
+  if (comesBack(paneId)) return closeTab(paneId, sid);
+  // The layout keeps the pane until the server answers, so its split goes now. The server drops it with the pane.
+  const { saving } = takeTabOff(sid, paneId, () =>
+    withRowChange(sid, { kind: 'unsplit', id: paneId }, () =>
+      paneRequest('DELETE', apiPath`/api/panes/${sid}/${paneId}`),
+    ),
+  );
+  const { error, code } = await saving;
   if (code === 'no_pane') fetchPaneLayout(sid);
   else if (error) showToast(error, 'error');
+}
+
+// The board and an add-on only leave the row, and their icon brings them back.
+function closeTab(id, sid) {
+  const title = id === 'board' ? 'Board' : addonItems(sid).find((a) => a.id === id)?.title;
+  const pair = pairOf(sid, id);
+  setClosedNews(sid, id, false);
+  const { shown } = takeTabOff(sid, id, () => changeTabRow(sid, { kind: 'close', id }));
+  showToast(`${title} closed`, null, {
+    label: 'Undo',
+    onClick() {
+      const splits = pair && paneTabIds(sid).includes(partnerIn(pair, id));
+      changeTabRow(sid, splits ? { kind: 'split', ...pair } : { kind: 'open', id });
+      if (sid !== paneSessionId()) return;
+      if (!shown) return syncTabs();
+      selectTab(id);
+      focusActivePane();
+    },
+  });
 }
 
 // With no id, the active pane.
@@ -18288,6 +18427,7 @@ function openPaneGroupMenu(x, y, groupId) {
 }
 
 function openPaneMenu(x, y, id) {
+  const sid = paneSessionId();
   if (id === 'board') {
     showPaneMenu(
       x,
@@ -18296,14 +18436,19 @@ function openPaneMenu(x, y, id) {
       'Board actions',
       '<div class="pane-menu-label">Board</div>' +
         paneMenuItem('deleteCompleted', 'Delete completed tasks') +
-        paneMenuItem('deleteAll', 'Delete all tasks'),
+        paneMenuItem('deleteAll', 'Delete all tasks') +
+        (tabRow(sid).closed.includes(id)
+          ? paneMenuItem('reopen', 'Bring the tab back')
+          : canCloseTab(sid, id)
+            ? paneMenuItem('close', 'Close tab')
+            : ''),
     );
     return true;
   }
-  const pane = paneById(id);
+  const pane = paneById(id) ?? closedTabItems(sid).find((p) => p.id === id);
   if (!pane || pane.loading) return false;
   if (pane.addon) {
-    openAddonMenu(x, y, pane, paneSessionId());
+    openAddonMenu(x, y, pane, sid);
     return true;
   }
   const url = pane.kind === 'url';
@@ -18399,7 +18544,8 @@ const PANE_MENU_ACTIONS = {
   rename: beginPaneRename,
   reload: reloadPane,
   dock: togglePaneDock,
-  close: closePane,
+  close: (id) => closePane(id),
+  reopen: selectTab,
   group: (id, to) => groupPaneTab(id, to || null),
   groupRename: beginPaneGroupRename,
   groupToggle: togglePaneGroup,
@@ -18696,6 +18842,12 @@ paneStrip.addEventListener('click', (e) => {
     closePane(close.dataset.close);
     return;
   }
+  const reopen = e.target.closest('[data-reopen]');
+  if (reopen) {
+    selectTab(reopen.dataset.reopen);
+    focusActivePane();
+    return;
+  }
   const tab = e.target.closest('.pane-tab');
   if (!tab) return;
   if (tab.dataset.pane === 'terminal' && e.shiftKey) {
@@ -18707,14 +18859,16 @@ paneStrip.addEventListener('click', (e) => {
 });
 paneStrip.addEventListener('auxclick', (e) => {
   const tab = e.target.closest('.pane-tab[data-pane]');
-  if (e.button === 1 && tab && !joinsNoGroup(tab.dataset.pane)) closePane(tab.dataset.pane);
+  if (e.button === 1 && tab && canCloseTab(paneSessionId(), tab.dataset.pane)) closePane(tab.dataset.pane);
 });
 paneStrip.addEventListener('contextmenu', (e) => {
   const chip = e.target.closest('[data-group]');
   const tab = e.target.closest('.pane-tab[data-pane]');
-  if (!chip && !tab) return;
+  const reopen = e.target.closest('[data-reopen]');
+  if (!chip && !tab && !reopen) return;
   e.preventDefault();
-  if (chip) openPaneGroupMenu(e.clientX, e.clientY, chip.dataset.group);
+  if (reopen) openPaneMenu(e.clientX, e.clientY, reopen.dataset.reopen);
+  else if (chip) openPaneGroupMenu(e.clientX, e.clientY, chip.dataset.group);
   else openPaneMenu(e.clientX, e.clientY, tab.dataset.pane);
 });
 document.addEventListener('click', (e) => {
@@ -19658,6 +19812,7 @@ function replayKey(m, target) {
       altKey: !!m.alt,
       shiftKey: !!m.shift,
       metaKey: !!m.meta,
+      repeat: !!m.repeat,
       bubbles: true,
       cancelable: true,
     }),
@@ -19705,9 +19860,11 @@ function keyClaims() {
   return { keys: terminalClaims(), forward: hub.forwardCombos() };
 }
 
+const splitFillClaims = () => (splitKeysClaimed ? SPLIT_FILL_CLAIMS : []);
+
 function bridgeClaims(claims) {
   const review = reviewItems().length ? REVIEW_SEND_CLAIMS : [];
-  return { ...claims, keys: [...claims.keys, ...ZOOM_CLAIMS, ...PANE_CLAIMS, ...review] };
+  return { ...claims, keys: [...claims.keys, ...ZOOM_CLAIMS, ...PANE_CLAIMS, ...splitFillClaims(), ...review] };
 }
 
 function sendBridgeClaimsAll(frames, base) {
@@ -19952,13 +20109,22 @@ function pushTerminalClaims() {
     const sig = JSON.stringify(claims);
     sendFrameClaims(kanbotState, claims, sig, postToKanbotFrame);
     const termClaims = hasTerminalTab()
-      ? { ...claims, keys: [...claims.keys, ...TAB_KEY_CLAIMS], keepTyped: IS_MAC ? '[]{}|€' : '' }
+      ? {
+          ...claims,
+          keys: [...claims.keys, ...TAB_KEY_CLAIMS, ...splitFillClaims()],
+          keepTyped: IS_MAC ? '[]{}|€' : '',
+        }
       : claims;
     sendFrameClaims(termFrame, termClaims, JSON.stringify(termClaims), terminalFrameSend);
     if (!shellFrames.size) return;
     const shellClaims = { ...claims, keys: [...claims.keys, ...SHELL_PANE_CLAIMS] };
     const shellSig = JSON.stringify(shellClaims);
-    for (const s of shellFrames.values()) sendFrameClaims(s, shellClaims, shellSig, s.post);
+    const sideClaims = { ...shellClaims, keys: [...shellClaims.keys, ...splitFillClaims()] };
+    const sideSig = JSON.stringify(sideClaims);
+    for (const s of shellFrames.values()) {
+      if (s === shellDrawer.frame) sendFrameClaims(s, shellClaims, shellSig, s.post);
+      else sendFrameClaims(s, sideClaims, sideSig, s.post);
+    }
   });
 }
 
@@ -20765,7 +20931,10 @@ const SHELL_PANE_CLAIMS = [
 // The Terminal tab keeps Alt+W, since it cannot be closed, and claims its own digits.
 const TAB_KEY_CLAIMS = SHELL_PANE_CLAIMS.filter((c) => c.altKey && !c.ctrlKey && c.code !== 'KeyW');
 const isTabKey = (m) =>
-  m.alt && !m.ctrl && !m.meta && TAB_KEY_CLAIMS.some((c) => c.code === m.code && !!c.shiftKey === !!m.shift);
+  m.alt &&
+  !m.ctrl &&
+  !m.meta &&
+  ((m.key === 'Enter' && !m.shift) || TAB_KEY_CLAIMS.some((c) => c.code === m.code && !!c.shiftKey === !!m.shift));
 const SHELL_RETRY_MS = 1000;
 const SHELL_RETRIES = 5;
 
@@ -21038,7 +21207,7 @@ function askEl() {
 }
 
 function isAskOnScreen() {
-  return !!askState.ask && !askEl().hidden;
+  return !!askState.ask && !askEl().hidden && terminalInView();
 }
 
 function syncAsk(tid) {
@@ -21357,7 +21526,7 @@ const railWanted = () => wantsTerminal() || (hasTerminalTab() && !!paneSessionId
 // Without the terminal on screen, the card shows when it is docked, or when the user opened it on such a tab (`away`).
 // `held`: a new post opened the card while the user was on another tab, so it waits for the terminal.
 const cardPlaced = () =>
-  wantsTerminal() || ((showState.docked || showState.away) && !showState.collapsed && !showState.held);
+  terminalInView() || ((showState.docked || showState.away) && !showState.collapsed && !showState.held);
 
 // In Tab style the rail's panel and a side panel of the window take turns in one place.
 const railPanelBeside = () => hasTerminalTab() && !railPeek && railBox.classList.contains('show-docked');
@@ -21531,8 +21700,8 @@ function syncShowCard() {
     loadTerminals().catch(() => {});
   }
   const tid = pty ? (terminalIds.get(pty) ?? null) : null;
-  const onTerminal = wantsTerminal();
-  syncAsk(onTerminal ? tid : null);
+  const onTerminal = terminalInView();
+  syncAsk(wantsTerminal() ? tid : null);
   const tab = pty && hasTerminalTab() && paneLayouts.has(pty) ? activeTabId(pty) : null;
   const drawn = [pty, tid, onTerminal, runningTerminals.has(pty), hasTerminalTab(), !!shownPaneSplit()].join();
   // An expanded item would hide the tab that comes on screen.
@@ -21578,7 +21747,7 @@ async function loadShowPosts(tid, { shownId } = {}) {
   if (opened >= 0 && !railPeek && !isAddonOpen(railOf(tid))) {
     showState.idx = opened;
     openShowCard();
-    showState.held = !wantsTerminal();
+    showState.held = !terminalInView();
   }
   for (const id of Object.keys(showState.marked)) {
     if (!showState.posts.some((p) => p.id === id)) delete showState.marked[id];
@@ -21766,7 +21935,7 @@ function drawShowCard({ flash = false } = {}) {
 // Docked, the card is beside the page of the session, else over the terminal, or over the page without one. moveBefore
 // keeps its frame loaded.
 function placeShowCard(card, docked) {
-  const next = document.getElementById(docked ? 'dock-addon' : wantsTerminal() ? 'ask-modal' : 'terminal-pane');
+  const next = document.getElementById(docked ? 'dock-addon' : terminalInView() ? 'ask-modal' : 'terminal-pane');
   const home = next.parentNode;
   if (card.parentNode === home) return;
   if (home.moveBefore) home.moveBefore(card, next);
@@ -22599,7 +22768,7 @@ function openShowCard(tid = railOwner(), view = showState) {
 
 function openCardHere() {
   openShowCard();
-  showState.away = !wantsTerminal();
+  showState.away = !terminalInView();
 }
 
 // `card show|hide` and `addon show|hide`. The rail and the card's buttons toggle; this sets, for a
@@ -22921,6 +23090,8 @@ const addonInstalledText = (item) => `Installed for ${ADDON_SCOPES[addonScope(it
 
 function openAddonMenu(x, y, item, sid) {
   const scope = addonScope(item);
+  const onRail = item.place === 'rail';
+  const closed = tabRow(sid).closed.includes(item.id);
   const row = (act, label, cls) => paneMenuItem(act, label, null, cls);
   showPaneMenu(
     x,
@@ -22932,10 +23103,11 @@ function openAddonMenu(x, y, item, sid) {
       row('copy', 'Copy URL') +
       (item.cwd ? row('copyPath', 'Copy source path') : '') +
       row('open', 'Open in new tab') +
-      row('reload', 'Reload') +
-      row('move', item.place === 'rail' ? 'Move to a tab' : 'Move to the rail') +
+      (closed ? '' : row('reload', 'Reload')) +
+      row('move', onRail ? 'Move to a tab' : 'Move to the rail') +
+      (closed ? row('reopen', 'Bring the tab back') : onRail ? '' : row('close', 'Close tab')) +
       row('remove', `Remove from ${ADDON_SCOPES[scope].toLowerCase()}`, 'danger') +
-      (item.place === 'rail' ? '' : addonZoomHtml(item)),
+      (onRail ? '' : addonZoomHtml(item)),
     (act, arg) => {
       const now = addonItems(sid).find((a) => a.id === item.id);
       if (now) ADDON_ACTIONS[act](now, sid, arg);
@@ -22968,6 +23140,8 @@ const ADDON_ACTIONS = {
   open: (item) => hub.openExternal(item.target),
   reload: (item) => (item.place === 'rail' ? reloadDockItem(item.id) : reloadPane(item.id)),
   move: moveAddon,
+  close: (item, sid) => closePane(item.id, sid),
+  reopen: (item) => selectTab(item.id),
   remove: removeDockItem,
 };
 
@@ -23271,6 +23445,7 @@ async function openShowInPane() {
 
 // `onScreen` is postPane's result: null failed, true is already in view unless the terminal covers it.
 async function revealPane(sid, onScreen, { focus = true } = {}) {
+  openClosedTab(sid, lastPaneId(sid));
   if (hasTerminalTab()) setActiveTab(sid, lastPaneId(sid));
   if (hasTerminalTab() && sid === paneSessionId()) syncTerminal();
   else if (onScreen && !wantsTerminal()) syncPanes();
@@ -23319,7 +23494,10 @@ function handlePaneShowEvent({ sessionId: sid, paneId, title, beside, alone }) {
   }
   // Beside the terminal it is in view already, and the user goes on typing.
   const split = sid === paneSessionId() && terminalSelected() && shownPaneSplit();
-  if (split && splitSideOf(split, paneId)) return;
+  if (split && splitSideOf(split, paneId)) {
+    if (splitFills.delete(sid)) syncPanes();
+    return;
+  }
   setActivePaneId(sid, paneId);
   // An agent's pane takes no focus, except from the terminal that it covers.
   if (sid === paneSessionId()) revealPane(sid, true, { focus: typing });
@@ -23331,17 +23509,17 @@ function handlePaneShowEvent({ sessionId: sid, paneId, title, beside, alone }) {
 // What the page shows now, for `claude-code-kanban screen` (formatScreen in lib/screen.js).
 function screenSnapshot() {
   const sid = paneSessionId();
-  const terminal = wantsTerminal();
   const rail = railWanted();
   const split = sid ? getPaneSplit(sid) : null;
+  const fill = splitFillSide(sid, split);
   const dockId = rail ? dockOnScreen() : null;
   const task = detailPanel.classList.contains('visible') && currentTasks.find((t) => t.id === selectedTaskId);
   return {
     onScreen: isOnScreen(),
     focusedAt: lastFocusAt,
     session: sid ? sessionCardOf(sid) : null,
-    terminal: terminal ? (terminalCovers() ? 'shown' : 'split') : sid && terminalAvailable() ? 'hidden' : null,
-    shown: split ? [split.l, split.r] : sid ? [getActivePaneId(sid)] : [],
+    terminal: terminalInView() ? (terminalCovers() ? 'shown' : 'split') : sid && terminalAvailable() ? 'hidden' : null,
+    shown: fill ? [split[fill]] : split ? [split.l, split.r] : sid ? [getActivePaneId(sid)] : [],
     panes: sid
       ? tabPanes(sid).map((p) => ({ id: p.id, kind: p.addon ? 'add-on' : p.kind, title: p.title, target: p.target }))
       : [],
@@ -23352,11 +23530,12 @@ function screenSnapshot() {
           ids: items.flatMap((it) => it.ids),
         }))
       : [],
+    closed: sid ? closedTabItems(sid).map(({ id, title }) => ({ id, title })) : [],
     card: rail ? showCardSnapshot(dockId === RAIL_CARD) : null,
     dock: rail ? dockItems().map(({ id, title }) => ({ id, title, open: id === dockId })) : [],
     dialogs: visibleDialogs(),
     drawer: !shellDrawerEl().hidden,
-    ask: terminal && isAskOnScreen(),
+    ask: isAskOnScreen(),
     panels: [task && `task #${task.id} ${task.subject}`, messagePanelOpen && 'session log'].filter(Boolean),
     sidebar: sidebarCardsInView(),
   };
@@ -23424,7 +23603,7 @@ function showCommand(cmd) {
   else if (cmd === 'dock') {
     showState.docked = !showState.docked;
     showState.collapsed = false;
-    showState.away = !wantsTerminal();
+    showState.away = !terminalInView();
   } else if (cmd === 'expand') {
     showState.collapsed = false;
     if (showState.docked) return setDockExpanded(expand);

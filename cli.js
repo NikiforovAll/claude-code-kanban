@@ -163,7 +163,7 @@ const COMMANDS = {
           '--alone': 'End the split the tab is in and show only that tab',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
         },
-        notes: '`screen` prints the tabs in the user\'s order with their numbers and ids. Leaves the terminal view when it covers the pane. `terminal` fails when the session has no running terminal: this command starts none. When another session is on screen, the user gets a toast with an Open button instead. The terminal can be in a split only when the user\'s Terminal style is "Tab"; else the tab shows alone and a warning says so. A split is saved for the session, also with no board page open.',
+        notes: '`screen` prints the tabs in the user\'s order with their numbers and ids. Leaves the terminal view when it covers the pane. `terminal` fails when the session has no running terminal: this command starts none. A tab the user closed comes back to its place. When another session is on screen, the user gets a toast with an Open button instead. The terminal can be in a split only when the user\'s Terminal style is "Tab"; else the tab shows alone and a warning says so. A split is saved for the session, also with no board page open.',
         examples: ['claude-code-kanban pane show p3', 'claude-code-kanban pane show terminal', 'claude-code-kanban pane show p3 --beside terminal'],
         run: runPaneShowCli,
       },
@@ -208,9 +208,9 @@ const COMMANDS = {
         usage: 'claude-code-kanban pane list [--session <id>] [--json]',
         flags: {
           [SESSION_FLAG]: SESSION_FLAG_HELP,
-          '--json': 'Output JSON ({rev, panes: [{id, kind, target, title, addedAt}], updatedAt, addons: [{id, kind, title, target}], tabs: [id], groups: [{id, name, color, ids}], splits: [{l, r}]}); tabs is the order of all tabs, with board and terminal',
+          '--json': 'Output JSON ({rev, panes: [{id, kind, target, title, addedAt}], updatedAt, addons: [{id, kind, title, target}], tabs: [id], groups: [{id, name, color, ids}], splits: [{l, r}], closed: [id]}); tabs is the order of the open tabs, with board and terminal, and closed the board and add-on tabs the user closed',
         },
-        notes: 'Works with no board page open. `terminal` is in the list only when the board shows a Terminal tab.',
+        notes: 'Works with no board page open. A tab the user closed is last, with `(closed)` in its kind; `pane show` brings it back. `terminal` is in the list only when the board shows a Terminal tab.',
         run: runPaneListCli,
       },
     },
@@ -1512,15 +1512,15 @@ const FIXED_TABS = [
   { id: 'terminal', kind: 'terminal', title: 'Terminal', target: '' },
 ];
 
-function printTabRow({ groups, splits }, items, tabs) {
+function printTabRow({ groups, splits, closed = [] }, items, tabs) {
   const byId = new Map(tabs.map((t) => [t.id, t]));
-  const rows = items.flatMap(({ ids, group }) => ids.map((id, i) => {
+  const rows = [...items, ...closed.map((id) => ({ ids: [id] }))].flatMap(({ ids, group }) => ids.map((id, i) => {
     const t = byId.get(id);
     // Closed between the requests.
     if (!t) return null;
     return [
       id,
-      t.dock ? `${t.kind} (dock)` : t.kind,
+      t.dock ? `${t.kind} (dock)` : closed.includes(id) ? `${t.kind} (closed)` : t.kind,
       ...(groups.length ? [group ? group.name || group.id : ''] : []),
       ...(splits.length ? [ids.length > 1 ? `${i ? 'right' : 'left'} of ${ids[1 - i]}` : ''] : []),
       t.title,
@@ -1542,7 +1542,7 @@ async function runPaneListCli(args, entry) {
     const items = rowStops(row).flatMap((s) => s.items);
     if (args.includes('--json')) {
       const tabs = items.flatMap((it) => it.ids);
-      console.log(JSON.stringify({ ...layout, addons, tabs, groups: row.groups, splits: row.splits }, null, 2));
+      console.log(JSON.stringify({ ...layout, addons, tabs, groups: row.groups, splits: row.splits, closed: row.closed ?? [] }, null, 2));
     } else printTabRow(row, items, [...FIXED_TABS, ...addons, ...layout.panes]);
     return 0;
   } catch (e) { reportCliError(e); return 1; }

@@ -32,6 +32,7 @@ async function startBoard(t) {
     api, dir,
     move: (...args) => cli(base, dir, ['move', ...args]),
     list: (...args) => cli(base, dir, ['list', ...args]),
+    show: (...args) => cli(base, dir, ['show', ...args]),
     row: async () => {
       const { tabs, groups, splits } = JSON.parse((await cli(base, dir, ['list', '--json'])).out);
       return { tabs, groups: groups.map((g) => [g.name, g.ids.join()]), splits: splits.map((p) => `${p.l}|${p.r}`) };
@@ -144,5 +145,29 @@ describe('pane move', { concurrency: true }, () => {
       post('p1', { near: 'p1', after: true }), post('p1', { near: 'p9', after: true }), post('p1', { near: 'p2' }), post('p1', { near: 'p2', after: false }),
     ]);
     assert.deepEqual(statuses.map((r) => [r.status, r.code]), [[404, 'no_pane'], [404, 'no_pane'], [400, 'bad_move'], [404, 'no_pane'], [400, 'bad_move'], [200, undefined]]);
+  });
+
+  it('leaves a closed tab where it is, and `pane show` brings it back, also as the other side of a split', async (t) => {
+    const b = await startBoard(t);
+    const { addon } = await b.api('POST', '/api/addons', { scope: S1, url: 'http://localhost:9/', title: 'Changes', place: 'pane' });
+    const before = await b.tabs();
+    const close = (id) => b.api('POST', `/api/panes/${S1}/row`, { kind: 'close', id });
+    assert.equal((await close('terminal')).status, 409);
+    assert.equal((await close('p1')).status, 409);
+    await close(addon.id);
+    await close('board');
+    assert.deepEqual(await b.tabs(), before.filter((id) => id !== 'board' && id !== addon.id));
+    assert.match((await b.move(addon.id, '--after', 'p1')).err, /is closed\. Bring it back with: claude-code-kanban pane show/);
+    const list = (await b.list()).out;
+    assert.match(list, /add-on \(closed\) +Changes/);
+    assert.match(list, /board \(closed\)/);
+    assert.deepEqual(JSON.parse((await b.list('--json')).out).closed, [addon.id, 'board']);
+    assert.equal((await b.show('Changes')).code, 0);
+    assert.deepEqual(await b.tabs(), before.filter((id) => id !== 'board'));
+    await b.show('p1', '--beside', 'board');
+    assert.deepEqual([await b.tabs(), (await b.row()).splits], [before, ['board|p1']]);
+    await close(addon.id);
+    for (const place of ['rail', 'pane']) await b.api('PUT', `/api/addons/${addon.id}/place`, { session: S1, place });
+    assert.deepEqual(await b.tabs(), before, 'a move to a tab opens it');
   });
 });

@@ -4670,13 +4670,25 @@ const hasTerminalTab = () => !terminal.unavailableReason() && terminalTabEnabled
 function otherTabs(sessionId) {
   const all = sessionAddons(sessionId);
   const onRail = all.filter((a) => a.place !== 'pane').map((a) => a.id);
-  return { addonIds: all.map((a) => a.id), hidden: hasTerminalTab() ? onRail : ['terminal', ...onRail] };
+  return {
+    addonIds: all.map((a) => a.id),
+    hidden: hasTerminalTab() ? onRail : ['terminal', ...onRail],
+    idle: !terminal.isRunning(sessionId),
+  };
 }
 const changeTabRow = (sessionId, change, others = otherTabs(sessionId)) => panes.changeRow(sessionId, others, change);
+const isClosedTab = (sessionId, id) => panes.get(sessionId).row.closed.includes(id);
+function openTab(sessionId, id) {
+  if (isClosedTab(sessionId, id)) changeTabRow(sessionId, { kind: 'open', id });
+}
 const newGroupId = () => `g${crypto.randomUUID().slice(0, 8)}`;
 
 function noTabError(sessionId, id) {
-  const error = sessionAddons(sessionId).some((a) => a.id === id)
+  const addon = sessionAddons(sessionId).find((a) => a.id === id);
+  if (isClosedTab(sessionId, id) && addon?.place !== 'rail') {
+    return { error: `The tab ${id} is closed. Bring it back with: claude-code-kanban pane show ${id}`, code: 'closed_tab' };
+  }
+  const error = addon
     ? `${id} is an add-on on the rail. Open it with: claude-code-kanban addon show ${id}, or make it a tab with: claude-code-kanban addon move ${id} --place pane`
     : `No pane ${id} in session ${sessionId}`;
   return { error, code: 'no_pane' };
@@ -4809,7 +4821,10 @@ app.post('/api/panes/:sessionId/:paneId/show', (req, res) => {
   // The terminal keeps its side, and the other tab comes to it.
   const split = paneId === 'terminal' ? { id: beside, beside: 'terminal' } : { id: paneId, beside };
   if (beside && !noSplit) changeTabRow(sessionId, { kind: 'beside', ...split });
-  else if (beside || alone === true) changeTabRow(sessionId, { kind: 'unsplit', id: paneId });
+  else {
+    openTab(sessionId, paneId);
+    if (beside || alone === true) changeTabRow(sessionId, { kind: 'unsplit', id: paneId });
+  }
   broadcast({ type: 'pane:show', sessionId, paneId, title: tabs.find((t) => t.id === paneId)?.title, beside, alone: alone === true });
   res.json({ success: true, tabs: clients.size, noSplit });
 });
@@ -4980,6 +4995,7 @@ app.put('/api/addons/:id/place', (req, res) => {
     const { session, place } = req.body || {};
     const moved = addons.move(typeof session === 'string' ? session : null, req.params.id, place);
     if (!moved) throw previewError(404, `No add-on ${req.params.id} here`, 'no_addon');
+    if (place === 'pane' && typeof session === 'string') openTab(session, req.params.id);
     res.json(moved);
   } catch (error) {
     paneRouteError(res, error, 'PUT /api/addons/:id/place');

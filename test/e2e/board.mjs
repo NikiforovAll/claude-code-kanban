@@ -1,4 +1,5 @@
 // A scratch board with the terminal on, a stand-in for claude, and add-on pages of another origin.
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -119,6 +120,11 @@ async function addonPages() {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   return { server, url: `http://127.0.0.1:${server.address().port}` };
 }
+
+export const is = async (read, want) => {
+  await waitFor(async () => JSON.stringify(await read()) === JSON.stringify(want), '', 8000).catch(() => {});
+  assert.deepEqual(await read(), want);
+};
 
 export async function startBoard() {
   // os.tmpdir() can be an 8.3 short path on Windows, and a watcher under one crashes the server.

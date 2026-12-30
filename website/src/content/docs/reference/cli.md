@@ -224,7 +224,7 @@ A site whose headers refuse framing (`X-Frame-Options` or CSP `frame-ancestors`)
 claude-code-kanban pane show <pane|board|terminal> [--beside <tab> | --alone] [--session <id>]
 ```
 
-Switches the board to a pane of the session, back to the board with `board`, or to the session's terminal with `terminal`. `terminal` works in both [Terminal styles](/claude-code-kanban/guides/panes/#terminal-tab), and fails when the session has no running terminal. If the terminal covers the pane, the board leaves the terminal. If another session is on screen, the board stays there and shows a toast with an **Open** button.
+Switches the board to a pane of the session, back to the board with `board`, or to the session's terminal with `terminal`. `terminal` works in both [Terminal styles](/claude-code-kanban/guides/panes/#terminal-tab), and fails when the session has no running terminal. If the terminal covers the pane, the board leaves the terminal. If another session is on screen, the board stays there and shows a toast with an **Open** button. A [closed tab](/claude-code-kanban/guides/panes/#closed-tabs) comes back to its place.
 
 `--beside` shows the pane in a [split](/claude-code-kanban/guides/panes/#split-view) with `terminal`, `board` or another pane. A pane that is in a split already moves to the new one. When the other tab is the selected one, it stays selected, so you can go on typing in the terminal. `--alone` ends the split the pane is in and shows only the pane.
 
@@ -266,9 +266,9 @@ Removes the pane. The shell of a shell pane ends.
 claude-code-kanban pane list [--session <id>] [--json]
 ```
 
-Lists the session's tabs in their order as a table of id, kind, title and target. The table has a column for groups and one for splits when the session has some. `terminal` is in the list only when the board shows a [Terminal tab](/claude-code-kanban/guides/panes/#terminal-tab). No board has to be open.
+Lists the session's tabs in their order as a table of id, kind, title and target. The table has a column for groups and one for splits when the session has some. A [closed tab](/claude-code-kanban/guides/panes/#closed-tabs) is at the end, with `(closed)` in its kind. `terminal` is in the list only when the board shows a [Terminal tab](/claude-code-kanban/guides/panes/#terminal-tab). No board has to be open.
 
-`--json` prints `{rev, panes: [{id, kind, target, title, addedAt}], updatedAt, addons: [{id, kind, title, target}], tabs: [id], groups: [{id, name, color, ids}], splits: [{l, r}]}`. `tabs` is the order of all tabs, and `l` and `r` are the left and right side of a split.
+`--json` prints `{rev, panes: [{id, kind, target, title, addedAt}], updatedAt, addons: [{id, kind, title, target}], tabs: [id], groups: [{id, name, color, ids}], splits: [{l, r}], closed: [id]}`. `tabs` is the order of the open tabs, `closed` has the closed ones, and `l` and `r` are the left and right side of a split.
 
 ## card
 

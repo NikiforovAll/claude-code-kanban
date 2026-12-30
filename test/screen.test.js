@@ -35,6 +35,13 @@ function pages(answers, { pick = pickScreen, all, ...opts } = {}) {
   return q.query({ type: 'x' }, pick, { all });
 }
 
+describe('closed tabs', () => {
+  it('are named after the open ones', () => {
+    assert.match(print({ closed: [{ id: 'board', title: 'Board' }, { id: 'a3', title: 'Changes' }] }), /\nClosed tabs: board, a3 "Changes" \(add-on\)/);
+    assert.doesNotMatch(print({}), /Closed tabs/);
+  });
+});
+
 describe('screen query', () => {
   it('says when no page is open and when none answers', async () => {
     assert.deepEqual(await pages([]), { status: 'no_page' });

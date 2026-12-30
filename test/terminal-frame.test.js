@@ -455,7 +455,7 @@ describe('createTerminalFrame', () => {
     const term = w.terms[0];
     let prevented = false;
     const ev = (e) => ({ type: 'keydown', preventDefault: () => (prevented = true), ...press(e) });
-    assert.equal(term.keyFilter(ev({ ctrlKey: true, key: '`', code: 'Backquote' })), false);
+    assert.equal(term.keyFilter(ev({ ctrlKey: true, key: '`', code: 'Backquote', repeat: true })), false);
     assert.ok(prevented);
     assert.deepEqual(w.posted.at(-1).message, {
       type: 'cck-term:key',
@@ -465,6 +465,7 @@ describe('createTerminalFrame', () => {
       alt: false,
       shift: false,
       meta: false,
+      repeat: true,
     });
     assert.equal(term.keyFilter(ev({ ctrlKey: true, key: 'l', code: 'KeyL' })), true);
   });

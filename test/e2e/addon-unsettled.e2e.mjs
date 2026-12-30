@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
-import { startBoard, wait, waitFor } from './board.mjs';
+import { is, startBoard, wait, waitFor } from './board.mjs';
 
 const SERVER = `require('node:http').createServer(async (req, res) => {
   let body = '';
@@ -55,10 +55,6 @@ const tab = () =>
     const t = document.querySelector(`[role="tab"][data-pane="${id}"]`);
     return t && [[...t.querySelectorAll('.pane-title, .pin-meta')].map((x) => x.textContent).join(' '), t.title.split(' · add-on')[0]];
   }, calls);
-const is = async (read, want) => {
-  await waitFor(async () => JSON.stringify(await read()) === JSON.stringify(want), '', 8000).catch(() => {});
-  assert.deepEqual(await read(), want);
-};
 const iconOf = (n) => {
   const title = n ? `Calls · ${n} ${n === 1 ? 'waits' : 'wait'} for you` : 'Calls';
   return [title, title, n > 0, false];

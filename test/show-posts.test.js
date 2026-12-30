@@ -67,6 +67,7 @@ async function board({ view, posts = ['p1', 'p2'], terminals = { s1: 't1', s2: '
   Object.assign(ctx, {
     isOnScreen: () => ctx.onScreen,
     wantsTerminal: () => ctx.terminalUp && ctx.runningTerminals.has(ctx.currentSessionId),
+    terminalInView: () => ctx.wantsTerminal(),
     hasTerminalTab: () => tabStyle,
     paneSessionId: () => ctx.currentSessionId,
     shownPaneSplit: () => null,

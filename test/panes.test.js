@@ -26,7 +26,7 @@ function memoryStore() {
 }
 
 const url = (n) => ({ kind: 'url', target: `http://localhost:${8000 + n}/` });
-const NO_ROW = { order: [], groups: [], splits: [] };
+const NO_ROW = { order: [], groups: [], splits: [], closed: [] };
 const ids = (layout) => layout.panes.map((p) => p.id);
 
 describe('pane store', () => {
@@ -175,7 +175,7 @@ describe('pane store', () => {
     a.add('s1', url(2));
     a.changeRow('s1', others, move('board', 'p2', true));
     b.changeRow('s1', others, { kind: 'split', l: 'p1', r: 'p2' });
-    assert.deepEqual(b.get('s1').row, { order: ['terminal', 'a1', 'p1', 'p2', 'board'], groups: [], splits: [{ l: 'p1', r: 'p2' }] });
+    assert.deepEqual(b.get('s1').row, { order: ['terminal', 'a1', 'p1', 'p2', 'board'], groups: [], splits: [{ l: 'p1', r: 'p2' }], closed: [] });
   });
 
   it('keeps an emptied layout, so ids and rev keep counting up', () => {

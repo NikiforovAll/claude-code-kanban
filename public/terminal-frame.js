@@ -289,7 +289,15 @@
     function forwardClaimed(e) {
       if (typesKept(e) || !handsBack(state.claims, state.forward, comboOf, e)) return false;
       e.preventDefault();
-      up('key', { key: e.key, code: e.code, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey });
+      up('key', {
+        key: e.key,
+        code: e.code,
+        ctrl: e.ctrlKey,
+        alt: e.altKey,
+        shift: e.shiftKey,
+        meta: e.metaKey,
+        repeat: e.repeat,
+      });
       return true;
     }
 

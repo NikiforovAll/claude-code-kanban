@@ -29,8 +29,19 @@ The Scratchpads app runs one scratch browser viewer per pad, and the pane frames
 - Press <kbd>[</kbd> or <kbd>]</kbd> to go to the previous or next tab, or <kbd>Ctrl+Alt+1</kbd> to <kbd>Ctrl+Alt+9</kbd> to go to tab 1 to 9. The board is tab 1, and a [tab group](#tab-groups) counts as one tab. The number keys also work from the terminal. A number without a tab is left to the terminal.
 - Drag a tab onto another tab to move it. A line on that tab shows the side it lands on. The server stores the order of all tabs for this session, so every browser shows it. Claude can move a tab too, with [`pane move`](/claude-code-kanban/reference/cli/#pane-move).
 - To close a pane, click × on its tab, middle-click the tab, or press <kbd>Alt+W</kbd>. The tab you used before it opens, and it can be the terminal.
+- The board and the tab of an add-on close in the same way, and wait as a dim icon at the right end of the tabs. See [Closed tabs](#closed-tabs).
 - Right-click a tab, or press <kbd>Shift+F10</kbd> or the <kbd>Menu</kbd> key for the tab that has focus, to copy its URL or path, open it in a new browser tab, rename it, reload it or close it. To rename, type the new title and press <kbd>Enter</kbd>, or press <kbd>Esc</kbd> to cancel. An empty title gives the pane its default title back. A file opens in the Preview dialog instead of a browser tab. The buttons at the right of the strip reload or open the pane on screen.
 - The menu of the Board tab has **Delete completed tasks** and **Delete all tasks**. Each asks you to confirm, and the delete cannot be undone.
+
+## Closed tabs
+
+When you close the board or an add-on's tab, it leaves the row and shows as a dim icon at the right end of the tabs. Click the icon to bring the tab back to its old place. The message that shows when you close it has an **Undo** button, which also brings back its split.
+
+- A closed tab belongs to this session. Other sessions do not change, and the server keeps the state, so every browser shows it.
+- The add-on stays installed. Its page is unloaded, and its server keeps running and still takes what Claude sends. A dot on the icon means that new data came or that something waits for you. To remove the add-on, use its tab menu.
+- The numbers of <kbd>Ctrl+Alt+1</kbd> to <kbd>Ctrl+Alt+9</kbd> skip closed tabs.
+- [`pane show`](/claude-code-kanban/reference/cli/#pane-show) brings a closed tab back, and [`pane list`](/claude-code-kanban/reference/cli/#pane-list) marks it with `(closed)`.
+- The terminal has no close button. The board has none while no other tab can show.
 
 ## Terminal tab
 
@@ -80,6 +91,7 @@ Show two tabs side by side, for example the board next to a report Claude is wri
 - Ask Claude to show a file next to the terminal. It runs [`pane add --beside terminal`](/claude-code-kanban/reference/cli/#pane-add).
 - Drag the divider to resize the sides, or to an edge to end the split. Double-click it to reset.
 - <kbd>Alt+←</kbd> and <kbd>Alt+→</kbd> move focus to the left or right side, also from the terminal. On macOS, use <kbd>&#123;</kbd> and <kbd>&#125;</kbd>, which work on every system.
+- Press <kbd>Alt+Enter</kbd> to fill the split with the side that has focus, the terminal too, and again to show both sides at the same widths. While a split is on screen, <kbd>Alt+Enter</kbd> does not start a new line in Claude Code: press <kbd>Ctrl+J</kbd> for that. Going to the hidden side, with its tab or with <kbd>Alt+←</kbd> or <kbd>Alt+→</kbd>, shows both sides again.
 - <kbd>[</kbd> and <kbd>]</kbd> treat a split as one tab.
 - With <kbd>Alt</kbd>, <kbd>[</kbd>, <kbd>]</kbd>, <kbd>&#123;</kbd> and <kbd>&#125;</kbd> also work while you type in a shell pane or in the terminal in the Tab style.
 - With the terminal in the **Tab** [style](#terminal-tab), it can be a side of a split too. When the terminal ends, the other side shows alone, and the split comes back when the terminal runs again.
