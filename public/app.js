@@ -19912,7 +19912,9 @@ function pushTerminalClaims() {
     const claims = keyClaims();
     const base = bridgeClaims(claims);
     sendBridgeClaimsAll(bridged, base);
-    const pageKeys = [...base.keys, ...claims.forward.flatMap(comboClaims)];
+    // These pages hold no review comments and can have a Send button of their own, so they keep Ctrl+Enter.
+    const ownKeys = base.keys.filter((k) => !REVIEW_SEND_CLAIMS.includes(k));
+    const pageKeys = [...ownKeys, ...claims.forward.flatMap(comboClaims)];
     sendHostKeys(urlFrames, { keys: pageKeys });
     sendHostKeys(dockEls, { keys: [...pageKeys, ...DOCK_CLAIMS] });
     const sig = JSON.stringify(claims);

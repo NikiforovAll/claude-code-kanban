@@ -6,7 +6,7 @@ const vm = require('vm');
 
 const src = readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
 const fn = (name) => new RegExp(`^function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(src)[0];
-const list = (name) => new RegExp(`^const ${name} = \\[[\\s\\S]*?\\];$`, 'm').exec(src)[0];
+const list = (name) => new RegExp(`^const ${name} = \\[[\\s\\S]*?\\]?\\)*;$`, 'm').exec(src)[0];
 
 function claimsOf({ plainKeys } = {}) {
   const frame = () => {
@@ -20,7 +20,8 @@ function claimsOf({ plainKeys } = {}) {
     `let terminalClaimsQueued = false;
     ${list('PANE_CLAIMS')}
     ${list('DOCK_CLAIMS')}
-    ${['comboClaims', 'sendHostKeys', 'pushTerminalClaims'].map(fn).join('\n')}
+    ${list('REVIEW_SEND_CLAIMS')}
+    ${['bridgeClaims', 'comboClaims', 'sendHostKeys', 'pushTerminalClaims'].map(fn).join('\n')}
     pushTerminalClaims();`,
     {
       URL,
@@ -32,7 +33,8 @@ function claimsOf({ plainKeys } = {}) {
       urlPaneFrames: () => [tab],
       dockFrameEls: () => [rail],
       keyClaims: () => ({ keys: [], forward: ['ctrl+alt+w'] }),
-      bridgeClaims: (c) => ({ ...c, keys: vm.runInNewContext(`${list('PANE_CLAIMS')}; PANE_CLAIMS`) }),
+      ZOOM_CLAIMS: [],
+      reviewItems: () => ['a comment that waits'],
       sendBridgeClaimsAll() {},
       sendFrameClaims() {},
       postToKanbotFrame() {},
@@ -50,6 +52,13 @@ describe('keys an add-on page hands back', () => {
     const { tab, rail } = claimsOf();
     assert.ok(hasHubKey(rail));
     assert.ok(hasHubKey(tab));
+  });
+
+  it('leave Ctrl+Enter to the page while review comments wait', () => {
+    const { tab, rail } = claimsOf();
+    const isSend = (k) => k.ctrlKey && k.key === 'Enter';
+    assert.ok(!tab.some(isSend));
+    assert.ok(!rail.some(isSend));
   });
 
   it('include a plain key only when the page names it', () => {
