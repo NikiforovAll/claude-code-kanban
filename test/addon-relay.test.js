@@ -135,6 +135,54 @@ describe('the add-on relay record', () => {
     assert.notEqual(relay.push(S1, addon, [yes('q1')]).push.id, push.id);
   });
 
+  it('removes requests with their answers, and items with the push that they leave empty', () => {
+    const { relay, changes } = open();
+    relay.update(S1, addon, two);
+    const mixed = relay.push(S1, addon, [{ action: 'later' }, yes('q1'), { action: 'later' }]).push.id;
+    const alone = relay.push(S1, addon, [yes('q2')]).push.id;
+    const { rev } = relay.read(S1, addon);
+    const after = relay.update(S1, addon, { rev, data: { results: {} }, remove: { requests: ['q1', 'q2'], items: [{ push: mixed, item: 0 }] } });
+    assert.deepEqual(after.requests, {});
+    assert.deepEqual(after.pushes.map((p) => [p.id, p.items]), [[mixed, [{ action: 'later' }]]]);
+    assert.notEqual(alone, mixed);
+    assert.equal(changes.at(-1).rev, rev + 1);
+    relay.update(S1, addon, { rev: rev + 1, remove: {} });
+    assert.equal(relay.read(S1, addon).rev, rev + 1);
+    assert.equal(relay.update(S1, addon, { requests: { q1: version('Later?') } }).requests.q1.state, 'open');
+  });
+
+  it('refuses to remove what is not in the record, an answer without its request, and from an older rev', () => {
+    const { relay } = open();
+    relay.update(S1, addon, two);
+    const { id } = relay.push(S1, addon, [{ action: 'later' }, yes('q1')]).push;
+    const before = relay.read(S1, addon);
+    const { rev } = before;
+    assert.deepEqual(faults(() => relay.update(S1, addon, { rev, remove: { requests: ['q2', 'q9'], items: [{ push: id, item: 1 }, { push: id, item: 2 }, { push: 'p9', item: 0 }, { push: id, item: 'length' }, null] } })), [
+      'remove.requests.1: no request q9',
+      'remove.items.0: answers q1: remove that request, and its answer goes with it',
+      ...[1, 2, 3, 4].map((i) => `remove.items.${i}: must be {push, item}: the id of a push and the index of an item in it`),
+    ]);
+    assert.deepEqual(faults(() => relay.update(S1, addon, { remove: { requests: 'q1', more: 1 } })), ['remove.more: is not a known field', 'remove.requests: must be a list of request ids']);
+    assert.deepEqual(faults(() => relay.update(S1, addon, { remove: ['q1'] })), ['remove: must be an object with requests and items']);
+    assert.deepEqual(faults(() => relay.update(S1, addon, { remove: { items: [{ push: id, item: 0 }] } })), ['rev: must be the rev of the record that the indexes in remove.items are from']);
+    for (const change of [{ remove: { requests: ['q1'] } }, { data: { results: {} } }]) assert.throws(() => relay.update(S1, addon, { rev: rev - 1, ...change }), (e) => e.status === 409 && e.code === 'changed');
+    assert.deepEqual(relay.read(S1, addon), before);
+  });
+
+  it('a removed push is never delivered, and one on its way keeps its items', async () => {
+    const { relay } = open();
+    const { id } = relay.push(S1, addon, [{ action: 'later' }, { action: 'later' }]).push;
+    const remove = (...items) => relay.update(S1, addon, { rev: relay.read(S1, addon).rev, remove: { items: items.map((item) => ({ push: id, item })) } });
+    await relay.deliver(S1, addon, id, async () => {
+      assert.throws(() => remove(0), (e) => e.status === 409 && e.code === 'busy');
+      return null;
+    });
+    remove(0);
+    await relay.deliver(S1, addon, id, async (_record, push) => assert.equal(push.items.length, 1));
+    remove(0);
+    await assert.rejects(relay.deliver(S1, addon, id, assert.fail), (e) => e.code === 'no_push');
+  });
+
   it('gives each written record with its change, and says when it was a reset', () => {
     const written = [];
     const { dir } = open();

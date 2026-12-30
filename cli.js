@@ -290,7 +290,7 @@ const COMMANDS = {
         usage: 'claude-code-kanban addon send <id> <file> | - [--session <id>]',
         flags: {
           '<id>': RELAY_ID_HELP,
-          '<file>': 'JSON with any of: data (replaces the shared data), requests ({<id>: {input, data}}, `input` is a name from the contract, each stays open until the user answers it), withdraw ([<id>], closes open ones), reset (true: empty the record first). `-` reads stdin',
+          '<file>': 'JSON with any of: data (replaces the shared data), requests ({<id>: {input, data}}, `input` is a name from the contract, each stays open until the user answers it), withdraw ([<id>], closes open ones), remove ({requests: [<id>], items: [{push, item}]}, deletes what the user asked to delete), reset (true: empty the record first), rev (fail when the record is not at this rev; needed with remove.items). `-` reads stdin',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
         },
         notes: 'All of the file is saved or, with an error, none. The same file again changes nothing, but one with reset starts again and drops the answers. A request does not change: withdraw it and send a new id. The user\'s answers arrive as a prompt that names a file; `addon read` shows them too. To report the result of an answered request, put it in data under the request id. `addon describe` prints the fields.',

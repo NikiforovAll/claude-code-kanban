@@ -381,6 +381,8 @@ echo '{"requests":{"q1":{"input":"version","data":{"title":"Publish 1.4.0?"}}}}'
 | `data` | What the page shows all the time. It replaces the data that is there |
 | `requests` | `{<request id>: {input, data}}`. `input` is a name from the contract. Each request stays open until you answer it |
 | `withdraw` | A list of the ids of open requests to close |
+| `remove` | `{requests, items}`. Deletes requests with their answers, and items that you sent, for good. `requests` is a list of ids, and each entry of `items` is `{push, item}`: the id of a push and the index of the item in it. `items` needs `rev`. The server of an add-on uses this when you delete something in its page |
+| `rev` | The `rev` from [`addon read`](#addon-read). The command fails when the record has changed since |
 | `reset` | `true` empties the record first, with the answers in it |
 
 The command saves all of the file or, with an error, none of it. The same file again changes nothing, unless it has `reset`. A request does not change: withdraw it and send a new id.

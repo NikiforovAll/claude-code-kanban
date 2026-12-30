@@ -167,6 +167,12 @@ button.onclick = async () => {
 - A page on the rail can stay when the user goes to another session. The next state then has another `sessionId`, so key what the user typed by it.
 - Call `push` from the click handler, with all answers in one call. With `delivered: false`, offer a button that calls `addon.deliver(r.push)`.
 
+To let the user delete something for good, the page asks your own server, and the server posts to the board: `POST <CCK_URL>/api/addons/<id>/relay/<session>` with `{"rev": 7, "remove": {"requests": ["r1"], "items": [{"push": "p3", "item": 0}]}}`.
+
+- A request takes its answer with it, and a push goes with its last item. An item that is not delivered yet never reaches the session. A delivered one is only gone from the record.
+- `rev` is the one of the record that you read. `items` needs it, and with it no update of yours, such as one of `data`, writes over a newer record. 409 `changed`: read it again. 409 `busy`: a push is on its way to the session, so try again.
+- The agent can still send a request about something deleted. Keep the deleted ids in `data`, in the same `POST`, and do not show or count those requests.
+
 The agent reads the contract and an example file with `addon describe`, sends with `addon send`, and reads the record with `addon read`. The user's answers arrive as a prompt that names a file.
 
 ## 8. Fit the dock
