@@ -1,4 +1,4 @@
-// claude-hub-sdk 1.14.0 (sha256 0c3c78a7ad72). Copied by npm run sdk:sync in claude-code-hub. Do not edit.
+// claude-hub-sdk 1.15.0 (sha256 956fa00d3449). Copied by npm run sdk:sync in claude-code-hub. Do not edit.
 // Claude Code Hub SDK: the one rule that names a key press, shared by the hub page, client.js and
 // stub.js. The hub serves it to its page as /sdk/keys.js; mount() and sdk:sync put it in front of
 // client.js and stub.js, so an app still loads one file.
@@ -120,6 +120,7 @@ var ClaudeHubModKit = (() => {
     const wrappedNames = new Set();
     const outbox = new Map();
     let sender = null;
+    let settings = Object.freeze({});
     const report = (what, err) => win.console?.error?.(`[hub mod] ${what}:`, err);
 
     function load() {
@@ -215,8 +216,32 @@ var ClaudeHubModKit = (() => {
       outbox.clear();
     }
 
+    // Mod id → its setting values. Values of a mod that this page does not load are dropped.
+    function setSettings(next) {
+      for (const id of ids) {
+        const values = next?.[id];
+        if (!values || JSON.stringify(values) === JSON.stringify(settings[id])) continue;
+        settings = Object.freeze({ ...settings, [id]: Object.freeze({ ...values }) });
+        // setAttribute makes the name lowercase, and a CSS attribute selector matches it in any case.
+        for (const [key, value] of Object.entries(values))
+          doc.documentElement.setAttribute(`data-hub-mod-${id}-${key}`, String(value));
+        emit('settings.changed', { id, settings: settings[id] });
+      }
+    }
+
+    setSettings(assets?.settings);
     load();
-    return { mod: { list, wrap, on, emit, send }, connectSender };
+    const mod = {
+      list,
+      wrap,
+      on,
+      emit,
+      send,
+      get settings() {
+        return settings;
+      },
+    };
+    return { mod, connectSender, setSettings };
   }
 
   return { createMods, TOPIC_RE };
@@ -617,6 +642,7 @@ if (typeof module === 'object' && module.exports) module.exports = ClaudeHubMoti
         appOrigins = strings(m.origins);
         adoptMotion(m.animations, origin);
         setSettings(m.settings);
+        mods.setSettings(m.modSettings);
         setStatus('live');
         if (welcome.themes.length) for (const fn of themesFns) fn(pickerThemes());
         themesFns.clear();
@@ -654,6 +680,9 @@ if (typeof module === 'object' && module.exports) module.exports = ClaudeHubMoti
             return;
           case 'hub:settings':
             if (welcome) setSettings(m.settings);
+            return;
+          case 'hub:modSettings':
+            if (welcome) mods.setSettings(m.settings);
             return;
           case 'hub:animations':
             if (welcome) adoptMotion(m.animations, origin);
