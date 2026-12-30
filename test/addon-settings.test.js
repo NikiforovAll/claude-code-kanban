@@ -86,6 +86,17 @@ describe('add-on setting values', () => {
     assert.equal(store.resolve([text('root', { scopes: ['project'] })], 'notes', IN).root.from, null);
   });
 
+  it('lists the saved value of each scope, with the reason when it is not usable', () => {
+    const { store, set } = setup();
+    set('global', { root: 'g' });
+    set('s1', { root: 's', wide: true }, 'agent');
+    const mine = { value: 's', by: 'agent' };
+    assert.deepEqual(store.layers(SETTINGS, 'notes', IN), { root: { session: mine, global: { value: 'g', by: 'user' } }, wide: { session: { value: true, by: 'agent' } } });
+    const now = [{ ...text('root'), type: 'folder' }, SETTINGS[1]];
+    assert.match(store.layers(now, 'notes', IN).root.session.error, /full path/);
+    assert.deepEqual(store.layers(SETTINGS, 'other', { sid: null, folder: null }), { root: {}, wide: {} });
+  });
+
   it('drops the values of a session that is gone or old, and keeps the wider ones', () => {
     const { set, root, store, clock } = setup();
     for (const sid of ['s1', 's2', 's3']) set(sid, { root: sid });

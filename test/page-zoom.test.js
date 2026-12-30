@@ -164,7 +164,7 @@ function board(respond = () => ({ ok: true })) {
     ctx.applyPageZoom(view.frame);
     return view;
   };
-  page.press = ctx.adjustPageZoom;
+  page.press = (view, delta) => ctx.adjustPageZoom(new URL(view.frame.src).origin, delta);
   page.save = async () => {
     const due = [...page.timers.values()];
     page.timers.clear();

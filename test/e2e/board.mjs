@@ -90,14 +90,31 @@ setInterval(() => {}, 1e6);
   return bin;
 }
 
-// /keys shares its keys with the board, /plain does not.
+// /keys shares its keys with the board, /plain does not. /settings has buttons that set a value and open the Settings window,
+// and shows the values, the saved value of each scope and the last answer.
+const SETTINGS_PAGE = `<pre id="values"></pre><pre id="layers"></pre><pre id="answer"></pre>
+<button id="set">Set</button><button id="clear">Clear</button><button id="open">Open</button><button id="wrong">Wrong</button>
+<script src="/cck-addon.js"></script><script>
+const addon = CckAddon.connect();
+const show = (id, v) => (document.getElementById(id).textContent = JSON.stringify(v));
+addon.onSettings((v, layers) => {
+  show('values', v);
+  show('layers', layers);
+});
+const on = (id, fn) => (document.getElementById(id).onclick = async () => show('answer', await fn()));
+on('set', () => addon.setSettings({ view: 'board' }));
+on('clear', () => addon.setSettings({ view: '' }));
+on('open', () => addon.openSettings('view'));
+on('wrong', () => addon.openSettings('nothing'));
+</script>`;
+
 async function addonPages() {
   const helper = fs.readFileSync(CCK_ADDON);
   const server = http.createServer((req, res) => {
     const js = req.url.startsWith('/cck-addon.js');
     res.setHeader('content-type', js ? 'text/javascript' : 'text/html');
     const keys = '<script src="/cck-addon.js"></script><script>CckAddon.keys()</script>';
-    res.end(js ? helper : `<!doctype html><title>p</title><h1>${req.url.slice(1)}</h1><button>b</button>${req.url.startsWith('/keys') ? keys : ''}`);
+    res.end(js ? helper : `<!doctype html><title>p</title><h1>${req.url.slice(1)}</h1><button>b</button>${req.url.startsWith('/keys') ? keys : req.url.startsWith('/settings') ? SETTINGS_PAGE : ''}`);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   return { server, url: `http://127.0.0.1:${server.address().port}` };
@@ -170,6 +187,7 @@ export async function startBoard() {
     call,
     stop,
     token,
+    cwd,
     keysLog: () => (fs.existsSync(path.join(dir, 'keys.log')) ? fs.readFileSync(path.join(dir, 'keys.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).join('') : ''),
     clearedTo: (id) => waitFor(() => fs.existsSync(path.join(dir, `cleared-${id}`)) && fs.readFileSync(path.join(dir, `cleared-${id}`), 'utf8'), 'the /clear'),
     async startSession(name, { terminal = true } = {}) {
@@ -189,6 +207,6 @@ export async function startBoard() {
       const { panes } = await call('GET', `/api/panes/${sid}`);
       return panes.find((p) => p.target.endsWith('notes.md')).id;
     },
-    addAddon: async (scope, page, title) => (await call('POST', '/api/addons', { url: `${pages.url}/${page}`, title, scope })).addon.id,
+    addAddon: async (scope, page, title, more) => (await call('POST', '/api/addons', { url: `${pages.url}/${page}`, title, scope, ...more })).addon.id,
   };
 }

@@ -38,7 +38,7 @@ globalThis.CckAddon = {
         board = e.origin;
         const isNew = JSON.stringify(settings) !== JSON.stringify(body);
         settings = body;
-        if (isNew) for (const fn of onSettings) fn(settings.values);
+        if (isNew) for (const fn of onSettings) fn(settings.values, settings.layers ?? {});
       } else if (type === 'cck-addon:pushResult' && e.origin === board) {
         waiting.get(n)?.(body);
         waiting.delete(n);
@@ -74,12 +74,16 @@ globalThis.CckAddon = {
         onAvailable.push(fn);
         if (available !== null) fn(available);
       },
-      // `fn` gets the values as {key: value}, now and after each change.
+      // `fn` gets the values in use as {key: value}, and the saved value of each scope as {key: {session, project, global}},
+      // now and after each change of either.
       onSettings(fn) {
         onSettings.push(fn);
-        if (settings) fn(settings.values);
+        if (settings) fn(settings.values, settings.layers ?? {});
       },
+      // The result's `values` has the value now in use for each key, and its scope: {key: {value, from}}.
       setSettings: (values) => call('cck-addon:set', { values }, settings),
+      // Opens the board's window with the settings, at the setting `key` when it is given.
+      openSettings: (key) => call('cck-addon:openSettings', { key }, settings),
       push: (items) => call('cck-addon:push', { items }),
       deliver: (push) => call('cck-addon:deliver', { push }),
     };

@@ -116,7 +116,13 @@ button.onclick = async () => {
 };
 ```
 
-`setSettings` sets the value for the session that the page shows, and counts as the user's choice. So the board takes it only just after a click or a key press on the page. An empty value (`''`) clears the session's value. Call `connect` once and use the result for the settings and the contract.
+`setSettings` sets the value for the session that the page shows, and counts as the user's choice. So the board takes it only just after a click or a key press on the page. An empty value (`''`) clears the session's value. The result has the value now in use and where it comes from: `{ok: true, values: {view: {value: 'board', from: 'session'}}}`.
+
+`onSettings` also gives the saved value of each scope, for a page that shows where a value comes from: `onSettings((values, layers) => …)`, with `layers` such as `{view: {session: 'board', global: 'list'}}`. A scope with no value is not in it. The function also runs when only `layers` changes, such as a new value for every session under the session's own.
+
+The user sees and changes the values in the board's Settings window: right-click the add-on's icon or tab, or the Settings button in its header. `addon.openSettings('view')` opens the window at that setting, and `addon.openSettings()` opens it at the first one. It needs a click or a key press too. Use it in place of your own form, for example when a folder is missing.
+
+Call `connect` once and use the result for the settings and the contract.
 
 ## 7. Talk to the session
 

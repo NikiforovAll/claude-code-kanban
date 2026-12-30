@@ -87,10 +87,15 @@ A card that is not docked shows only over the terminal. Click its icon on anothe
 
 Ask Claude to open or close an add-on, and it runs [`addon show`](/claude-code-kanban/reference/cli/#addon-show) or `addon hide`.
 
+Right-click an add-on's icon, or its tab, for its menu. With the focus on the icon or in the dock, press <kbd>Shift+F10</kbd> or the <kbd>Menu</kbd> key. The menu says where the add-on is installed, and has **Settings…** (only for an add-on with settings), **Copy URL**, **Open in new tab**, **Reload**, **Zoom** (only for a tab), **Move to a tab** or **Move to the rail**, and **Remove from…**.
+
+**Settings…** opens a window with each setting and its value for this session, for this project and for every session, then the default. The value in use is marked. **Set** or **Change** opens a field, <kbd>Enter</kbd> saves it, and **Clear** takes the value away, so the next one in the list is in use. <kbd>Esc</kbd> saves the open field and closes the window. If the value is not valid, the window stays open and says why, and a second <kbd>Esc</kbd> closes it without the value.
+
 The add-on's header has these buttons:
 
 | Button | What it does |
 |---|---|
+| Settings | Open the window with the add-on's settings. Only for an add-on that has some. |
 | Open | Open the page in a new browser tab. |
 | Expand | Widen the add-on over the page. Over the terminal it stops above the prompt. Click it again to go back to the dock width. The board keeps this choice for every add-on. |
 | Reload | Load the page again. |

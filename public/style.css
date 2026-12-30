@@ -6116,6 +6116,12 @@ body.show-resizing iframe {
   display: none;
 }
 
+/* An add-on has its own controls in that corner; its zoom is in the menu of its tab. */
+.pane-view[data-addon]:is(.keys-bridged, :not(.frame-focus)) > .pane-url-bar,
+.pane-view[data-addon] > .pane-url-bar [data-pane-zoom] {
+  display: none;
+}
+
 .pane-url-bar .icon-btn {
   width: auto;
   min-width: 26px;
@@ -9673,6 +9679,106 @@ body.light .msg-assistant .msg-text {
   max-width: 440px;
 }
 
+/* #region ADDON_SETTINGS */
+.addon-settings {
+  display: flex;
+  flex-direction: column;
+  max-width: 620px;
+  padding: 0;
+  overflow: hidden;
+}
+
+.addon-settings .modal-header {
+  margin: 0;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.addon-settings-body {
+  padding: 4px 20px 18px;
+}
+
+.addon-setting {
+  padding-top: 14px;
+}
+
+.addon-setting h4 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.addon-setting p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.addon-layers {
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  font-size: 12px;
+}
+
+.addon-layer {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: center;
+  min-height: 36px;
+  padding: 3px 8px 3px 12px;
+  color: var(--text-tertiary);
+}
+
+.addon-layer + .addon-layer {
+  border-top: 1px solid var(--border);
+}
+
+.addon-layer.used {
+  box-shadow: inset 3px 0 0 var(--accent);
+  color: var(--text-primary);
+}
+
+.addon-layer.used .addon-layer-name {
+  font-weight: 600;
+}
+
+.addon-layer code {
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.addon-layer .in-use {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--accent-text);
+}
+
+.addon-layer-acts {
+  display: flex;
+  gap: 4px;
+}
+
+.addon-layer .btn {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.addon-layer .form-input {
+  box-sizing: border-box;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.addon-layer .ns-error {
+  grid-column: 2 / -1;
+}
+/* #endregion */
+
 /* #region CONFIRM_DIALOG */
 #confirm-modal,
 #name-modal {
@@ -11437,7 +11543,8 @@ select.form-input option:checked {
   min-width: 0;
 }
 
-.ns-body select.form-input {
+.ns-body select.form-input,
+.addon-layer select.form-input {
   appearance: none;
   padding-right: 30px;
   cursor: pointer;
@@ -13268,6 +13375,41 @@ pre.mermaid[data-mermaid-error]::before {
 }
 .pane-menu-path {
   display: flex;
+}
+.addon-menu-head {
+  margin-bottom: 3px;
+  padding: 6px 8px 7px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.addon-menu-head b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+.pane-menu-zoom {
+  display: flex;
+  align-items: center;
+  padding-left: 8px;
+  font-size: 12px;
+}
+.pane-menu-zoom span {
+  flex: 1;
+}
+.pane-menu-zoom .pane-menu-item {
+  justify-content: center;
+  width: auto;
+  min-width: 28px;
+}
+.pane-menu-zoom [data-arg='0'] {
+  min-width: 48px;
+}
+.pane-menu-item.danger {
+  color: var(--danger);
 }
 .pane-menu-dir {
   flex: 0 1 auto;

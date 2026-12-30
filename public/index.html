@@ -623,6 +623,21 @@
     </div>
   </div>
 
+  <div id="addon-settings-modal" class="modal-overlay" onclick="leaveAddonSettings()">
+    <div class="modal addon-settings" onclick="event.stopPropagation()" role="dialog" aria-modal="true" aria-labelledby="addon-settings-title" aria-describedby="addon-settings-installed">
+      <div class="modal-header">
+        <div>
+          <h3 id="addon-settings-title" class="confirm-title"></h3>
+          <p id="addon-settings-installed" class="confirm-message"></p>
+        </div>
+        <button type="button" class="modal-close" aria-label="Close dialog" onclick="leaveAddonSettings()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="addon-settings-body" class="modal-body modal-zoomable addon-settings-body"></div>
+    </div>
+  </div>
+
   <div id="name-modal" class="modal-overlay" onclick="closeNameModal?.(false)">
     <div class="modal modal-sm confirm-dialog" onclick="event.stopPropagation()" role="dialog" aria-labelledby="name-modal-title">
       <div class="modal-body confirm-body">

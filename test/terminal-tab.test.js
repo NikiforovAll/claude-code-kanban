@@ -68,7 +68,7 @@ function board({ tab = true, panes = ['p1', 'p2'], order = [], running = true, a
     paneLayouts: new Map(loadedPanes ? [['s', structuredClone(served)]] : []),
     addonLists: new Map(addons === null ? [] : [['s', { global: [], session: [], ...addons }]]), addonRequests: new Map(), lastGlobalAddons: [], ADDON_VIEW: 'addon',
     addonValues: (sid) => ({ sessionId: sid }), dockSid: null, previewSessionId: null, _planSessionId: null,
-    refreshSettings() {}, unmountPane: (_sid, id) => log.push(`unmount ${id}`), showToast: (text) => log.push(text), syncMsgDetailPaneBtn() {},
+    refreshSettings() {}, redrawAddonSettings() {}, unmountPane: (_sid, id) => log.push(`unmount ${id}`), showToast: (text) => log.push(text), syncMsgDetailPaneBtn() {},
     paneSessionId: () => 's', apiPath: String.raw, fetchAddons: () => log.push('fetch add-ons'),
     paneRequest: async (method, _path, body) => {
       log.push(method === 'DELETE' ? 'DELETE' : body.kind);

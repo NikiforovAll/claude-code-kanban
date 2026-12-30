@@ -2845,8 +2845,7 @@ function applyPageZoom(frame) {
   frame.parentElement.querySelector('.pane-zoom-val').textContent = zoomLabel(zoom);
 }
 
-function adjustPageZoom(view, delta) {
-  const site = siteOfFrame(view.querySelector('.pane-url-frame'));
+function adjustPageZoom(site, delta) {
   const zoom = pageZooms.get(site) ?? 1;
   const next = nextZoom(zoom, delta);
   if (next === zoom && delta !== 0) return;
@@ -2924,7 +2923,8 @@ function zoomTarget() {
   if (isAskOnScreen()) return adjustModalZoom;
   if (isShowCardFocused()) return adjustShowZoom;
   const view = activePaneView();
-  if (view?.querySelector('.pane-url-frame')) return (delta) => adjustPageZoom(view, delta);
+  const frame = view?.querySelector('.pane-url-frame');
+  if (frame) return (delta) => adjustPageZoom(siteOfFrame(frame), delta);
   return view?.querySelector('.modal-zoomable') ? adjustModalZoom : null;
 }
 
@@ -8156,7 +8156,7 @@ const SHORTCUT_TABS = [
           },
           { keys: ['Alt', 'W'], combo: true, label: 'Close the focused pane' },
           { keys: ['Esc'], label: 'From a pane to the sidebar, when nothing in the pane or on the board is open' },
-          { keys: ['Shift', 'F10'], combo: true, label: 'Focused tab menu (or Menu key)' },
+          { keys: ['Shift', 'F10'], combo: true, label: 'Focused tab or add-on menu (or Menu key)' },
         ],
       },
       {
@@ -9519,6 +9519,7 @@ const MODAL_CLOSERS = {
   'confirm-modal': () => closeConfirmModal?.(false),
   'name-modal': () => closeNameModal?.(false),
   'pane-pop': () => cancelPanePop(),
+  'addon-settings-modal': () => leaveAddonSettings(),
 };
 
 function topModalId() {
@@ -9719,7 +9720,10 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
-  if (isMenuKey(e) && ((focusZone === 'sidebar' && sgOpenMenuForKbSelection()) || openFocusedPaneMenu())) {
+  if (
+    isMenuKey(e) &&
+    (openFocusedRailMenu() || (focusZone === 'sidebar' && sgOpenMenuForKbSelection()) || openFocusedPaneMenu())
+  ) {
     e.preventDefault();
     return;
   }
@@ -11597,7 +11601,7 @@ async function handleSessionLaunchedEvent(t) {
 async function openSessionFromOutside(id, addon) {
   if (addon) {
     const list = await getJson(`${apiPath`/api/addons`}?session=${encodeURIComponent(id)}`);
-    const entry = list && allAddons(list).find((a) => a.id === addon);
+    const entry = list && addonIn(list, addon);
     if (entry?.place === 'pane') return openAddonTab(id, addon, list);
     pendingDockAddon = { sid: id, id: addon };
     setTerminalMode(id, true);
@@ -18240,8 +18244,8 @@ function beginPaneGroupRename(groupId) {
   });
 }
 
-const paneMenuItem = (act, label, arg) =>
-  `<button class="pane-menu-item" role="menuitem" data-pane-act="${escapeHtml(act)}"${arg == null ? '' : ` data-arg="${escapeHtml(arg)}"`}>${label}</button>`;
+const paneMenuItem = (act, label, arg, cls = '') =>
+  `<button class="${escapeHtml(`pane-menu-item ${cls}`)}" role="menuitem" data-pane-act="${escapeHtml(act)}"${arg == null ? '' : ` data-arg="${escapeHtml(arg)}"`}>${label}</button>`;
 const paneGroupStyle = (color) => escapeHtml(`--g: var(--owner-${color})`);
 const paneGroupDot = (g) => `<span class="pane-menu-dot" style="${paneGroupStyle(g.color)}"></span>`;
 
@@ -18296,17 +18300,7 @@ function openPaneMenu(x, y, id) {
   const pane = paneById(id);
   if (!pane || pane.loading) return false;
   if (pane.addon) {
-    showPaneMenu(
-      x,
-      y,
-      id,
-      'Add-on actions',
-      paneMenuLabel(pane, pane.target) +
-        paneMenuItem('copy', 'Copy URL') +
-        paneMenuItem('open', 'Open in new tab') +
-        paneMenuItem('reload', 'Reload') +
-        paneMenuItem('removeAddon', 'Remove add-on'),
-    );
+    openAddonMenu(x, y, pane, paneSessionId());
     return true;
   }
   const url = pane.kind === 'url';
@@ -18374,7 +18368,9 @@ function togglePaneLink(id) {
   showToast(unlink ? 'Unlinked from session' : 'Linked to session', 'success');
 }
 
-function showPaneMenu(x, y, id, ariaLabel, html) {
+let runPaneMenu = null;
+
+function showPaneMenu(x, y, id, ariaLabel, html, run = (act, arg) => PANE_MENU_ACTIONS[act](id, arg)) {
   closePaneMenu();
   sgCloseMenu();
   const menu = document.createElement('div');
@@ -18382,8 +18378,8 @@ function showPaneMenu(x, y, id, ariaLabel, html) {
   menu.className = 'pane-menu';
   menu.setAttribute('role', 'menu');
   menu.setAttribute('aria-label', ariaLabel);
-  menu.dataset.pane = id;
   menu.innerHTML = html;
+  runPaneMenu = run;
   placeMenu(menu, x, y);
   document.addEventListener('keydown', paneMenuKeydown, true);
   menu.querySelector('.pane-menu-item').focus();
@@ -18400,10 +18396,6 @@ const PANE_MENU_ACTIONS = {
   rename: beginPaneRename,
   reload: reloadPane,
   dock: togglePaneDock,
-  removeAddon: (id) => {
-    const pane = paneById(id);
-    if (pane) removeDockItem(pane, paneSessionId());
-  },
   close: closePane,
   group: (id, to) => groupPaneTab(id, to || null),
   groupRename: beginPaneGroupRename,
@@ -18727,9 +18719,11 @@ document.addEventListener('click', (e) => {
   if (!menu) return;
   const item = e.target.closest('.pane-menu-item');
   const act = item?.dataset.paneAct;
-  if (act) PANE_MENU_ACTIONS[act](menu.dataset.pane, item.dataset.arg);
-  if (act) closePaneMenu();
-  else if (!menu.contains(e.target)) closePaneMenu(true);
+  if (act === 'zoom') return runPaneMenu(act, item.dataset.arg);
+  if (!act && menu.contains(e.target)) return;
+  // Before the action, so what it opens gives the focus back to where the menu came from.
+  closePaneMenu(true);
+  if (act) runPaneMenu(act, item.dataset.arg);
 });
 function focusSideOf(el) {
   if (el?.classList.contains('side-l')) focusPaneSide('l');
@@ -18951,7 +18945,9 @@ paneViews.addEventListener('click', (e) => {
   const retry = e.target.closest('[data-pane-retry]');
   if (retry) reloadAddonTabs((view) => view.contains(retry));
   const zoom = e.target.closest('[data-pane-zoom]');
-  if (zoom) adjustPageZoom(zoom.closest('.pane-view'), Number(zoom.dataset.paneZoom));
+  if (!zoom) return;
+  const frame = zoom.closest('.pane-view').querySelector('.pane-url-frame');
+  adjustPageZoom(siteOfFrame(frame), Number(zoom.dataset.paneZoom));
 });
 // The page keeps the keyboard: losing it would hide the notice beside the button and move the button away mid-click.
 paneViews.addEventListener('mousedown', (e) => {
@@ -19819,9 +19815,41 @@ function pageRefusal(frame, sessionId) {
 
 async function setPageSettings(frame, { values }) {
   const { id, sid } = frame.relay;
-  const out = await paneRequest('PUT', apiPath`/api/addons/${id}/settings`, { session: sid, scope: 'session', values });
-  return out.error ? pageRefused(out.error) : { ok: true };
+  const out = await putAddonSettings(sid, id, 'session', values);
+  if (out.error) return pageRefused(out.error);
+  // A value of the project or of every session comes back in use when the page clears the one of the session.
+  const now = addonIn(out, id)?.values ?? {};
+  const used = Object.keys(values).map((key) => [key, { value: now[key]?.value, from: now[key]?.from }]);
+  return { ok: true, values: Object.fromEntries(used) };
 }
+
+const putAddonSettings = (sid, id, scope, values) =>
+  paneRequest('PUT', apiPath`/api/addons/${id}/settings`, { session: sid, scope, values });
+
+function openPageSettings(frame, { key }) {
+  const { id, sid } = frame.relay;
+  const settings = addonIn(addonsOf(sid), id)?.settings;
+  if (!settings?.length) return pageRefused('The add-on has no settings');
+  if (key != null && !settings.some((s) => s.key === key)) return pageRefused(`There is no setting ${key}`);
+  openAddonSettings(sid, id, { key });
+  return { ok: true };
+}
+
+const PAGE_CALLS = {
+  'cck-addon:push': relayPush,
+  'cck-addon:deliver': relayPush,
+  'cck-addon:set': setPageSettings,
+  'cck-addon:openSettings': openPageSettings,
+};
+
+// The saved value of each scope, as {key: {session, project, global}}, without those that the setting no longer takes.
+const savedLayers = ({ settings, layers }) =>
+  Object.fromEntries(
+    settings.map(({ key }) => {
+      const taken = Object.entries(layers?.[key] ?? {}).filter(([, saved]) => !saved.error);
+      return [key, Object.fromEntries(taken.map(([scope, { value }]) => [scope, value]))];
+    }),
+  );
 
 // The page of an add-on gets the values of its settings when it connects and when one changes.
 function sendSettings(frame) {
@@ -19829,10 +19857,11 @@ function sendSettings(frame) {
   const addon = relay?.on && allAddons(addonsOf(relay.sid)).find((a) => a.id === relay.id);
   if (!addon?.settings) return;
   const values = Object.fromEntries(addon.settings.map(({ key }) => [key, addon.values[key].value]));
-  const sig = JSON.stringify([relay.sid, values]);
+  const layers = savedLayers(addon);
+  const sig = JSON.stringify([relay.sid, values, layers]);
   if (sig === relay.settingsSig) return;
   relay.settingsSig = sig;
-  postToFrame(frame, { type: 'cck-addon:settings', v: 1, sessionId: relay.sid, values });
+  postToFrame(frame, { type: 'cck-addon:settings', v: 1, sessionId: relay.sid, values, layers });
 }
 
 function refreshSettings(sid) {
@@ -19850,7 +19879,8 @@ async function relayPush(frame, { type, items, push }) {
 
 window.addEventListener('message', async (e) => {
   const { type, v, n } = e.data || {};
-  if (!['cck-addon:connect', 'cck-addon:push', 'cck-addon:deliver', 'cck-addon:set'].includes(type)) return;
+  const handle = Object.hasOwn(PAGE_CALLS, type) && PAGE_CALLS[type];
+  if (type !== 'cck-addon:connect' && !handle) return;
   const { frame } = pageFrameOf(e);
   if (!frame?.relay) return;
   if (type === 'cck-addon:connect') {
@@ -19861,7 +19891,6 @@ window.addEventListener('message', async (e) => {
     sendSettings(frame);
     return;
   }
-  const handle = type === 'cck-addon:set' ? setPageSettings : relayPush;
   const result = pageRefusal(frame, e.data.sessionId) ?? (await handle(frame, e.data));
   postToFrame(frame, { type: 'cck-addon:pushResult', n, ...result });
 });
@@ -21228,6 +21257,7 @@ const SHOW_ICONS = {
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>',
   upgrade: '<circle cx="12" cy="12" r="9"/><path d="M12 16V8M8.5 11.5 12 8l3.5 3.5"/>',
   pane: '<use href="#icon-pane"/>',
+  settings: '<path d="M4 7h8M18 7h2M4 17h2M12 17h8"/><circle cx="15" cy="7" r="3"/><circle cx="9" cy="17" r="3"/>',
   card: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M13 4v7h8"/>',
   external: '<path d="M15 3h6v6M10 14L21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   reload: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
@@ -22054,8 +22084,11 @@ function addonValues(sid) {
 const addonsOf = (sid) => addonLists.get(sid) || { global: lastGlobalAddons, session: [] };
 // A board from before the project scope sends no `project`.
 const allAddons = ({ global, project = [], session }) => [...global, ...project, ...session];
-const addonScopeText = ({ global, project }) =>
-  global ? 'every session' : project ? `every session of the project ${project}` : 'this session';
+const addonIn = (list, id) => allAddons(list).find((a) => a.id === id);
+const ADDON_SCOPES = { session: 'This session', project: 'This project', global: 'Every session' };
+const addonScope = ({ global, project }) => (global ? 'global' : project ? 'project' : 'session');
+const addonScopeText = (item) =>
+  item.project ? `every session of the project ${item.project}` : ADDON_SCOPES[addonScope(item)].toLowerCase();
 const addonsLoaded = (sid) => addonLists.has(sid) && !addonRequests.has(sid);
 const addonGlyph = (p) => p.icon || [...p.title][0]?.toUpperCase() || '?';
 
@@ -22066,11 +22099,11 @@ function addonIconHtml(p) {
   return `<span class="addon-icon" style="${escapeHtml(style)}"></span>`;
 }
 
-// The add-ons in one place with their URLs filled: the global ones, the project's, then the session's.
+// The add-ons in one place, or in both, with their URLs filled: the global ones, the project's, then the session's.
 function addonItems(sid, place) {
   const list = addonsOf(sid);
   const { global, project = [], projectPath } = list;
-  const entries = allAddons(list).filter((a) => a.place === place);
+  const entries = allAddons(list).filter((a) => !place || a.place === place);
   if (!entries.length) return [];
   const values = addonValues(sid);
   return entries.map((a) => ({
@@ -22083,8 +22116,9 @@ function addonItems(sid, place) {
     addon: true,
     global: global.includes(a),
     project: project.includes(a) ? projectPath : null,
+    place: a.place,
     run: !!a.run,
-    hasSettings: !!a.settings,
+    hasSettings: !!a.settings?.length,
   }));
 }
 
@@ -22167,6 +22201,7 @@ function applyAddons(sid, list) {
   for (const p of was) if (!ids.has(p.id)) unmountPane(sid, p.id);
   leaveGoneTab(sid);
   refreshSettings(sid);
+  redrawAddonSettings(sid);
   if (sid === dockSid) renderDockRail();
   if (sid === paneSessionId()) syncTerminal();
 }
@@ -22293,7 +22328,8 @@ function renderDockAddon(pane) {
   if (pane) {
     if (!panel.firstChild) {
       panel.innerHTML = `<header class="show-head dock-addon-head" tabindex="-1"><span class="show-nav"><span class="show-title"></span></span>
-      <span class="show-actions">${showBtnHtml('dock', 'pane', 'pane', 'Open as a pane of the session')}
+      <span class="show-actions">${showBtnHtml('dock', 'settings', 'settings', 'Settings')}
+      ${showBtnHtml('dock', 'pane', 'pane', 'Open as a pane of the session')}
       ${showBtnHtml('dock', 'open', 'external', 'Open in a new tab')}
       ${showBtnHtml('dock', 'expand', 'expand', 'Fill the page · Alt+Enter')}
       ${showBtnHtml('dock', 'reload', 'reload', 'Reload')}
@@ -22308,6 +22344,7 @@ function renderDockAddon(pane) {
     open.title = `Open ${pane.target} in a new tab`;
     open.setAttribute('aria-label', open.title);
     panel.querySelector('[data-dock="pane"]').hidden = !pane.addon;
+    panel.querySelector('[data-dock="settings"]').hidden = !pane.hasSettings;
     panel.classList.toggle('expanded', dockExpanded);
     panel.style.setProperty('--show-term-font', `${currentTerminalFontSize()}px`);
     const expand = panel.querySelector('[data-dock="expand"]');
@@ -22380,6 +22417,11 @@ function startDockAddon(pane) {
     view.replaceWith(frame);
   });
   return view;
+}
+
+function reloadDockItem(id) {
+  dropDockView(id);
+  renderDockRail();
 }
 
 async function removeDockItem(item, sid = dockSid) {
@@ -22697,6 +22739,10 @@ function initDockRail() {
     const b = e.target.closest('[data-rail]');
     if (b) dockRailCommand(b.dataset.rail);
   });
+  rail.addEventListener('contextmenu', (e) => {
+    const b = e.target.closest('[data-rail]');
+    if (b && openRailMenu(e.clientX, e.clientY, b.dataset.rail)) e.preventDefault();
+  });
   const panel = document.getElementById('dock-addon');
   panel.addEventListener('click', (e) => {
     const pane = dockActivePane();
@@ -22705,16 +22751,355 @@ function initDockRail() {
     else if (e.target.closest('[data-dock="expand"]')) setDockExpanded(!dockExpanded);
     else if (e.target.closest('[data-dock="remove"]')) removeDockItem(pane);
     else if (e.target.closest('[data-dock="pane"]')) addPane(pane.target, { sid: dockSid, show: true });
-    else if (e.target.closest('[data-dock="reload"]')) {
-      dropDockView(pane.id);
-      renderDockRail();
-    } else if (e.target.closest('[data-dock="open"], [data-pane-open]')) hub.openExternal(pane.target);
+    else if (e.target.closest('[data-dock="settings"]')) openAddonSettings(dockSid, pane.id);
+    else if (e.target.closest('[data-dock="reload"]')) reloadDockItem(pane.id);
+    else if (e.target.closest('[data-dock="open"], [data-pane-open]')) hub.openExternal(pane.target);
   });
   panel.addEventListener('pointerdown', (e) => startDockDrag(e, panel));
   panel.addEventListener('dblclick', (e) => {
     if (e.target.closest('.show-dock-edge')) resetDockWidth();
   });
 }
+
+//#region ADDON_SETTINGS
+// The menu of an add-on, the same on its rail icon and on its tab, and the window with its settings by scope.
+const addonInstalledText = (item) => `Installed for ${ADDON_SCOPES[addonScope(item)].toLowerCase()}`;
+
+function openAddonMenu(x, y, item, sid) {
+  const scope = addonScope(item);
+  const row = (act, label, cls) => paneMenuItem(act, label, null, cls);
+  showPaneMenu(
+    x,
+    y,
+    item.id,
+    `Actions of ${item.title}`,
+    `<div class="addon-menu-head" title="${escapeHtml(item.project || item.target)}"><b>${escapeHtml(item.title)}</b>${addonInstalledText(item)}</div>` +
+      (item.hasSettings ? row('settings', 'Settings…') : '') +
+      row('copy', 'Copy URL') +
+      row('open', 'Open in new tab') +
+      row('reload', 'Reload') +
+      (item.place === 'rail' ? '' : addonZoomHtml(item)) +
+      row('move', item.place === 'rail' ? 'Move to a tab' : 'Move to the rail') +
+      row('remove', `Remove from ${ADDON_SCOPES[scope].toLowerCase()}`, 'danger'),
+    (act, arg) => {
+      const now = addonItems(sid).find((a) => a.id === item.id);
+      if (now) ADDON_ACTIONS[act](now, sid, arg);
+    },
+  );
+}
+
+const addonSite = (item) => URL.parse(item.target)?.origin;
+const addonZoomLabel = (item) => zoomLabel(pageZooms.get(addonSite(item)) ?? 1);
+
+function addonZoomHtml(item) {
+  const button = (delta, label, text) =>
+    `<button class="pane-menu-item" role="menuitem" data-pane-act="zoom" data-arg="${escapeHtml(delta)}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${escapeHtml(text)}</button>`;
+  return `<div class="pane-menu-zoom" role="group" aria-label="Zoom"><span>Zoom</span>${button(-0.1, 'Smaller', '−')}${button(0, 'Reset size', addonZoomLabel(item))}${button(0.1, 'Larger', '+')}</div>`;
+}
+
+function zoomAddon(item, _sid, delta) {
+  adjustPageZoom(addonSite(item), Number(delta));
+  document.querySelector('.pane-menu-zoom [data-arg="0"]').textContent = addonZoomLabel(item);
+}
+
+const ADDON_ACTIONS = {
+  zoom: zoomAddon,
+  settings: (item, sid) => openAddonSettings(sid, item.id),
+  copy: (item) => copyText(item.target, 'URL'),
+  open: (item) => hub.openExternal(item.target),
+  reload: (item) => (item.place === 'rail' ? reloadDockItem(item.id) : reloadPane(item.id)),
+  move: moveAddon,
+  remove: removeDockItem,
+};
+
+async function moveAddon({ id, title, place }, sid) {
+  const toTab = place === 'rail';
+  const r = await paneRequest('PUT', apiPath`/api/addons/${id}/place`, {
+    session: sid,
+    place: toTab ? 'pane' : 'rail',
+  });
+  if (r.error) showToast(r.error, 'error');
+  else showToast(`${title} is now ${toTab ? 'a tab' : 'on the rail'}`, 'success');
+}
+
+const railButton = (id) => [...document.querySelectorAll('#dock-rail [data-rail]')].find((b) => b.dataset.rail === id);
+
+// A docked URL pane is not an add-on: its icon has the menu of its tab. The show card has none.
+function openRailMenu(x, y, id) {
+  const item = dockItems().find((p) => p.id === id);
+  if (!item) return false;
+  if (!item.addon) return dockSid === paneSessionId() && openPaneMenu(x, y, id);
+  openAddonMenu(x, y, item, dockSid);
+  return true;
+}
+
+// For the icon with the focus, or the item that has it in the panel.
+function openFocusedRailMenu() {
+  const btn = document.activeElement.closest('#dock-rail [data-rail]');
+  const id = btn?.dataset.rail ?? (isDockFocused() ? dockActivePane()?.id : null);
+  const at = id && railButton(id)?.getBoundingClientRect();
+  return !!at && openRailMenu(at.left + 16, at.bottom, id);
+}
+
+// {sid, id, origin, sig} while the window is open. An open field keeps its own state in `row.edit`, and a new list
+// never touches its row.
+let addonSettings = null;
+const settingsModal = document.getElementById('addon-settings-modal');
+const settingsBody = document.getElementById('addon-settings-body');
+
+const settingChoices = (s) =>
+  s.type === 'boolean'
+    ? [
+        { value: true, label: 'On' },
+        { value: false, label: 'Off' },
+      ]
+    : s.type === 'choice'
+      ? s.options
+      : null;
+
+function settingValueHtml(s, value) {
+  const choice = settingChoices(s)?.find((o) => o.value === value);
+  return choice ? escapeHtml(choice.label) : `<code>${escapeHtml(String(value))}</code>`;
+}
+
+function layerHtml(addon, s, scope, used) {
+  const saved = addon.layers?.[s.key]?.[scope];
+  const name = ADDON_SCOPES[scope] ?? 'Default';
+  const btn = (act, label) =>
+    `<button type="button" class="btn btn-secondary" data-act="${escapeHtml(act)}" aria-label="${escapeHtml(`${label} ${s.label}, ${name.toLowerCase()}`)}">${label}</button>`;
+  const noProject = scope === 'project' && !addonsOf(addonSettings.sid).projectPath;
+  let value = s.default;
+  let empty = s.required ? 'none, required' : 'none';
+  let acts = '';
+  if (scope !== 'default') {
+    value = saved?.value;
+    empty = noProject ? 'no project yet' : 'not set';
+    if (!noProject) acts = btn('edit', saved ? 'Change' : 'Set') + (saved ? btn('clear', 'Clear') : '');
+  }
+  return (
+    `<span class="addon-layer-name">${name}</span><span>${value === undefined || value === '' ? empty : settingValueHtml(s, value)}${used ? '<span class="in-use">in use</span>' : ''}</span>` +
+    `<span class="addon-layer-acts">${acts}</span>` +
+    (saved?.error ? `<div class="ns-error">Not used: it ${escapeHtml(saved.error)}</div>` : '')
+  );
+}
+
+const shownAddon = () => {
+  const list = addonLists.get(addonSettings.sid);
+  return list && addonIn(list, addonSettings.id);
+};
+const settingOf = (addon, row) => addon?.settings?.find((s) => s.key === row.dataset.key);
+
+function focusLayer(row, act) {
+  const buttons = [...row.querySelectorAll('button')];
+  (buttons.find((b) => b.dataset.act === act) || buttons[0])?.focus();
+}
+
+function drawLayer(row, addon = shownAddon()) {
+  const s = settingOf(addon, row);
+  if (!s || row.edit) return;
+  const { scope } = row.dataset;
+  const used = (addon.values[s.key].from ?? 'default') === scope;
+  const html = layerHtml(addon, s, scope, used);
+  if (row.drawn === html) return;
+  const active = row.contains(document.activeElement) && document.activeElement;
+  row.classList.toggle('used', used);
+  row.drawn = html;
+  row.innerHTML = html;
+  if (active) focusLayer(row, active.dataset.act);
+}
+
+function openAddonSettings(sid, id, { key } = {}) {
+  // The server reads index.html once, at its start.
+  if (!settingsModal) {
+    showToast('Restart the board to open the settings', 'info');
+    return;
+  }
+  const item = addonItems(sid).find((a) => a.id === id);
+  if (!item?.hasSettings) return;
+  const active = document.activeElement;
+  // focusOrigin counts the dock as part of the terminal; this window goes back to the page or the button in it.
+  const origin = active.closest('#dock-addon, #dock-rail') ? active : focusOrigin();
+  addonSettings = { sid, id, origin };
+  document.getElementById('addon-settings-title').textContent = `${item.title}: Settings`;
+  document.getElementById('addon-settings-installed').textContent = addonInstalledText(item);
+  settingsBody.replaceChildren();
+  settingsModal.classList.add('visible');
+  redrawAddonSettings(sid);
+  const rows = [...settingsBody.querySelectorAll('.addon-layer')].filter((r) => !key || r.dataset.key === key);
+  const start = [...rows.filter((r) => r.classList.contains('used')), ...rows]
+    .map((r) => r.querySelector('button'))
+    .find(Boolean);
+  if (key) start?.closest('.addon-setting').scrollIntoView({ block: 'start' });
+  (start || settingsModal.querySelector('.modal-close')).focus({ preventScroll: true });
+}
+
+function redrawAddonSettings(sid) {
+  if (addonSettings?.sid !== sid) return;
+  const addon = shownAddon();
+  if (!addon?.settings?.length) return closeAddonSettings();
+  const sig = JSON.stringify(addon.settings);
+  if (sig !== addonSettings.sig) {
+    addonSettings.sig = sig;
+    settingsBody.innerHTML = addon.settings
+      .map((s) => {
+        const scopes = [...Object.keys(ADDON_SCOPES).filter((k) => !s.scopes || s.scopes.includes(k)), 'default'];
+        const rows = scopes.map(
+          (k) => `<div class="addon-layer" data-key="${escapeHtml(s.key)}" data-scope="${escapeHtml(k)}"></div>`,
+        );
+        return `<section class="addon-setting"><h4>${escapeHtml(s.label)}</h4>${s.help ? `<p>${escapeHtml(s.help)}</p>` : ''}<div class="addon-layers">${rows.join('')}</div></section>`;
+      })
+      .join('');
+  }
+  for (const row of settingsBody.querySelectorAll('.addon-layer')) drawLayer(row, addon);
+}
+
+function closeAddonSettings() {
+  const { origin, id } = addonSettings;
+  addonSettings = null;
+  settingsModal.classList.remove('visible');
+  settingsBody.replaceChildren();
+  // A new value in the address loads the page again, and its frame had the focus.
+  returnFocusTo(origin === 'terminal' || origin?.isConnected ? origin : railButton(id));
+}
+
+// Esc, the close button and a click beside the window save what the user typed. One that cannot be saved shows why and keeps
+// the window open; the next try on the same text drops it.
+async function leaveAddonSettings() {
+  const open = addonSettings;
+  for (const row of settingsBody.querySelectorAll('.addon-layer')) {
+    await row.edit?.saving;
+    const { edit } = row;
+    if (!edit || editText(row) === edit.settled) continue;
+    edit.settled = editText(row);
+    if (!(await saveLayer(row))) return;
+  }
+  if (open && open === addonSettings) closeAddonSettings();
+}
+
+const editText = (row) => row.edit.field.value.trim();
+
+function editLayer(row) {
+  const addon = shownAddon();
+  const s = settingOf(addon, row);
+  if (!s) return;
+  const { scope } = row.dataset;
+  const saved = addon.layers?.[s.key]?.[scope]?.value;
+  const name = `${s.label}, ${ADDON_SCOPES[scope].toLowerCase()}`;
+  const choices = settingChoices(s);
+  const now = String(saved ?? (choices ? addon.values[s.key].value : ''));
+  const field = choices
+    ? `<select class="form-input" aria-label="${escapeHtml(name)}">${choices.map((o) => `<option value="${escapeHtml(String(o.value))}"${String(o.value) === now ? ' selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}</select>`
+    : `<input type="text" class="form-input" value="${escapeHtml(now)}" placeholder="${escapeHtml(s.placeholder || '')}" aria-label="${escapeHtml(name)}" autocomplete="off" data-bwignore data-1p-ignore data-lpignore="true" spellcheck="false">`;
+  const browse = s.type === 'folder' && terminalAvailable();
+  row.innerHTML =
+    `<span class="addon-layer-name">${ADDON_SCOPES[scope]}</span>${field}<span class="addon-layer-acts">` +
+    (browse ? '<button type="button" class="btn btn-secondary" data-act="browse">Browse…</button>' : '') +
+    '<button type="button" class="btn btn-primary" data-act="save">Save</button>' +
+    '<button type="button" class="btn btn-secondary" data-act="cancel">Cancel</button></span>' +
+    '<div class="ns-error" role="alert" hidden></div>';
+  row.drawn = null;
+  row.edit = { field: row.querySelector('.form-input'), settled: now.trim(), saving: null };
+  row.edit.field.focus();
+  if (!choices) row.edit.field.select();
+}
+
+function layerError(row, text) {
+  const el = row.querySelector('.ns-error');
+  el.textContent = text;
+  el.hidden = !text;
+}
+
+function endEdit(row) {
+  row.edit = null;
+  drawLayer(row);
+}
+
+// True when the value is saved. A second call waits for the first.
+function saveLayer(row) {
+  const { edit } = row;
+  edit.saving ??= (async () => {
+    const text = editText(row);
+    const out = await putLayer(row, text);
+    edit.saving = null;
+    if (!row.isConnected) return true;
+    if (out.error) {
+      layerError(row, out.error);
+      edit.field.focus();
+      return false;
+    }
+    endEdit(row);
+    return true;
+  })();
+  return edit.saving;
+}
+
+async function putLayer(row, value) {
+  const { sid, id } = addonSettings;
+  const out = await putAddonSettings(sid, id, row.dataset.scope, { [row.dataset.key]: value });
+  if (!out.error) takeAddons(sid, out);
+  return out;
+}
+
+async function browseLayer(row, btn) {
+  const { edit } = row;
+  btn.disabled = true;
+  const start = editText(row) || shownAddon()?.values[row.dataset.key].value;
+  const r = await pickFolder(start);
+  if (row.edit !== edit || !row.isConnected) return;
+  btn.disabled = false;
+  edit.field.focus();
+  if (r.error) return layerError(row, r.error);
+  if (!r.path) return;
+  edit.field.value = r.path;
+  saveLayer(row);
+}
+
+settingsBody?.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-act]');
+  const row = btn?.closest('.addon-layer');
+  if (!row) return;
+  const { act } = btn.dataset;
+  if (act === 'edit') editLayer(row);
+  else if (act === 'save') saveLayer(row);
+  else if (act === 'cancel') endEdit(row);
+  else if (act === 'browse') browseLayer(row, btn);
+  else {
+    const out = await putLayer(row, '');
+    if (out.error) showToast(out.error, 'error');
+  }
+});
+settingsBody?.addEventListener('input', (e) => layerError(e.target.closest('.addon-layer'), ''));
+
+settingsModal?.addEventListener('keydown', (e) => {
+  const row = e.target.closest('.addon-layer');
+  if (e.key === 'Escape' || (e.key === 'Enter' && row?.edit?.field === e.target)) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Enter') saveLayer(row);
+    else leaveAddonSettings();
+    return;
+  }
+  if (row && e.target.matches('button') && matchKey(e, 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight')) {
+    e.preventDefault();
+    e.stopPropagation();
+    stepLayerButton(row, e.target, e.key);
+    return;
+  }
+  loopTab(e, settingsModal);
+});
+
+// Left and Right go between the buttons of a row, Up and Down between the rows.
+function stepLayerButton(row, btn, key) {
+  const buttons = (r) => [...r.querySelectorAll('button')];
+  const across = key === 'ArrowLeft' || key === 'ArrowRight';
+  const all = across
+    ? buttons(row)
+    : [...settingsBody.querySelectorAll('.addon-layer')]
+        .filter((r) => buttons(r).length)
+        .map((r) => (r === row ? btn : buttons(r)[0]));
+  all[all.indexOf(btn) + (key === 'ArrowLeft' || key === 'ArrowUp' ? -1 : 1)]?.focus();
+}
+//#endregion
 
 async function openShowInPane() {
   const sid = showState.sessionId;
@@ -23589,6 +23974,9 @@ function setNewSessionError(text) {
   setFormError('ns-error', text);
 }
 
+const pickFolder = (start) =>
+  newSessionPost('/api/terminal/pick-folder', start ? { start } : null, 'Folder dialog failed');
+
 function setFormError(id, text) {
   const el = document.getElementById(id);
   el.textContent = text;
@@ -23644,7 +24032,7 @@ async function browseNewSessionFolder() {
   btn.textContent = 'Opening…';
   setNewSessionBusy(true);
   const start = ns.folder || ns.picked[0] || ns.projects[0];
-  const r = await newSessionPost('/api/terminal/pick-folder', start ? { start } : null, 'Folder dialog failed');
+  const r = await pickFolder(start);
   if (r.path) {
     ns.picked = [r.path, ...ns.picked.filter((p) => p !== r.path)];
     setFolderHidden(r.path, false);
