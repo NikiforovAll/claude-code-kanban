@@ -164,7 +164,8 @@ describe('the number of unsettled items on a board', () => {
     // The end of the test kills the board, which then cannot stop the server it started.
     await fetch(`http://127.0.0.1:${own}/stop`).then((r) => r.text()).catch(() => {});
     for (const stop of stops) await stop();
-    fs.rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    // Not rmSync: on Windows it does not wait between its retries, and the server can hold its folder a moment longer.
+    await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   });
 
   const api = async (method, url, body) =>

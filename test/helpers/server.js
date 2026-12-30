@@ -16,7 +16,8 @@ async function startServer(t, dir) {
     const gone = once(child, 'exit');
     child.kill();
     await gone;
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    // Not rmSync: on Windows it does not wait between its retries.
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   return new Promise((resolve, reject) => {
     let out = '';
