@@ -317,7 +317,7 @@ Puts web pages on the dock rail beside the embedded terminal. An add-on is for t
 ### addon add
 
 ```bash
-claude-code-kanban addon add <url> | --manifest <dir> [--title <text>] [--icon <glyph>] [--param <k=v> ...] [--run <cmd> [--cwd <dir>]] [--place rail|pane] [--global [--offline] [--from-sessions]] [--session <id>] [--json]
+claude-code-kanban addon add <url> | --manifest <dir> [--title <text>] [--icon <glyph>] [--param <k=v> ...] [--run <cmd> [--cwd <dir>]] [--place rail|pane] [--global [--offline [--existing]] | --project [<dir>]] [--from-sessions] [--session <id>] [--json]
 ```
 
 Adds a URL to the rail, or as a tab of the session with `--place pane`, and prints its id and title. A repeated add with no `--place` keeps the place it has. The board fills these placeholders for each session, URL-encoded: `{sessionId}`, `{cwd}`, `{project}`, and `{<name>}` from `--param <name>=<value>`. A placeholder with no value is refused, as is a URL on the board's or the hub's own origin. Quote the URL so the shell keeps the braces. `--icon` sets one or two characters on the rail button; the default is the first letter of the title. The same URL added again in the same scope prints the entry it already has. A session add-on goes when the session expires; a global one stays until `addon rm`.
@@ -326,9 +326,11 @@ Adds a URL to the rail, or as a tab of the session with `--place pane`, and prin
 
 `--manifest <dir>` adds the add-on in `<dir>` from its `addon.json`: `url`, `title`, `icon`, `run`, `place`, `agent` and `contract`, with its command run in `<dir>`. `place` is `rail` (the default) or `pane`, for a new entry only. `--place` wins over it. `agent` is a text of at most 600 characters that tells an agent how to use the add-on; `addon add` and `addon list` print it with the URL's placeholders filled. `contract` declares what an agent can send to the add-on and what the user can send back; `addon describe <id>` prints it. Like a URL, it goes to the session, and to every session with `--global`. The manifest's `id` is the entry's `key`, so the same manifest added again updates that entry and keeps its id, also after the URL changes. An entry with the same URL and no key takes the key.
 
-`--from-sessions` (with `--global`) also takes the add-on off each session that has it on its own, so no session shows it twice. A session's own values stay as its values of the global add-on.
+`--project [<dir>]` shows the add-on in every session of one project, with its worktrees: the project of the calling session, or the one in `<dir>`. The board keeps it in the config dir, not in the repo, until `addon rm`.
 
-`--offline` (with a global entry) writes `.cck/addons.json` of the config dir directly, so it needs no board and no terminal token. A running board picks the change up, and stops a server it runs for the entry when its `run`, `cwd` or URL changed, so the next open starts the new one.
+`--from-sessions` (with `--global`) also takes the add-on off each project and each session that has it on its own, so no session shows it twice. With `--project` it does so for the sessions of that project only. A session's own values stay as its values of the wider add-on.
+
+`--offline` (with a global entry) writes `.cck/addons.json` of the config dir directly, so it needs no board and no terminal token. A running board picks the change up, and stops a server it runs for the entry when its `run`, `cwd` or URL changed, so the next open starts the new one. With `--existing` it only updates the entry, and changes nothing when there is none.
 
 ### addon list
 

@@ -143,6 +143,7 @@ const WORKTREES_FILE = path.join(CCK_DIR, 'worktrees.json');
 const LINKED_DOCS_FILE = path.join(CCK_DIR, 'linked-docs.json');
 const PANES_FILE = path.join(CCK_DIR, 'panes.json');
 const ADDONS_FILE = path.join(CCK_DIR, 'addons.json');
+const ADDON_PROJECTS_FILE = path.join(CCK_DIR, 'addon-projects.json');
 const ADDON_RELAY_DIR = path.join(CCK_DIR, 'addon-relay');
 const SERVER_INFO_FILE = path.join(CCK_DIR, 'server.json');
 const TERMINAL_TOKENS_DIR = path.join(CCK_DIR, 'terminal-tokens');
@@ -428,6 +429,7 @@ function getGitBranch(cwd) {
 }
 
 const worktrees = createWorktreeStore(jsonFile(WORKTREES_FILE));
+const projectOfFolder = (dir) => worktrees.resolve(dir)?.repo || dir;
 
 function getSessionLogStat(meta) {
   if (!meta.jsonlPath) return { mtime: null, hasMessages: false };
@@ -1760,7 +1762,7 @@ app.get('/api/projects', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const byRepo = new Map();
   for (const [project, mtime] of projectActivity()) {
-    const repo = worktrees.resolve(project)?.repo || project;
+    const repo = projectOfFolder(project);
     const key = normalizeProjectPath(repo);
     let row = byRepo.get(key);
     if (!row) {
@@ -4644,8 +4646,8 @@ const PANE_RESOLVERS = new Map([
 ]);
 
 const sessionAddons = (sessionId) => {
-  const { global, session } = addons.list(sessionId);
-  return [...global, ...session];
+  const { global, project, session } = addons.list(sessionId);
+  return [...global, ...project, ...session];
 };
 
 const addonTabs = (sessionId) => sessionAddons(sessionId).filter((a) => a.place === 'pane');
@@ -4829,6 +4831,44 @@ app.delete('/api/panes/:sessionId/:paneId', (req, res) => {
 // Web pages on the dock rail or in the session's tab row (lib/addons.js). The board fills each URL for its terminal's
 // session, so the routes carry the templates; every change sends one `addon:changed` and the
 // boards refetch.
+
+// The project the sidebar shows the session in. A session with no transcript yet is known by its terminal.
+// The metadata is read at any age, because a session keeps its project and a refresh scans every transcript.
+function sessionProject(id) {
+  const folder = sessionMetadataCache[id]?.project || terminal.folderOf(id) || resolveSessionFolder(id);
+  return folder && projectOfFolder(folder);
+}
+
+const realPathOf = (dir) => {
+  try { return realpathSync.native(dir); } catch { return dir; }
+};
+
+// The project of a folder that a user or the CLI names, as the sessions and the stored entries spell it. The same folder can
+// have two paths: a junction, a symlink, a mapped drive. With no known project it is the path as the OS writes it.
+function projectOfPath(dir) {
+  const asked = projectOfFolder(path.resolve(dir));
+  const ofSessions = Object.values(sessionMetadataCache).flatMap((m) => (m.project ? [projectOfFolder(m.project)] : []));
+  const known = [...new Set([...ofSessions, ...addons.projects()])];
+  const find = (folder, spelled) => known.find((p) => normalizeProjectPath(spelled(p)) === normalizeProjectPath(folder));
+  return find(asked, (p) => p) ?? find(realPathOf(asked), realPathOf) ?? projectOfFolder(realPathOf(asked));
+}
+
+// A request names a project as `{project: <folder>}` or `{projectOf: <session id>}`. An object, so that a board from
+// before this scope refuses it and does not take it for a session id.
+function addonScope(scope) {
+  if (typeof scope === 'string' && scope) return scope;
+  if (typeof scope?.projectOf === 'string') {
+    const project = sessionProject(scope.projectOf);
+    if (!project) throw previewError(409, `The project of session ${scope.projectOf.slice(0, 8)} is not known`, 'no_project');
+    return { project };
+  }
+  if (typeof scope?.project === 'string') {
+    if (!path.isAbsolute(scope.project) || !isAllowedFolder(scope.project)) throw previewError(400, `${scope.project} is not a folder`, 'bad_project');
+    return { project: projectOfPath(scope.project) };
+  }
+  throw previewError(400, "scope must be 'global', a session id, {project} or {projectOf}", 'bad_scope');
+}
+
 // Stripped as for terminals: the board's env holds the terminal token and the hub's own vars.
 // CCK_ADDON_ID is the entry that started it; entries that start it the same way share it.
 const addonRunner = createAddonRunner({
@@ -4839,29 +4879,35 @@ process.on('exit', addonRunner.shutdown);
 const addonRelay = createAddonRelay({ dir: ADDON_RELAY_DIR, onChange: (change) => broadcast({ type: 'addon:relay', ...change }) });
 const addons = createAddonStore({
   ...stampedJsonFile(ADDONS_FILE, writeJsonAtomic),
+  projectFile: stampedJsonFile(ADDON_PROJECTS_FILE, writeJsonAtomic),
+  projectOf: sessionProject,
+  onMove: addonRelay.move,
   onChange: (all) => {
     addonRunner.retain(all);
     broadcast({ type: 'addon:changed' });
   },
   isOwnOrigin: (url) => isOwnOrigin(url, { boardPort, boardHosts, hubUrl: process.env.HUB_URL }),
 });
-chokidar.watch(ADDONS_FILE, { ignoreInitial: true }).on('all', (event) => {
+chokidar.watch([ADDONS_FILE, ADDON_PROJECTS_FILE], { ignoreInitial: true }).on('all', (event) => {
   if (event === 'add' || event === 'change') addons.reload();
 });
 
+// The folder can be gone, so its entries can still be listed and removed.
+const projectQuery = ({ query: { project } }) => (typeof project === 'string' && project ? projectOfPath(project) : undefined);
+
 app.get('/api/addons', (req, res) => {
   const sessionId = typeof req.query.session === 'string' ? req.query.session : null;
-  res.json(addons.list(sessionId));
+  res.json(addons.list(sessionId, projectQuery(req)));
 });
 
 app.post('/api/addons', (req, res) => {
   try {
-    const { scope, url, title, icon, params, run, cwd, key, place, defaultPlace, agent, contract, fromSessions } = req.body || {};
-    if (typeof scope !== 'string' || !scope) throw previewError(400, "scope must be 'global' or a session id", 'bad_scope');
+    const { scope: asked, url, title, icon, params, run, cwd, key, place, defaultPlace, agent, contract, fromSessions } = req.body || {};
+    const scope = addonScope(asked);
     // A run command is a command line the board will start, so it needs what dispatch needs.
     if (run && !terminal.authorized(req.get('x-terminal-token'))) return res.status(401).json({ error: 'invalid terminal token' });
     const result = addons.add(scope, { url, title, icon, params, run, cwd, key, place, defaultPlace, agent, contract, fromSessions });
-    res.status(result.added ? 201 : 200).json(result);
+    res.status(result.added ? 201 : 200).json({ ...result, ...(scope.project && { project: scope.project }) });
   } catch (error) {
     paneRouteError(res, error, 'POST /api/addons');
   }
@@ -4903,7 +4949,7 @@ app.patch('/api/addons/:id', (req, res) => {
 
 app.delete('/api/addons/:id', (req, res) => {
   const session = typeof req.query.session === 'string' ? req.query.session : null;
-  const removed = addons.remove(session, req.params.id);
+  const removed = addons.remove(session, req.params.id, projectQuery(req));
   if (!removed) return res.status(404).json({ error: `No add-on ${req.params.id} here`, code: 'no_addon' });
   res.json(removed);
 });
@@ -4980,14 +5026,16 @@ const readAddonJson = (dir) => readJsonOrNull(path.join(dir, 'addon.json'));
 
 app.get(ADDON_PICKER, (req, res) => {
   addons.reload();
-  res.json({ addons: pickerRows(addons.entries(), typeof req.query.session === 'string' ? req.query.session : null, readAddonJson) });
+  const session = typeof req.query.session === 'string' ? req.query.session : null;
+  const project = (session && sessionProject(session)) || null;
+  res.json({ addons: pickerRows(addons.entries(), { sessionId: session, project, projectOf: sessionProject }, readAddonJson), project });
 });
 
 app.post(`${ADDON_PICKER}/:id/copy`, (req, res) => {
   try {
     const { scope, params, fromSessions } = req.body || {};
-    if (scope !== 'global' && !isUUID(scope)) throw previewError(400, "scope must be 'global' or a session id", 'bad_scope');
-    const result = addons.copyTo(scope, req.params.id, { params, fromSessions: fromSessions === true });
+    if (typeof scope === 'string' && scope !== 'global' && !isUUID(scope)) throw previewError(400, "scope must be 'global', a session id, {project} or {projectOf}", 'bad_scope');
+    const result = addons.copyTo(addonScope(scope), req.params.id, { params, fromSessions: fromSessions === true });
     if (!result) throw previewError(404, `No add-on ${req.params.id}`, 'no_addon');
     res.json(result);
   } catch (error) {
@@ -4995,27 +5043,29 @@ app.post(`${ADDON_PICKER}/:id/copy`, (req, res) => {
   }
 });
 
-// The hub's app launcher rows (`launcher.items` in hub-app.json): the global add-ons, then the
+// The hub's app launcher rows (`launcher.items` in hub-app.json): the global add-ons, then the project and
 // session add-ons whose server this board runs, with Restart for the ones with a run command.
 const LAUNCHER_ITEMS = '/api/hub/launcher-items';
 app.get(LAUNCHER_ITEMS, async (_req, res) => {
   const shown = addons.entries().filter(({ addon, scope }) => scope === 'global' || addonRunner.owns(addon));
   const items = await Promise.all(
-    shown.map(async ({ addon: a, scope }) => {
+    shown.map(async ({ addon: a, scope, project }) => {
+      const session = scope === 'global' || project ? null : scope;
       let detail = a.url;
       try {
         detail = new URL(sampleUrl(a.url)).host;
       } catch {}
-      if (scope !== 'global') detail += ` · session ${scope.slice(0, 8)}`;
+      if (project) detail += ` · project ${path.basename(project)}`;
+      if (session) detail += ` · session ${session.slice(0, 8)}`;
       return {
         id: a.id,
         name: a.title,
         kind: 'add-on',
         detail,
         state: a.run ? await addonRunner.status(a) : '',
-        path: ADDONS_FILE,
+        path: project ? ADDON_PROJECTS_FILE : ADDONS_FILE,
         ops: a.run ? ['restart', 'remove'] : ['remove'],
-        ...(scope !== 'global' && { open: { action: 'session.open', params: { session: scope, addon: a.id } } }),
+        ...(session && { open: { action: 'session.open', params: { session, addon: a.id } } }),
       };
     }),
   );
@@ -5037,8 +5087,7 @@ app.post(`${LAUNCHER_ITEMS}/:id/restart`, async (req, res) => {
 });
 
 app.post(`${LAUNCHER_ITEMS}/:id/remove`, (req, res) => {
-  const found = addons.find(req.params.id);
-  const removed = found && addons.remove(found.scope, req.params.id);
+  const removed = addons.drop(req.params.id);
   if (!removed) return res.status(404).json({ error: `No add-on ${req.params.id}`, code: 'no_addon' });
   res.json({ message: `Removed ${removed.addon.title}` });
 });

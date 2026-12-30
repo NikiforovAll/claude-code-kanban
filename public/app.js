@@ -11456,13 +11456,14 @@ function revealPath(target) {
   postAndToast('/api/reveal', { path: target }, `in ${FILE_MANAGER}`);
 }
 
-// The global add-on with this key (the id in its addon.json) takes folders: the board shows it
+// The global or project add-on with this key (the id in its addon.json) takes folders: the board shows it
 // in the dock and sends it the folder (`cck-addon:path`).
 const FOLDER_ADDON_KEY = 'file-explorer';
 const folderWaiting = new Map();
 
 function folderAddon() {
-  const a = showState.terminalId && addonsOf(dockSid).global.find((x) => x.key === FOLDER_ADDON_KEY);
+  const { global, project = [] } = addonsOf(dockSid);
+  const a = showState.terminalId && [...global, ...project].find((x) => x.key === FOLDER_ADDON_KEY);
   return (a && dockItems().find((p) => p.id === a.id)) || null;
 }
 
@@ -11547,7 +11548,7 @@ async function handleSessionLaunchedEvent(t) {
 async function openSessionFromOutside(id, addon) {
   if (addon) {
     const list = await getJson(`${apiPath`/api/addons`}?session=${encodeURIComponent(id)}`);
-    const entry = [...(list?.global || []), ...(list?.session || [])].find((a) => a.id === addon);
+    const entry = list && allAddons(list).find((a) => a.id === addon);
     if (entry?.place === 'pane') return openAddonTab(id, addon, list);
     pendingDockAddon = { sid: id, id: addon };
     setTerminalMode(id, true);
@@ -12344,6 +12345,7 @@ function setupEventSource() {
       if (data.type === 'terminals-update' && Array.isArray(data.ids)) {
         setRunningTerminals(data.ids, data.awaitingTrust, data.programStatus);
         hintSilentStatus(data.statusSilent);
+        refetchUnknownProjects(data.ids);
       }
 
       if (data.type === 'terminal:ended' && typeof data.id === 'string') onTerminalEnded(data.id);
@@ -17230,7 +17232,7 @@ function renderPaneTabs(sid) {
         id,
         '',
         `<span class="kind addon-glyph">${escapeHtml(addonGlyph(p))}</span><span class="pane-title">${escapeHtml(p.title)}</span>`,
-        p.loading ? p.title : `${p.title} · add-on, ${p.global ? 'every session' : 'this session'}`,
+        p.loading ? p.title : `${p.title} · add-on, ${addonScopeText(p)}`,
       );
     }
     const frame = !paneFrameable(p) ? 'blocked' : paneFrames.has(`${sid}/${p.id}`) ? 'loaded' : '';
@@ -19612,8 +19614,7 @@ function sendHostKeys(frames, bridged) {
 const urlPaneFrames = () => [...paneViews.querySelectorAll('.pane-url-frame')];
 
 function isAddonOrigin(sid, origin) {
-  const { global, session } = addonsOf(sid);
-  return [...global, ...session].some((a) => URL.parse(a.url)?.origin === origin);
+  return allAddons(addonsOf(sid)).some((a) => URL.parse(a.url)?.origin === origin);
 }
 
 // The dock or URL pane frame a message came from, when the message's origin is that frame's page.
@@ -21725,30 +21726,34 @@ function addonValues(sid) {
 }
 
 const addonsOf = (sid) => addonLists.get(sid) || { global: lastGlobalAddons, session: [], params: {} };
+// A board from before the project scope sends no `project`.
+const allAddons = ({ global, project = [], session }) => [...global, ...project, ...session];
+const addonScopeText = ({ global, project }) =>
+  global ? 'every session' : project ? `every session of the project ${project}` : 'this session';
 const addonsLoaded = (sid) => addonLists.has(sid) && !addonRequests.has(sid);
 const addonGlyph = (p) => p.icon || [...p.title][0]?.toUpperCase() || '?';
 
-// The add-ons in one place with their URLs filled, the global ones first.
+// The add-ons in one place with their URLs filled: the global ones, the project's, then the session's.
 function addonItems(sid, place) {
-  const { global, session, params } = addonsOf(sid);
-  const entries = [...global.map((a) => [a, true]), ...session.map((a) => [a, false])].filter(
-    ([a]) => a.place === place,
-  );
+  const list = addonsOf(sid);
+  const { global, project = [], projectPath, params } = list;
+  const entries = allAddons(list).filter((a) => a.place === place);
   if (!entries.length) return [];
   const values = addonValues(sid);
-  return entries.map(([a, isGlobal]) => ({
+  return entries.map((a) => ({
     id: a.id,
     kind: 'url',
     title: a.title,
     icon: a.icon,
     target: fillAddonUrl(a.url, { ...a.params, ...params[a.id], ...values }),
     addon: true,
-    global: isGlobal,
+    global: global.includes(a),
+    project: project.includes(a) ? projectPath : null,
     run: !!a.run,
   }));
 }
 
-// The rail's items after the card: global add-ons, the session's, then its docked URL panes.
+// The rail's items after the card: global add-ons, the project's, the session's, then its docked URL panes.
 // The same filled URL shows once.
 function dockItems(sid = dockSid) {
   if (!sid) return [];
@@ -21827,6 +21832,13 @@ function applyAddons(sid, list) {
   leaveGoneTab(sid);
   if (sid === dockSid) renderDockRail();
   if (sid === paneSessionId()) syncTerminal();
+}
+
+// A new session's project is known from its terminal, which starts after the first list came.
+function refetchUnknownProjects(ids) {
+  for (const sid of addonsOnScreen()) {
+    if (ids.includes(sid) && addonLists.get(sid)?.projectPath === null) fetchAddons(sid);
+  }
 }
 
 // The lists of sessions off screen load again when they show.
@@ -21962,7 +21974,7 @@ function renderDockAddon(pane) {
     }
     const title = panel.querySelector('.show-title');
     title.textContent = pane.title;
-    title.title = pane.global ? `${pane.title} · every session` : pane.title;
+    title.title = pane.global || pane.project ? `${pane.title} · ${addonScopeText(pane)}` : pane.title;
     const open = panel.querySelector('[data-dock="open"]');
     open.title = `Open ${pane.target} in a new tab`;
     open.setAttribute('aria-label', open.title);
@@ -22043,10 +22055,12 @@ function startDockAddon(pane) {
 
 async function removeDockItem(item, sid = dockSid) {
   if (!item.addon) return setPaneDock(sid, item.id, false);
-  if (item.global) {
+  if (item.global || item.project) {
     const ok = await confirmModal({
-      title: 'Remove this add-on from every session?',
-      message: 'It was added with --global, so each session has it.',
+      title: `Remove this add-on from every session${item.project ? ' of the project' : ''}?`,
+      message: item.project
+        ? `It was added for the project ${item.project}, so each session of the project has it.`
+        : 'It was added with --global, so each session has it.',
       chip: item.title,
       okLabel: 'Remove',
     });

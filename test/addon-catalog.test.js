@@ -17,19 +17,34 @@ describe('pickerRows', () => {
       entry('a5', 's3', { url: 'http://localhost:4/', run: 'node b.js' }),
       entry('a6', 's3', { url: 'http://localhost:2/' }),
     ];
-    assert.deepEqual(pickerRows(entries, 's1'), [
-      { id: 'a2', key: 'files', url: 'http://localhost:2/', title: 'Files', icon: null, place: 'pane', needs: [], hints: {}, global: null, here: 'a2', sessions: 3 },
-      { id: 'a3', key: 'daily', url: 'http://localhost:1/?root={root}&s={sessionId}', title: 'Files', icon: 'D', place: 'rail', needs: ['root'], hints: {}, global: 'a3', here: null, sessions: 0 },
-      { id: 'a4', key: null, url: 'http://localhost:4/', title: 'Files', icon: null, place: 'rail', needs: [], hints: {}, global: null, here: null, sessions: 2 },
+    assert.deepEqual(pickerRows(entries, { sessionId: 's1' }), [
+      { id: 'a2', key: 'files', url: 'http://localhost:2/', title: 'Files', icon: null, place: 'pane', needs: [], hints: {}, global: null, project: null, here: 'a2', projects: [], sessions: 3, projectSessions: 0 },
+      { id: 'a3', key: 'daily', url: 'http://localhost:1/?root={root}&s={sessionId}', title: 'Files', icon: 'D', place: 'rail', needs: ['root'], hints: {}, global: 'a3', project: null, here: null, projects: [], sessions: 0, projectSessions: 0 },
+      { id: 'a4', key: null, url: 'http://localhost:4/', title: 'Files', icon: null, place: 'rail', needs: [], hints: {}, global: null, project: null, here: null, projects: [], sessions: 2, projectSessions: 0 },
     ]);
-    assert.deepEqual(pickerRows(entries, null).map((r) => r.here), [null, null, null]);
-    assert.doesNotMatch(JSON.stringify(pickerRows(entries, 's1')), /secret/);
+    assert.deepEqual(pickerRows(entries, { sessionId: null }).map((r) => r.here), [null, null, null]);
+    assert.doesNotMatch(JSON.stringify(pickerRows(entries, { sessionId: 's1' })), /secret/);
+  });
+
+  it('finds the entry of the project by any spelling of its folder, and does not count it as a session', () => {
+    const inProject = (id, project, over) => ({ ...entry(id, 'project', over), project });
+    const entries = [inProject('a1', 'C:\\App', { key: 'files' }), inProject('a2', 'C:\\Other', { key: 'files' }), entry('a3', 's2', { key: 'files' })];
+    const [row] = pickerRows(entries, { sessionId: 's1', project: 'c:/app/' });
+    assert.deepEqual([row.id, row.project, row.here, row.projects, row.sessions], ['a1', 'a1', null, ['C:\\App', 'C:\\Other'], 1]);
+    assert.equal(pickerRows(entries, { sessionId: 's1' })[0].project, null);
+    for (const root of ['C:\\', '/']) assert.equal(pickerRows(entries, { sessionId: 's1', project: root })[0].project, null);
+    assert.equal(pickerRows([inProject('a1', '/', {})], { sessionId: 's1', project: '/' })[0].project, 'a1');
+    const projectOf = (sid) => ({ s2: 'C:\\App', s3: 'C:\\Other' })[sid];
+    const more = [...entries, entry('a4', 's3', { key: 'files' })];
+    assert.deepEqual([undefined, 'c:/app/'].map((project) => pickerRows(more, { sessionId: 's1', project, projectOf })[0].projectSessions), [0, 1]);
+    const [item] = list(entries, { project: 'c:/app' });
+    assert.deepEqual([item.here, item.add, item.projects, item.sessions], ['a1', null, ['C:\\App', 'C:\\Other'], ['s2']]);
   });
 
   it('takes the hints from the addon.json in the folder of an add-on that needs a value', () => {
     const asked = [];
     const hints = (over, manifest) =>
-      pickerRows([entry('a1', 's1', { cwd: 'C:/daily', ...over })], 's1', (dir) => {
+      pickerRows([entry('a1', 's1', { cwd: 'C:/daily', ...over })], { sessionId: 's1' }, (dir) => {
         asked.push(dir);
         return manifest;
       })[0].hints;

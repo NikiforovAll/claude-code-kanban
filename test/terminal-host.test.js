@@ -110,6 +110,8 @@ describe('terminal host process', { skip: !ptyAvailable }, () => {
     await until(() => terminal.isRunning(SHELL_ID), 'state copy');
     const [listed] = await terminal.sessions();
     assert.equal(listed.id, SHELL_ID);
+    assert.equal(terminal.folderOf(SHELL_ID), listed.cwd);
+    assert.equal(terminal.folderOf('nope'), null);
     assert.equal(terminal.hasTerminal(listed.terminalId), true);
     assert.equal(terminal.hasTerminal('00000000-0000-4000-8000-000000000000'), false);
 

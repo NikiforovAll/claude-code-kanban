@@ -632,6 +632,46 @@ describe('CLI argument parsing', { concurrency: true }, () => {
     }
   });
 
+  it('addon add, list and rm take a project, and an old board is not asked to add', async () => {
+    const seen = [];
+    let old = false;
+    const item = { id: 'a3', key: 'docs', url: 'http://localhost:4300/', title: 'Docs', params: {}, place: 'rail' };
+    const srv = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => { raw += c; });
+      req.on('end', () => {
+        res.setHeader('Content-Type', 'application/json');
+        if (req.url.startsWith('/api/session/resolve')) return res.end('{"id":"abcdef12-full"}');
+        if (req.method !== 'GET') seen.push([req.method, req.url, raw && JSON.parse(raw).scope]);
+        if (req.method === 'POST') return res.end(JSON.stringify({ addon: item, added: true, project: 'C:/app' }));
+        if (req.method === 'DELETE') return res.end(JSON.stringify({ addon: item, scope: 'project', project: 'C:/app' }));
+        res.end(JSON.stringify({ global: [], ...(!old && { project: [item], projectPath: 'C:/app' }), session: [], params: {} }));
+      });
+    });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    try {
+      const dir = tempConfigDir();
+      const run = (args) => runCli(['addon', ...args], { CLAUDE_CONFIG_DIR: dir, PORT: String(srv.address().port), CLAUDE_CODE_SESSION_ID: 'abcdef' });
+      const add = await run(['add', '--project', 'http://localhost:4300/']);
+      assert.equal(add.stdout.trim(), 'a3  Docs (every session of the project)\nProject: C:/app', add.stderr);
+      assert.equal((await run(['add', 'http://localhost:4300/', '--project', dir, '--from-sessions'])).code, 0);
+      const real = path.resolve(dir);
+      assert.match((await run(['list'])).stdout, /a3 +project +rail +Docs[\s\S]*Project: C:\/app/);
+      assert.match((await run(['rm', '--key', 'docs', '--project', dir])).stdout, /^Removed add-on a3 from every session of the project C:\/app/);
+      assert.deepEqual(seen, [
+        ['POST', '/api/addons', { projectOf: 'abcdef12-full' }],
+        ['POST', '/api/addons', { project: real }],
+        ['DELETE', `/api/addons/a3?${new URLSearchParams({ project: real })}`, ''],
+      ]);
+      assert.equal((await run(['add', 'http://localhost:4300/', '--global', '--project'])).code, 1);
+      old = true;
+      const refused = await run(['add', 'http://localhost:4300/', '--project']);
+      assert.deepEqual([refused.code, /Restart it/.test(refused.stderr), seen.length], [1, true, 3]);
+    } finally {
+      srv.close();
+    }
+  });
+
   describe('card and addon commands', () => {
     const T1 = 'dddddddd-0000-0000-0000-000000000001';
     const S1 = 'abcdef12-full';
@@ -710,8 +750,8 @@ describe('CLI argument parsing', { concurrency: true }, () => {
         assert.equal(text.stdout, `TITLE  PLACE  NEEDS  USED IN\nDaily  rail   -      every session\n  Already in this session as a2.\nFiles  pane   root   other work\n  ${add}\n`, text.stderr);
         assert.ok(named.stdout.includes(`${add} --session '${S1}'\n`), named.stdout);
         assert.deepEqual(JSON.parse(json.stdout).addons, [
-          { title: 'Daily', places: ['rail'], global: true, sessions: [], needs: [], here: 'a2', add: null },
-          { title: 'Files', places: ['pane'], global: false, sessions: [{ id: S2, name: 'other work' }], needs: ['root'], here: null, add },
+          { title: 'Daily', places: ['rail'], global: true, projects: [], sessions: [], needs: [], here: 'a2', add: null },
+          { title: 'Files', places: ['pane'], global: false, projects: [], sessions: [{ id: S2, name: 'other work' }], needs: ['root'], here: null, add },
         ]);
         assert.deepEqual(b.sent, []);
       } finally {

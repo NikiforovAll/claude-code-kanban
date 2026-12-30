@@ -205,6 +205,19 @@ describe('the add-on relay record', () => {
     assert.equal(fs.readFileSync(file, 'utf8'), '{"rev":');
   });
 
+  it('moves the records to the entry that took the place of others, and the one of a session that had its own wins', () => {
+    const { relay, dir } = open();
+    const [own, project, to] = [['a1', 5], ['a2', 6], ['a3', 7]].map(([id, addedAt]) => ({ ...addon, id, addedAt }));
+    relay.update(S1, own, { data: { results: {} }, requests: { q1: version('Own') } });
+    relay.update(S1, project, { data: { results: {} }, requests: { q1: version('Project') } });
+    relay.update(S2, project, two);
+    relay.push(S2, project, [yes('q1')]);
+    relay.move([{ sid: S1, from: own, to }, { sid: null, from: project, to }]);
+    assert.equal(relay.read(S1, to).requests.q1.data.title, 'Own');
+    assert.deepEqual([relay.read(S2, to).requests.q1.state, relay.read(S2, to).pushes.length], ['answered', 1]);
+    for (const sid of [S1, S2]) assert.deepEqual(fs.readdirSync(path.join(dir, sid)), ['a3.json']);
+  });
+
   it('formats a push for the session', () => {
     const { relay } = open();
     relay.update(S1, addon, two);
@@ -342,10 +355,37 @@ describe('the add-on relay routes and CLI', () => {
     assert.equal((await api('GET', `/api/addons/${id}/relay/${S1}`)).record.pushes[0].delivered, 'doorbell');
   });
 
+  it('saves a project named by another path of its folder as the sessions spell it', async () => {
+    const link = path.join(os.tmpdir(), `cck-link-${process.pid}`);
+    fs.symlinkSync(dir, link, 'junction');
+    try {
+      const url = 'http://localhost:4999/';
+      assert.equal((await api('GET', '/api/sessions?limit=all')).status, 200);
+      const added = await api('POST', '/api/addons', { scope: { project: link }, url });
+      assert.equal(added.project, dir);
+      const seen = await api('GET', `/api/addons?session=${S1}`);
+      assert.deepEqual(seen.project.map((a) => a.url), [url]);
+      const removed = await api('DELETE', `/api/addons/${added.addon.id}?project=${encodeURIComponent(link)}`);
+      assert.equal(removed.project, dir);
+      const out = await cli(['add', url, '--project', link]);
+      assert.match(out.out, new RegExp(`Project: ${dir.replaceAll('\\', '\\\\')}`), out.err);
+      const id = out.out.split(' ')[0];
+      assert.equal((await cli(['add', url, '--global', '--offline', '--existing'])).out, 'Not in every session, so there is nothing to update.\n');
+      assert.equal((await cli(['rm', id])).code, 0);
+    } finally {
+      fs.rmdirSync(link);
+    }
+  });
+
   it('CLI: describe, send and read by key, with the session entry before the global one', async () => {
     const own = await add(S1, { key: 'publish', url: 'http://localhost:4306/', agent: 'For {sessionId}, {who}', params: { who: 'me' } });
+    // The store refuses this pair now, but an addons.json from before can hold it.
+    const shared = 'a900';
+    const storeFile = path.join(dir, '.cck', 'addons.json');
+    const store = JSON.parse(fs.readFileSync(storeFile, 'utf8'));
+    store.global.push({ id: shared, key: 'publish', url: 'http://localhost:4307/', title: manifest.title, place: 'rail', contract: manifest.contract, addedAt: Date.now() });
+    fs.writeFileSync(storeFile, JSON.stringify(store));
     await api('PATCH', `/api/addons/${own}`, { session: S1, params: { who: 'you' } });
-    const shared = await add('global', { key: 'publish', url: 'http://localhost:4307/' });
     const file = path.join(dir, 'update.json');
     fs.writeFileSync(file, JSON.stringify({ requests: { q1: version('One?') } }));
     const [describe, sent, other] = await Promise.all([cli(['describe', 'publish']), cli(['send', 'publish', file]), cli(['send', 'publish', '-'], { input: '{"data":{}}', session: S2 })]);
@@ -367,7 +407,7 @@ describe('the add-on relay routes and CLI', () => {
   });
 
   it('CLI: add --manifest --offline stores the contract, and refuses a bad one', async () => {
-    const added = await cli(['add', '--manifest', PUBLISH, '--global', '--offline']);
+    const added = await cli(['add', '--manifest', PUBLISH, '--global', '--offline', '--from-sessions']);
     assert.equal(added.code, 0, added.err);
     const stored = JSON.parse(fs.readFileSync(path.join(dir, '.cck', 'addons.json'), 'utf8')).global.find((a) => a.key === 'publish');
     assert.deepEqual(stored.contract, manifest.contract);

@@ -214,43 +214,47 @@ const COMMANDS = {
     },
   },
   addon: {
-    summary: 'Put web pages on the dock rail beside the embedded terminal, or in a tab that stays, for this session or every session',
+    summary: 'Put web pages on the dock rail beside the embedded terminal, or in a tab that stays, for this session, its project or every session',
     verbs: {
       add: {
         summary: 'Add a URL to the dock rail, or as a tab; the user opens it from there',
-        usage: 'claude-code-kanban addon add <url> | --manifest <dir> [--title <text>] [--icon <glyph>] [--param <k=v> ...] [--run <cmd> [--cwd <dir>]] [--place rail|pane] [--global [--from-sessions] [--offline]] [--session <id>] [--json]',
+        usage: 'claude-code-kanban addon add <url> | --manifest <dir> [--title <text>] [--icon <glyph>] [--param <k=v> ...] [--run <cmd> [--cwd <dir>]] [--place rail|pane] [--global [--offline [--existing]] | --project [<dir>]] [--from-sessions] [--session <id>] [--json]',
         flags: {
           '<url>': 'An http(s) URL. {sessionId}, {cwd} and {project} are filled for each session, {<name>} from --param',
           '--manifest <dir>': 'Add the add-on in <dir> from its addon.json (url, title, icon, run, place, agent, contract), run in <dir>. Its id names the entry, so a repeat add updates it',
           '--offline': 'With --global: write the board\'s addons.json directly, with no board running and no terminal token. A running board picks the change up',
+          '--existing': 'With --offline: update the entry and keep its values, and change nothing when every session does not have it',
           '--title <text>': 'Rail and header title (default: the host)',
           '--icon <glyph>': 'One or two characters on the rail button (default: the first letter of the title)',
           '--param <k=v>': 'A value for {k} in the URL; repeat for each. `addon set` changes it for one session',
           '--place <rail|pane>': '`rail`: a button beside the terminal. `pane`: a tab in the session\'s tab row. The default is the manifest\'s place, else `rail`. Use it only when the user asks for a place. A repeat add without it keeps the place',
           '--global': 'Show it in every session. Use only when the user asks for every session',
-          '--from-sessions': 'With --global: take the add-on off the single sessions that have it, in the same write. Each keeps its values',
+          '--project [<dir>]': 'Show it in every session of the project in <dir> (default: the project of the calling session), with its worktrees. Use only when the user asks for the project. Kanban saves it privately, not in the repo',
+          '--from-sessions': 'With --global: take the add-on off the projects and the single sessions that have it. With --project: off the sessions of that project only. Each session keeps its values',
           '--run <cmd>': 'The command that starts the page\'s server. The board runs it when the page opens and its localhost port does not answer, with PORT, CCK_URL and CCK_ADDON_ID set',
           '--cwd <dir>': 'Absolute folder to run --run in (default: the board\'s folder)',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
           '--json': 'Output JSON (the add-on entry)',
         },
-        notes: 'A "For the agent" line in the output, of `addon add` and `addon list`, is the add-on\'s own text on how to use it: what to write, where, and how the user\'s answers arrive. Quote the URL so the shell keeps the braces. Each value is URL-encoded when filled. A placeholder with no value is refused. A session add-on goes when the session expires; a global one stays until `addon rm`. The same URL added again in the same scope updates that entry with the --title, --icon, --param and --run it is given. --run needs the board\'s terminal, like `dispatch start`, unless --offline. The server stops with the board, on `addon rm`, and when a session add-on expires, unless another add-on starts it the same way (command, folder and port); its output goes to .cck/addons/<id>.log.',
+        notes: 'A "For the agent" line in the output, of `addon add` and `addon list`, is the add-on\'s own text on how to use it: what to write, where, and how the user\'s answers arrive. Quote the URL so the shell keeps the braces. Each value is URL-encoded when filled. A placeholder with no value is refused. A session add-on goes when the session expires; a project or global one stays until `addon rm`. An add-on that a wider scope has is refused in a narrower one. The same URL added again in the same scope updates that entry with the --title, --icon, --param and --run it is given. --run needs the board\'s terminal, like `dispatch start`, unless --offline. The server stops with the board, on `addon rm`, and when a session add-on expires, unless another add-on starts it the same way (command, folder and port); its output goes to .cck/addons/<id>.log.',
         examples: [
           'claude-code-kanban addon add --manifest ~/.claude-hub/extensions/git-changes/examples/git-changes --offline',
           'claude-code-kanban addon add "http://localhost:4100/?cwd={cwd}" --title Changes',
           'claude-code-kanban addon add "http://localhost:4200/{sessionId}" --title Notes --global',
+          'claude-code-kanban addon add "http://localhost:4300/" --title Docs --project',
           'claude-code-kanban addon add "http://localhost:4117/?cwd={cwd}" --title Changes --global --run "node server.js" --cwd C:/tools/changes',
           'claude-code-kanban addon add "http://localhost:4180/?session={sessionId}" --title Daily --run "node server.js" --cwd C:/tools/daily',
         ],
         run: runAddonAddCli,
       },
       list: {
-        summary: 'List a session\'s add-ons and their place: the global ones, then the session\'s',
-        usage: 'claude-code-kanban addon list [--all] [--session <id>] [--json]',
+        summary: 'List a session\'s add-ons and their place: the global ones, then the project\'s, then the session\'s',
+        usage: 'claude-code-kanban addon list [--all | --project <dir>] [--session <id>] [--json]',
         flags: {
           '--all': 'List every add-on of this config dir, also those of other sessions, each with the command that adds it to this session',
+          '--project <dir>': 'List the global add-ons and the ones of the project in <dir>, also when the folder is gone',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
-          '--json': 'Output JSON ({global, session, params: {<id>: {k: v}}}; with --all: {addons: [{title, places, global, sessions: [{id, name}], needs, here, add, replaces?, agent?}]}, `here` the id it already has in this session, `replaces` the id of the add-on here that `add` would overwrite)',
+          '--json': 'Output JSON ({global, project, projectPath, session, params: {<id>: {k: v}}}; with --all: {addons: [{title, places, global, projects, sessions: [{id, name}], needs, here, add, replaces?, agent?}]}, `here` the id it already has in this session, `replaces` the id of the add-on here that `add` would overwrite)',
         },
         notes: 'PLACE is where the add-on shows now. The printed command names no place: with --manifest the add-on goes where its addon.json says, else to the rail. Add --place to choose. NEEDS lists the values the add-on takes. Replace each <value> in the printed command before you run it. The values other sessions use are not shown, also those written in the address itself, because they can be wrong here or secret: ask the user for a value you do not know. The --run command, its --cwd folder and the path of the address are shown as they are, so put a secret in --param, never in those.',
         examples: ['claude-code-kanban addon list --all'],
@@ -302,7 +306,7 @@ const COMMANDS = {
           '--place <rail|pane>': '`rail`: a button beside the terminal. `pane`: a tab in the session\'s tab row',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
         },
-        notes: 'A global add-on moves in every session. A session add-on moves only from its own session. It opens nothing: the line it prints names the command that does.',
+        notes: 'A global add-on moves in every session, a project one in every session of the project. A session add-on moves only from its own session. It opens nothing: the line it prints names the command that does.',
         examples: ['claude-code-kanban addon move a8 --place pane'],
         run: runAddonMoveCli,
       },
@@ -325,12 +329,13 @@ const COMMANDS = {
         run: runAddonHideCli,
       },
       rm: {
-        summary: 'Remove an add-on, from the rail or its tab: a global one from every session',
-        usage: 'claude-code-kanban addon rm <id> | --key <key> [--offline] [--session <id>]',
+        summary: 'Remove an add-on, from the rail or its tab: a global one from every session, a project one from every session of the project',
+        usage: 'claude-code-kanban addon rm <id> | --key <key> [--offline] [--project <dir>] [--session <id>]',
         flags: {
           '<id>': 'The id `addon add` or `addon list` printed',
           '--key <key>': 'The add-on with this key, the id in its addon.json: global, or in --session. No such add-on is not an error',
-          '--offline': 'Remove from the board\'s addons.json directly, with no board running. With --key, from every session too',
+          '--offline': 'Remove from the board\'s addons.json directly, with no board running. With --key, from every project and session too',
+          '--project <dir>': 'Remove from this project, for one that is not the calling session\'s',
           [SESSION_FLAG]: SESSION_FLAG_HELP,
         },
         examples: ['claude-code-kanban addon rm a3', 'claude-code-kanban addon rm --key git-changes --offline'],
@@ -1310,7 +1315,8 @@ async function runCardRmCli(args, entry) {
   });
 }
 
-const addonRows = (list) => [...list.global, ...list.session].map(({ id, title, url, place }) => ({ id, title, target: url, place }));
+const visibleAddons = ({ global, project = [], session }) => [...global, ...project, ...session];
+const addonRows = (list) => visibleAddons(list).map(({ id, title, url, place }) => ({ id, title, target: url, place }));
 
 async function sessionAddons(sessionId) {
   const list = await cliGetJson(`/api/addons${sessionQuery({ id: sessionId })}`, 'Add-on list');
@@ -1555,7 +1561,39 @@ async function optionalSession(entry, args) {
   return sessionArgOf(args) ? resolveSessionArg(entry, args, ADDONS_WHY) : { id: null };
 }
 
-const sessionQuery = (resolved) => (resolved.id ? `?session=${encodeURIComponent(resolved.id)}` : '');
+const sessionQuery = (resolved) => {
+  const q = new URLSearchParams({ ...(resolved.id && { session: resolved.id }), ...(resolved.project && { project: resolved.project }) });
+  return q.size ? `?${q}` : '';
+};
+
+const OLD_BOARD = 'The running board does not know project add-ons. Restart it, or the hub that runs it, then try again';
+
+// `addon list|rm`: the project that --project names, else the session.
+async function addonHolder(entry, args) {
+  if (!hasFlag(args, 'project')) return optionalSession(entry, args);
+  if (flagLacksValue(args, 'project')) {
+    usageError(entry, '--project needs a folder');
+    return null;
+  }
+  return { id: null, project: cliPath(getArgValue(args, 'project')) };
+}
+
+async function addonList(holder) {
+  const list = await cliGetJson(`/api/addons${sessionQuery(holder)}`, 'Add-on list');
+  if (holder.project && !list.project) throw new Error(OLD_BOARD);
+  return list;
+}
+
+// The `scope` of a request for `addon add --project [<dir>]`, or null after the error.
+async function projectScope(entry, args, dir) {
+  const resolved = dir ? null : await resolveSessionArg(entry, args, '--project with no folder takes the project of the session.');
+  if (!dir && !resolved) return null;
+  const { project } = await cliGetJson('/api/addons', 'Add-on list');
+  if (!project) throw new Error(OLD_BOARD);
+  return dir ? { project: cliPath(dir) } : { projectOf: resolved.id };
+}
+
+const scopeText = ({ scope, project }) => (scope === 'global' ? 'every session' : project ? `every session of the project ${project}` : 'this session');
 
 // undefined without the flag, null after printing that its value is wrong.
 function placeArg(entry, args) {
@@ -1596,7 +1634,13 @@ function offlineAddons() {
   const { createAddonStore } = require('./lib/addons');
   const { stampedJsonFile } = require('./lib/stamped-json-file');
   const { writeJsonAtomic } = require('./lib/write-json-atomic');
-  return createAddonStore(stampedJsonFile(path.join(getClaudeDir(), '.cck', 'addons.json'), writeJsonAtomic));
+  const { createAddonRelay } = require('./lib/addon-relay');
+  const file = (name) => path.join(getClaudeDir(), '.cck', name);
+  return createAddonStore({
+    ...stampedJsonFile(file('addons.json'), writeJsonAtomic),
+    projectFile: stampedJsonFile(file('addon-projects.json'), writeJsonAtomic),
+    onMove: createAddonRelay({ dir: file('addon-relay'), log: console.error }).move,
+  });
 }
 
 const agentLine = ({ id, agent, relay }) =>
@@ -1614,7 +1658,10 @@ async function withAgentText(addons, sessionId, params = {}) {
 }
 
 async function runAddonAddCli(args, entry) {
-  const [urlArg] = positionals(args, ['--session', '--title', '--icon', '--param', '--run', '--cwd', '--manifest', '--place']);
+  // --project takes a folder or nothing, so a URL after it is the add-on's.
+  const projectArg = getArgValue(args, 'project');
+  const projectDir = /^https?:/i.test(projectArg ?? '') ? null : projectArg;
+  const [urlArg] = positionals(args, ['--session', '--title', '--icon', '--param', '--run', '--cwd', '--manifest', '--place', ...(projectDir ? ['--project'] : [])]);
   const manifestDir = getArgValue(args, 'manifest');
   if (!urlArg && !manifestDir) {
     printLeafHelp(entry);
@@ -1636,29 +1683,40 @@ async function runAddonAddCli(args, entry) {
   }
   const { url, run, cwd, key, defaultPlace, agent, contract } = spec;
   const isGlobal = args.includes('--global');
+  const isProject = hasFlag(args, 'project');
+  if (isGlobal && isProject) return usageError(entry, 'Pass --global or --project, not both');
   const params = addonParams(entry, argValues(args, 'param'));
   if (!params) return 1;
   const offline = args.includes('--offline');
   if (offline && !isGlobal) return usageError(entry, '--offline needs a global entry');
   const fromSessions = args.includes('--from-sessions');
-  if (fromSessions && !isGlobal) return usageError(entry, '--from-sessions needs --global');
+  if (fromSessions && !isGlobal && !isProject) return usageError(entry, '--from-sessions needs --global or --project');
   if (cwd && !run && !manifestDir) return usageError(entry, '--cwd needs --run');
+  const existing = args.includes('--existing');
+  if (existing && !offline) return usageError(entry, '--existing needs --global --offline');
   const needsToken = run && !offline;
   const token = needsToken ? readTerminalToken() : null;
   if (needsToken && !token) return 1;
-  const resolved = isGlobal ? { id: 'global' } : await resolveSessionArg(entry, args, ADDONS_WHY);
-  if (!resolved) return 1;
   try {
+    const scope = isGlobal ? 'global' : isProject ? await projectScope(entry, args, projectDir) : (await resolveSessionArg(entry, args, ADDONS_WHY))?.id;
+    if (!scope) return 1;
     const icon = getArgValue(args, 'icon') || spec.icon;
     const title = getArgValue(args, 'title') || spec.title || '';
     const fields = { ...(key && { key }), url, title, ...(icon && { icon }), params, ...(run && { run }), ...(cwd && { cwd }), ...(place && { place }), defaultPlace, ...(agent && { agent }), ...(contract !== undefined && { contract }), ...(fromSessions && { fromSessions }) };
     const out = offline
-      ? offlineAddons().add(resolved.id, fields)
-      : await cliPostJson('/api/addons', { scope: resolved.id, ...fields }, 'Add-on add', token ? { 'x-terminal-token': token } : undefined);
+      ? offlineAddons().add(scope, { ...fields, existing })
+      : await cliPostJson('/api/addons', { scope, ...fields }, 'Add-on add', token ? { 'x-terminal-token': token } : undefined);
+    if (!out && existing) {
+      console.log('Not in every session, so there is nothing to update.');
+      return 0;
+    }
     if (!out) return 1;
-    const [addon] = await withAgentText([out.addon], isGlobal ? callingSession() : resolved.id);
+    const [addon] = await withAgentText([out.addon], isGlobal || isProject ? callingSession() : scope);
+    const note = args.includes('--json') ? console.error : console.log;
+    for (const d of out.dropped ?? []) note(`Not kept: the values of the project ${d.project} for ${d.params.join(', ')}. Its sessions now use the values of every session, except a session that set its own.`);
     if (args.includes('--json')) console.log(JSON.stringify(addon, null, 2));
-    else console.log(`${addon.id}  ${addon.title} (${isGlobal ? 'every session' : 'this session'})${out.added ? '' : out.updated ? ' (updated)' : ' (already there)'}${agentLine(addon)}`);
+    else console.log(`${addon.id}  ${addon.title} (${isProject ? 'every session of the project' : scopeText({ scope })})${out.added ? '' : out.updated ? ' (updated)' : ' (already there)'}${agentLine(addon)}`);
+    if (out.project && !args.includes('--json')) console.log(`Project: ${out.project}`);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }
@@ -1675,8 +1733,10 @@ function isManifestOf(dir, { url, run }) {
 
 async function runAddonListAllCli(args, sessionId) {
   const { addonCatalog } = require('./lib/addon-catalog');
+  const list = sessionId ? await cliGetJson(`/api/addons${sessionQuery({ id: sessionId })}`, 'Add-on list').catch(() => null) : null;
   const catalog = addonCatalog(offlineAddons().entries(), {
     sessionId,
+    project: list?.projectPath,
     sessionArg: sessionId === callingSession() ? null : sessionId || '<id>',
     isManifestOf,
   });
@@ -1696,7 +1756,7 @@ async function runAddonListAllCli(args, sessionId) {
     return 0;
   }
   const rows = addons.map((a) => {
-    const users = [...(a.global ? ['every session'] : []), ...a.sessions.map((s) => s.name || s.id.slice(0, 8))];
+    const users = [...(a.global ? ['every session'] : []), ...a.projects.map((p) => `project ${p}${fs.existsSync(p) ? '' : ' (folder is gone)'}`), ...a.sessions.map((s) => s.name || s.id.slice(0, 8))];
     return [a.title, a.places.join(', '), a.needs.join(', ') || '-', users.join(', ')];
   });
   const notes = addons.map((a) => `\n  ${a.add ?? `Already in this session as ${a.here}.`}${a.replaces ? `\n  This command would replace ${a.replaces}, which this session already has.` : ''}${agentLine(a)}`);
@@ -1705,24 +1765,25 @@ async function runAddonListAllCli(args, sessionId) {
 }
 
 async function runAddonListCli(args, entry) {
-  const resolved = await optionalSession(entry, args);
+  const resolved = await addonHolder(entry, args);
   if (!resolved) return 1;
   if (args.includes('--all')) return runAddonListAllCli(args, resolved.id);
   try {
-    const list = await cliGetJson(`/api/addons${sessionQuery(resolved)}`, 'Add-on list');
-    const all = await withAgentText([...list.global, ...list.session], resolved.id, list.params);
-    list.session = all.slice(list.global.length);
-    list.global = all.slice(0, list.global.length);
+    const list = await addonList(resolved);
+    const all = await withAgentText(visibleAddons(list), resolved.id, list.params);
+    const SCOPES = ['global', 'project', 'session'].filter((s) => list[s]);
+    for (const s of SCOPES) list[s] = all.splice(0, list[s].length);
     if (args.includes('--json')) {
       console.log(JSON.stringify(list, null, 2));
       return 0;
     }
-    const rows = [...list.global.map((a) => ['global', a]), ...list.session.map((a) => ['session', a])].map(([scope, a]) => {
+    const rows = SCOPES.flatMap((s) => list[s].map((a) => [s, a])).map(([scope, a]) => {
       const params = Object.entries({ ...a.params, ...list.params[a.id] }).map(([k, v]) => `${k}=${v}`).join(' ');
       return [a.id, scope, a.place, a.title, a.url, params];
     });
     if (!rows.length) console.log('No add-ons.');
-    else printTable(['ID', 'SCOPE', 'PLACE', 'TITLE', 'URL', 'PARAMS'], rows, all.map(agentLine));
+    else printTable(['ID', 'SCOPE', 'PLACE', 'TITLE', 'URL', 'PARAMS'], rows, SCOPES.flatMap((s) => list[s]).map(agentLine));
+    if (list.project?.length) console.log(`\nProject: ${list.projectPath}`);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }
@@ -1741,7 +1802,7 @@ async function runAddonMoveCli(args, entry) {
     const out = await cliSendJson('PUT', `/api/addons/${encodeURIComponent(id)}/place`, { session: resolved.id, place }, 'Add-on move');
     if (!out) return 1;
     const where = place === 'pane' ? 'a tab' : 'on the rail';
-    console.log(`${id} "${out.addon.title}" is now ${where} in ${out.scope === 'global' ? 'every session' : 'this session'}. To show it: claude-code-kanban ${place === 'pane' ? 'pane' : 'addon'} show ${id}`);
+    console.log(`${id} "${out.addon.title}" is now ${where} in ${scopeText(out)}. To show it: claude-code-kanban ${place === 'pane' ? 'pane' : 'addon'} show ${id}`);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }
@@ -1773,8 +1834,10 @@ async function relayTarget(args, entry, words) {
   const resolved = await resolveSessionArg(entry, args, 'an add-on\'s record is stored per session.');
   if (!resolved) return null;
   const [word, file] = given;
-  const { global, session, params } = await cliGetJson(`/api/addons${sessionQuery(resolved)}`, 'Add-on list');
-  const addon = [...session, ...global].find((a) => a.id === word) ?? [...session, ...global].find((a) => a.key === word);
+  const list = await addonList(resolved);
+  const { params } = list;
+  const nearest = visibleAddons(list).reverse();
+  const addon = nearest.find((a) => a.id === word) ?? nearest.find((a) => a.key === word);
   if (!addon) {
     console.error(`No add-on ${word} in session ${resolved.id.slice(0, 8)}. List them with: claude-code-kanban addon list`);
     return null;
@@ -1827,7 +1890,7 @@ async function runAddonReadCli(args, entry) {
 }
 
 async function runAddonRmCli(args, entry) {
-  const [idArg] = positionals(args, ['--session', '--key']);
+  const [idArg] = positionals(args, ['--session', '--key', '--project']);
   const key = getArgValue(args, 'key');
   if (!idArg && !key) {
     printLeafHelp(entry);
@@ -1835,7 +1898,7 @@ async function runAddonRmCli(args, entry) {
   }
   if (idArg && key) return usageError(entry, 'Pass an id or --key, not both');
   const offline = args.includes('--offline');
-  const resolved = offline ? {} : await optionalSession(entry, args);
+  const resolved = offline ? {} : await addonHolder(entry, args);
   if (!resolved) return 1;
   try {
     const store = offline ? offlineAddons() : null;
@@ -1849,16 +1912,15 @@ async function runAddonRmCli(args, entry) {
         else console.error(`No add-on ${idArg}`);
         return key ? 0 : 1;
       }
-      for (const { addon, scope } of found) {
-        store.remove(scope === 'global' ? null : scope, addon.id);
-        console.log(`Removed add-on ${addon.id}${scope === 'global' ? ' from every session' : ` from session ${scope.slice(0, 8)}`}`);
+      for (const { addon, scope, project } of found) {
+        store.drop(addon.id);
+        console.log(`Removed add-on ${addon.id} from ${scope === 'global' || project ? scopeText({ scope, project }) : `session ${scope.slice(0, 8)}`}`);
       }
       return 0;
     }
     let id = idArg;
     if (key) {
-      const list = await cliGetJson(`/api/addons${sessionQuery(resolved)}`, 'Add-on list');
-      id = [...list.global, ...list.session].find((a) => a.key === key)?.id;
+      id = visibleAddons(await addonList(resolved)).find((a) => a.key === key)?.id;
     }
     if (!id) {
       console.log(`No add-on has the key ${key}`);
@@ -1871,7 +1933,7 @@ async function runAddonRmCli(args, entry) {
       'Add-on rm',
     );
     if (!out) return 1;
-    console.log(`Removed add-on ${id}${out.scope === 'global' ? ' from every session' : ''}`);
+    console.log(`Removed add-on ${id}${out.scope === 'global' || out.project ? ` from ${scopeText(out)}` : ''}`);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }
