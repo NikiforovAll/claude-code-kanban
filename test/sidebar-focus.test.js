@@ -5,12 +5,12 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const src = readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
-const fn = (name) => new RegExp(`^function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(src)[0];
+const fn = (name) => new RegExp(`^function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(src)[0];
 
 // `at` is where the real focus is: body, sidebar, terminal, pane, drawer, dock or card.
 function press({ at = 'body', zone = 'board', terminal = false, pane = null, drawer = false, modal = false, cards = true }) {
   const calls = [];
-  const active = { at, closest: () => (at === 'sidebar' ? {} : null), blur: () => calls.push('blur') };
+  const active = { at, closest: (sel) => (at === 'sidebar' && sel === '.sidebar' ? {} : null), blur: () => calls.push('blur') };
   const ctx = vm.createContext({
     document: { activeElement: active, querySelector: () => (cards ? {} : null) },
     terminalPane: { contains: (el) => el.at === 'terminal' },
@@ -35,7 +35,7 @@ function press({ at = 'body', zone = 'board', terminal = false, pane = null, dra
     focusPaneTarget: (to) => calls.push(to),
     focusTerminalPane: () => calls.push('terminal'),
   });
-  vm.runInContext(`${fn('contentFocused')}\n${fn('toggleSidebarFocus')}`, ctx);
+  vm.runInContext(`${['focusArea', 'focusContent', 'contentTarget', 'toggleSidebarFocus'].map(fn).join('\n')}`, ctx);
   ctx.toggleSidebarFocus();
   assert.equal(at === 'card' && ctx.showState.frameFocused, modal && at === 'card');
   return calls;

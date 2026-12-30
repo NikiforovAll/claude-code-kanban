@@ -1,0 +1,58 @@
+// What the rail and its panel hold, apart from the page. Each owner (the terminal on screen) has one record:
+// `{open, last, collapsed, expanded, docked, post, marked}`. `open` is the item in the panel, RAIL_CARD, the id of an
+// add-on or null, and `last` the item last on screen. The rest is the show card's view: its flags, the id of the
+// selected post, and the posts not seen yet as {id: 'new' | 'updated'}.
+
+const RAIL_CARD = 'show';
+const CARD_FLAGS = ['collapsed', 'expanded', 'docked'];
+
+const newRail = () => ({ open: RAIL_CARD, collapsed: true });
+const isAddonOpen = (rail) => !!rail.open && rail.open !== RAIL_CARD;
+
+// Always the same keys in the same order, so two records with the same content are the same JSON.
+function cleanRail(rail) {
+  const next = { open: rail.open ?? null };
+  if (rail.last) next.last = rail.last;
+  for (const flag of CARD_FLAGS) if (rail[flag]) next[flag] = true;
+  if (rail.post) next.post = rail.post;
+  if (Object.keys(rail.marked ?? {}).length) next.marked = { ...rail.marked };
+  return next;
+}
+
+// Before cck 7.49 the card's view, the open add-on and the last item were three maps. The oldest views are a string.
+function railsFromMaps(views, addons, last) {
+  const rails = {};
+  for (const tid of new Set([views, addons, last].flatMap(Object.keys))) {
+    const view = typeof views[tid] === 'string' ? { [views[tid]]: true } : (views[tid] ?? newRail());
+    rails[tid] = cleanRail({ ...view, open: addons[tid] ?? (view.closed ? null : RAIL_CARD), last: last[tid] });
+  }
+  return rails;
+}
+
+const railItems = (ids, hasCard) => (hasCard ? [RAIL_CARD, ...ids] : ids);
+
+// The item in the panel: an add-on that was removed, or a card with no posts, shows nothing.
+const shownItem = (rail, items) => (items.includes(rail.open) ? rail.open : null);
+
+const itemToFocus = (rail, items) => (items.includes(rail.last) ? rail.last : (items[0] ?? null));
+
+// With nothing in the panel, down starts at the first item and up at the last.
+function stepItem(items, current, dir) {
+  const i = items.indexOf(current);
+  return items[i < 0 ? (dir > 0 ? 0 : items.length - 1) : (i + dir + items.length) % items.length] ?? null;
+}
+
+if (typeof module === 'object' && module.exports) {
+  module.exports = {
+    RAIL_CARD,
+    CARD_FLAGS,
+    newRail,
+    isAddonOpen,
+    cleanRail,
+    railsFromMaps,
+    railItems,
+    shownItem,
+    itemToFocus,
+    stepItem,
+  };
+}

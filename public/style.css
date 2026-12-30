@@ -5110,7 +5110,8 @@ body.show-resizing iframe {
   cursor: pointer;
 }
 
-.show-reopen[hidden] {
+.show-reopen[hidden],
+.dock-rail-on .show-reopen {
   display: none;
 }
 

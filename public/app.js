@@ -11536,7 +11536,7 @@ function onDockFrameLoad(id, frame) {
 
 function openFolderInAddon(dir, addon) {
   if (dockActivePane()?.id !== addon.id) {
-    setDockAddon(addon.id);
+    saveRail(railOwner(), { open: addon.id });
     renderShow();
   }
   const frame = dockFrames.get(addon.id);
@@ -19215,13 +19215,15 @@ function terminalShortcut(e, probe = false) {
     };
   }
   if ((e.code === 'ArrowUp' || e.code === 'ArrowDown') && e.altKey && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
-    if (!(probe || terminalPaneFocused() || isShowCardFocused() || isDockFocused()) || dockRailItems().length < 2)
-      return null;
+    if (!(probe || terminalPaneFocused() || focusArea() === 'panel') || dockRailItems().length < 2) return null;
     return () => stepDockRail(e.code === 'ArrowDown' ? 1 : -1);
   }
   if (e.code !== 'Backquote' || e.metaKey) return null;
-  if (e.ctrlKey && !e.altKey && !e.shiftKey && shellDrawerFocused()) return leaveShellDrawer;
-  if (e.ctrlKey && !e.altKey && !e.shiftKey && wantsTerminal() && isDockItemFocused()) return leaveDockItem;
+  if (e.ctrlKey && !e.altKey && !e.shiftKey) {
+    const area = focusArea();
+    if (area === 'drawer') return leaveShellDrawer;
+    if (area === 'panel' && wantsTerminal()) return leaveDockItem;
+  }
   if (ctrlAlt) return toggleShowFocus;
   if (e.ctrlKey && !e.altKey) return e.shiftKey ? openTerminalManager : toggleTerminal;
   if (e.altKey && !e.ctrlKey && !e.shiftKey) return toggleSidebarFocus;
@@ -19253,62 +19255,72 @@ async function swapToPreviousSession() {
   await revealSession(target);
 }
 
-function contentFocused() {
-  if (shellDrawerFocused() || isDockFocused() || isShowCardFocused()) return true;
-  const active = document.activeElement;
-  return terminalPane.contains(active) || paneViews.contains(active);
+// Where the keys go: 'drawer', 'panel' (the card or an add-on), 'content' (the terminal or a pane), 'sidebar' or null.
+// A page in another process can leave activeElement on the terminal's frame, so what the card and the dock pages
+// report comes first.
+function focusArea() {
+  if (shellDrawerFocused()) return 'drawer';
+  const active = document.activeElement ?? document.body;
+  const inCard = active.tagName !== 'IFRAME' && active.closest('#show-card');
+  if (isDockFocused() || isShowCardFocused() || inCard) return 'panel';
+  if (terminalPane.contains(active) || paneViews.contains(active)) return 'content';
+  return active.closest('.sidebar') ? 'sidebar' : null;
+}
+
+// Where the keys go when they leave the panel, also after it closed.
+function leavePanel() {
+  focusTerminalPane();
+}
+
+function focusContent(from) {
+  const target = contentTarget();
+  if (from === 'sidebar') document.activeElement.blur();
+  if (!target) {
+    if (!isAnyModalOpen() && document.querySelector('.task-card, .column-add')) setFocusZone('board');
+    return;
+  }
+  dropSidebarZone();
+  if (target === 'terminal') focusTerminalPane();
+  else focusPaneTarget(target);
+}
+
+function contentTarget() {
+  if (!shellDrawerEl().hidden && shellDrawer.frame) return shellDrawer.frame.el;
+  return terminalSelected() ? 'terminal' : viewMode === 'session' && paneFocusTarget(activePaneView());
 }
 
 // Moves between the sidebar and the content on screen, and never changes the tab. A click into a frame
 // from another origin fires no focusin, so focusZone can still say 'sidebar' there: the real focus decides.
 function toggleSidebarFocus() {
-  const active = document.activeElement;
-  const inSidebar = !!active.closest('.sidebar');
-  const drawer = !shellDrawerEl().hidden && shellDrawer.frame?.el;
-  const pane = viewMode === 'session' && paneFocusTarget(activePaneView());
-  const target = drawer || terminalSelected() || pane;
-  const modal = isAnyModalOpen();
-  if (!modal && (contentFocused() || (!target && !inSidebar && focusZone !== 'sidebar'))) {
-    if (dockFocusFrame) setDockFrameFocused(dockFocusFrame, false);
-    showState.frameFocused = false;
-    leaveTerminalPane();
+  const area = focusArea();
+  const onBoard = !area && focusZone !== 'sidebar' && !contentTarget();
+  if (isAnyModalOpen() || area === 'sidebar' || !(area || onBoard)) {
+    focusContent(area);
     return;
   }
-  if (inSidebar) active.blur();
-  if (!target) {
-    if (!modal && document.querySelector('.task-card, .column-add')) setFocusZone('board');
-    return;
-  }
-  dropSidebarZone();
-  if (drawer) focusPaneTarget(drawer);
-  else if (terminalSelected()) focusTerminalPane();
-  else focusPaneTarget(pane);
+  if (dockFocusFrame) setDockFrameFocused(dockFocusFrame, false);
+  showState.frameFocused = false;
+  leaveTerminalPane();
 }
 
 function toggleShowFocus() {
-  if (isShowCardFocused() || isDockFocused()) {
-    focusTerminalPane();
+  if (focusArea() === 'panel') {
+    leavePanel();
     return;
   }
   if (!wantsTerminal()) return;
   const items = dockItems();
-  const ids = items.map((p) => p.id);
-  const rail = showState.posts.length ? ['show', ...ids] : ids;
-  const last = showState.terminalId && dockLast[showState.terminalId];
-  const pick = rail.includes(last) ? last : rail[0];
+  const pick = itemToFocus(railOf(railOwner()), railIds(items));
   if (!pick) return;
-  if (pick !== 'show') {
-    if (dockActivePane(items)?.id !== pick) {
-      setDockAddon(pick);
-      renderShow();
-    }
+  const onScreen = dockOnScreen(items);
+  if (pick !== RAIL_CARD) {
+    if (onScreen !== pick) dockRailCommand(pick);
     focusDockHead();
     return;
   }
-  const addon = dockActivePane(items);
-  if (addon) setDockAddon(null);
-  if (addon || showState.closed || showState.collapsed) {
-    Object.assign(showState, { closed: false, collapsed: false, ...(addon && { docked: true }) });
+  if (onScreen && onScreen !== RAIL_CARD) showState.docked = true;
+  if (onScreen !== RAIL_CARD || showState.collapsed) {
+    openShowCard();
     renderShow();
   }
   focusShowBody();
@@ -21078,14 +21090,14 @@ function initAsk() {
 // stays. Nothing here runs until the terminal view shows a terminal that has posts.
 const SHOW_MSG = 'cck-show:';
 const SHOW_SIZE_KEY = 'cck-show-size-v2';
-const SHOW_VIEW_KEY = 'cck-show-view-v1';
+const RAILS_KEY = 'cck-rails-v1';
+// The three maps that RAILS_KEY replaced, read once.
+const OLD_RAIL_KEYS = ['cck-show-view-v1', 'cck-dock-addon-v1', 'cck-dock-last-v1'];
 const SHOW_MIN_W = 280;
 const SHOW_MIN_H = 120;
 const SHOW_INSET = 8;
 const SHOW_DOCK_KEY = 'cck-show-dock-w';
 const SHOW_DOCK_TERM_MIN = 320;
-const DOCK_ADDON_KEY = 'cck-dock-addon-v1';
-const DOCK_LAST_KEY = 'cck-dock-last-v1';
 const DOCK_EXPANDED_KEY = 'cck-dock-expanded-v1';
 const SHOW_SANDBOX = 'allow-scripts allow-forms';
 const SHOW_CSP =
@@ -21155,7 +21167,6 @@ const showState = {
   sessionId: null,
   posts: [],
   idx: 0,
-  closed: false,
   expanded: false,
   collapsed: false,
   docked: false,
@@ -21176,17 +21187,10 @@ const showState = {
 };
 let showSize = store.readJson(SHOW_SIZE_KEY);
 let showDockW = store.readJson(SHOW_DOCK_KEY);
-// Terminal id → { closed?, collapsed?, expanded?, docked?, post?, marked? }; a terminal with no entry yet starts collapsed. Ids gone from the terminal list are pruned.
-const showViews = store.readJson(SHOW_VIEW_KEY, {});
-// Older boards stored the string 'collapsed' or 'expanded'.
-for (const [tid, v] of Object.entries(showViews)) if (typeof v === 'string') showViews[tid] = { [v]: true };
-const SHOW_VIEW_FLAGS = ['closed', 'collapsed', 'expanded', 'docked'];
 let showHostObserver = null;
-// Terminal id → the id of the add-on pane in the dock. Ids gone from the terminal list are pruned.
-const dockAddons = store.readJson(DOCK_ADDON_KEY, {});
-// Terminal id → the rail item last on screen ('show' or an add-on id), kept while the dock is hidden,
-// so Ctrl+Alt+` goes back to it.
-const dockLast = store.readJson(DOCK_LAST_KEY, {});
+// Terminal id → its record (public/rail.js). A terminal with none yet starts with the card collapsed. Ids gone from
+// the terminal list are pruned.
+const rails = store.readJson(RAILS_KEY) ?? takeOldRails();
 let dockExpanded = store.getItem(DOCK_EXPANDED_KEY) === '1';
 // Dock item id → its view, kept while its filled URL stays the same. A view hidden for
 // DOCK_UNLOAD_MS goes, so a page that polls stops until it is opened again.
@@ -21205,6 +21209,25 @@ const addonRequests = new Map();
 let dockRailHtml = '';
 let dockRailClaimed = false;
 let dockObserver = null;
+
+function takeOldRails() {
+  const taken = railsFromMaps(...OLD_RAIL_KEYS.map((key) => store.readJson(key, {})));
+  store.writeJson(RAILS_KEY, taken);
+  for (const key of OLD_RAIL_KEYS) store.removeItem(key);
+  return taken;
+}
+
+const railOf = (owner) => rails[owner] ?? newRail();
+
+function saveRail(owner, change) {
+  if (!owner) return;
+  const next = cleanRail({ ...railOf(owner), ...change });
+  if (JSON.stringify(rails[owner]) === JSON.stringify(next)) return;
+  rails[owner] = next;
+  store.writeJson(RAILS_KEY, rails);
+}
+
+const railOwner = () => showState.terminalId;
 
 function showCardEl() {
   return document.getElementById('show-card');
@@ -21252,7 +21275,7 @@ function showCardKey(e) {
   if (cmd) {
     showCommand(cmd);
     if (cmd === 'expand' || cmd === 'dock') focusShowBody();
-    else focusTerminalPane();
+    else leavePanel();
     return true;
   }
   const p = showState.posts[showState.idx];
@@ -21273,7 +21296,7 @@ function showCardKey(e) {
 // The removed post took the focused body or button with it.
 function focusAfterShowRemove() {
   if (showState.posts.length) focusShowBody();
-  else focusTerminalPane();
+  else leavePanel();
 }
 
 function showIcon(name) {
@@ -21286,16 +21309,10 @@ function rememberTerminalIds(list) {
   for (const t of list) if (t.terminalId) terminalIds.set(t.id, t.terminalId);
   if (!terminalIds.size) return;
   const live = new Set(terminalIds.values());
-  pruneTerminalMap(showViews, SHOW_VIEW_KEY, live);
-  pruneTerminalMap(dockAddons, DOCK_ADDON_KEY, live);
-  pruneTerminalMap(dockLast, DOCK_LAST_KEY, live);
-}
-
-function pruneTerminalMap(map, key, live) {
-  const gone = Object.keys(map).filter((tid) => !live.has(tid));
+  const gone = Object.keys(rails).filter((tid) => !live.has(tid));
   if (!gone.length) return;
-  for (const tid of gone) delete map[tid];
-  store.writeJson(key, map);
+  for (const tid of gone) delete rails[tid];
+  store.writeJson(RAILS_KEY, rails);
 }
 
 // A session resumed after its terminal ended runs under the same PTY id in a new terminal, with a
@@ -21307,20 +21324,13 @@ function forgetEndedTerminals() {
 }
 
 // `post` is the id of the selected card; a view without one keeps the saved id, so an empty list
-// while a terminal's posts load does not forget it. `marked` maps the cards not seen yet to 'new' or 'updated'.
-function setShowView(tid, view, post) {
-  const old = showViews[tid];
-  const next = Object.fromEntries(SHOW_VIEW_FLAGS.filter((f) => view[f]).map((f) => [f, true]));
-  const shown = post ?? old?.post;
-  if (shown) next.post = shown;
-  if (Object.keys(view.marked ?? {}).length) next.marked = { ...view.marked };
-  if (old && JSON.stringify(old) === JSON.stringify(next)) return;
-  showViews[tid] = next;
-  store.writeJson(SHOW_VIEW_KEY, showViews);
+// while a terminal's posts load does not forget it.
+function setShowView(tid, { collapsed, expanded, docked, marked }, post) {
+  saveRail(tid, { collapsed, expanded, docked, marked, ...(post && { post }) });
 }
 
 function saveShowView() {
-  if (showState.terminalId) setShowView(showState.terminalId, showState, showState.posts[showState.idx]?.id);
+  setShowView(railOwner(), showState, showState.posts[showState.idx]?.id);
 }
 
 function resetShowPosts() {
@@ -21339,9 +21349,9 @@ function syncShowCard() {
   const tid = pty ? (terminalIds.get(pty) ?? null) : null;
   syncAsk(tid);
   if (tid === showState.terminalId) return;
-  const view = (tid && showViews[tid]) || { collapsed: true };
+  const view = railOf(tid);
   Object.assign(showState, { terminalId: tid, sessionId: null, idx: 0, opening: null });
-  for (const f of SHOW_VIEW_FLAGS) showState[f] = !!view[f];
+  for (const f of CARD_FLAGS) showState[f] = !!view[f];
   showState.loading = !!tid;
   resetShowPosts();
   Object.assign(showState.marked, view.marked);
@@ -21351,7 +21361,7 @@ function syncShowCard() {
 
 // Selects `shownId` (by default the selected card) when the list still holds it, else the newest.
 async function loadShowPosts(tid, { shownId } = {}) {
-  shownId ??= showState.posts[showState.idx]?.id ?? showViews[tid]?.post;
+  shownId ??= showState.posts[showState.idx]?.id ?? railOf(tid).post;
   const seq = ++showState.listSeq;
   const data = await getJson(apiPath`/api/terminals/${tid}/show`, null, { cache: 'no-store' });
   if (seq !== showState.listSeq || tid !== showState.terminalId) return false;
@@ -21363,7 +21373,7 @@ async function loadShowPosts(tid, { shownId } = {}) {
   showState.idx = at < 0 ? Math.max(0, showState.posts.length - 1) : at;
   const opened = showState.posts.findIndex((p) => p.id === showState.opening);
   showState.opening = null;
-  if (opened >= 0 && !dockAddons[tid]) {
+  if (opened >= 0 && !isAddonOpen(railOf(tid))) {
     showState.idx = opened;
     openShowCard();
   }
@@ -21375,7 +21385,7 @@ async function loadShowPosts(tid, { shownId } = {}) {
 
 // The user sees the selected card: its body is up, on a page and in a tab that are on screen.
 function showCardInView() {
-  return isOnScreen() && wantsTerminal() && dockShowOn(dockActivePane()) && !showState.collapsed;
+  return isOnScreen() && wantsTerminal() && cardOpen() && !showState.collapsed;
 }
 
 function seeShowCard() {
@@ -21390,7 +21400,8 @@ function markShowPost(marked, { id, replaced }) {
 // place. Every other post only marks its card.
 function postOpensCard({ terminalId, replaced, count }, view) {
   if (replaced) return false;
-  return count === 1 ? !dockAddons[terminalId] : !!view.collapsed && !view.closed;
+  const rail = railOf(terminalId);
+  return count === 1 ? !isAddonOpen(rail) : !!view.collapsed && rail.open === RAIL_CARD;
 }
 
 async function onShowPosted(d) {
@@ -21416,7 +21427,7 @@ async function onShowPosted(d) {
 }
 
 function rememberShowPost(d) {
-  const view = { ...(showViews[d.terminalId] || { collapsed: true }) };
+  const view = { ...railOf(d.terminalId) };
   view.marked = { ...view.marked };
   markShowPost(view.marked, d);
   if (postOpensCard(d, view)) openShowCard(d.terminalId, view);
@@ -21476,21 +21487,39 @@ function showTicksHtml() {
 }
 
 const hasShowMarks = () => Object.keys(showState.marked).length > 0;
+const cardChosen = () => railOf(railOwner()).open === RAIL_CARD;
+const cardOpen = () => cardChosen() && showState.posts.length > 0;
 
-function renderShow({ flash = false } = {}) {
+// The card as one of the rail's items: all that the rail reads of it. A docked card keeps its space while its posts
+// load, so the terminal does not resize twice.
+function cardItem() {
+  const { posts, loading, docked, collapsed } = showState;
+  return {
+    count: posts.length,
+    marked: hasShowMarks(),
+    takesSpace: docked && !collapsed && cardChosen() && (loading || posts.length > 0),
+  };
+}
+
+function renderShow(opts) {
+  drawShowCard(opts);
+  renderDockRail();
+  layoutShow();
+}
+
+function drawShowCard({ flash = false } = {}) {
   const n = showState.posts.length;
   if (n) showState.idx = Math.min(Math.max(0, showState.idx), n - 1);
   if (showCardInView()) delete showState.marked[showState.posts[showState.idx].id];
   saveShowView();
   const card = showCardEl();
   const chip = document.getElementById('show-reopen');
-  const open = n > 0 && !showState.closed;
+  const open = cardOpen();
   chip.hidden = !n || open;
   chip.classList.toggle('dot', hasShowMarks());
   chip.querySelector('.show-reopen-n').textContent = `show · ${n}`;
   card.classList.toggle('open', open);
   card.classList.toggle('docked', open && showState.docked && !showState.collapsed);
-  renderDockRail();
   if (!open) {
     showState.rendered = null;
     showState.frame = null;
@@ -21525,7 +21554,6 @@ function renderShow({ flash = false } = {}) {
     showHostObserver.observe(document.getElementById('terminal-host'));
     showHostObserver.observe(card.querySelector('.show-review'));
   }
-  layoutShow();
 }
 
 async function renderShowBody(p, samePost) {
@@ -21986,8 +22014,8 @@ function refetchAddons() {
 }
 
 function dockActivePane(items = dockItems()) {
-  const id = showState.terminalId && dockAddons[showState.terminalId];
-  return (id && items.find((p) => p.id === id)) || null;
+  const { open } = railOf(railOwner());
+  return items.find((p) => p.id === open) || null;
 }
 
 function dropDockView(id) {
@@ -21997,22 +22025,13 @@ function dropDockView(id) {
   dockHideTimers.delete(id);
 }
 
-function dockShowOn(active) {
-  return !active && showState.posts.length > 0 && !showState.closed;
-}
+const railIds = (items) =>
+  railItems(
+    items.map((p) => p.id),
+    cardItem().count > 0,
+  );
 
-function dockOnScreen(active = dockActivePane()) {
-  return active ? active.id : dockShowOn(active) ? 'show' : null;
-}
-
-function setDockAddon(id, tid = showState.terminalId, view = showState) {
-  if (!tid || (dockAddons[tid] ?? null) === id) return;
-  if (id) {
-    dockAddons[tid] = id;
-    view.closed = true;
-  } else delete dockAddons[tid];
-  store.writeJson(DOCK_ADDON_KEY, dockAddons);
-}
+const dockOnScreen = (items = dockItems()) => shownItem(railOf(railOwner()), railIds(items));
 
 function dockRailButton(id, label, title, on, dot) {
   return `<button type="button" class="dock-rail-btn${on ? ' on' : ''}${dot ? ' dot' : ''}" data-rail="${escapeHtml(id)}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}" aria-pressed="${on ? 'true' : 'false'}">${label}</button>`;
@@ -22024,7 +22043,8 @@ function dockRailAdd() {
   return `<button type="button" class="dock-rail-btn dock-rail-add" data-rail-add title="Add an add-on" aria-label="Add an add-on">+</button>`;
 }
 
-// Runs from every renderShow, so it does no work past a class toggle until a session has add-ons.
+// Runs from every renderShow, so it does no work past a class toggle until a session has add-ons. It reads the card
+// only through cardItem.
 function renderDockRail() {
   const sid = dockSessionId();
   const moved = sid !== dockSid;
@@ -22035,7 +22055,7 @@ function renderDockRail() {
   }
   const addons = dockItems(sid);
   if (pendingDockAddon?.sid === sid && addons.some((p) => p.id === pendingDockAddon.id)) {
-    setDockAddon(pendingDockAddon.id);
+    saveRail(railOwner(), { open: pendingDockAddon.id });
     pendingDockAddon = null;
   }
   for (const [id, view] of dockFrames) {
@@ -22045,29 +22065,22 @@ function renderDockRail() {
   const on = addons.length > 0;
   const termPane = document.getElementById('terminal-pane');
   const rail = document.getElementById('dock-rail');
-  const card = showCardEl();
+  const card = cardItem();
   const active = dockActivePane(addons);
-  const onScreen = dockOnScreen(active);
-  const tid = showState.terminalId;
-  if (tid && onScreen && dockLast[tid] !== onScreen) {
-    dockLast[tid] = onScreen;
-    store.writeJson(DOCK_LAST_KEY, dockLast);
-  }
+  const onScreen = dockOnScreen(addons);
+  if (onScreen) saveRail(railOwner(), { last: onScreen });
   termPane.classList.toggle('dock-rail-on', on);
   // Kept while the terminal is hidden, so the tabs do not shift between it and the other tabs.
   if (sid) sessionView.classList.toggle('rail-tabs', on);
   rail.hidden = !on;
-  // A docked card keeps its space while its posts load, so the terminal does not resize twice.
-  const { loading, closed, collapsed } = showState;
-  const comingBack = loading && showState.docked && !closed && !collapsed;
-  const docked = !!active || comingBack || card.classList.contains('docked');
+  const docked = !!active || card.takesSpace;
   termPane.classList.toggle('show-docked', docked);
   termPane.classList.toggle('addon-docked', !!active);
-  if (on) document.getElementById('show-reopen').hidden = true;
   let html = '';
   if (on) {
-    const n = showState.posts.length;
-    if (n) html += dockRailButton('show', showIcon('card'), `Show · ${n}`, onScreen === 'show', hasShowMarks());
+    if (card.count) {
+      html += dockRailButton(RAIL_CARD, showIcon('card'), `Show · ${card.count}`, onScreen === RAIL_CARD, card.marked);
+    }
     for (const p of addons) {
       html += dockRailButton(p.id, addonIconHtml(p), p.title, p === active, false);
     }
@@ -22221,11 +22234,10 @@ function dockHeadKey(e) {
   if (!pane) return false;
   if (combo === 'alt+w') {
     dockRailCommand(pane.id);
-    focusTerminalPane();
+    leavePanel();
   } else if (combo === 'alt+Enter') setDockExpanded(!dockExpanded);
   else if (combo === 'Escape' && dockExpanded) setDockExpanded(false);
-  else if (combo === 'Escape') focusTerminalPane();
-  else return false;
+  else leavePanel();
   return true;
 }
 
@@ -22279,35 +22291,30 @@ function focusDockHead() {
   document.querySelector('#dock-addon .dock-addon-head')?.focus();
 }
 
-function openShowCard(tid = showState.terminalId, view = showState) {
-  setDockAddon(null, tid, view);
-  Object.assign(view, { closed: false, collapsed: false });
-}
-
-function closeDockAddon(tid = showState.terminalId, view = showState) {
-  setDockAddon(null, tid, view);
-  if (view.docked) view.closed = true;
+function openShowCard(tid = railOwner(), view = showState) {
+  saveRail(tid, { open: RAIL_CARD });
+  view.collapsed = false;
 }
 
 // `card show|hide` and `addon show|hide`. The rail and the card's buttons toggle; this sets, for a
 // terminal on screen or not, so a repeat changes nothing.
 function handleDockView({ terminalId: tid, item, action, target, place }) {
   const live = tid === showState.terminalId;
-  const view = live ? showState : { ...(showViews[tid] || { collapsed: true }) };
+  const view = live ? showState : { ...railOf(tid) };
   const show = action === 'show';
   if (live) showState.opening = null;
   const before = live && { on: dockOnScreen(), post: showState.rendered?.id, focused: dockItemHasFocus() };
   if (item === 'addon') {
-    if (show) setDockAddon(target, tid, view);
-    else if (live ? dockActivePane() : dockAddons[tid]) closeDockAddon(tid, view);
+    if (show) saveRail(tid, { open: target });
+    else if (isAddonOpen(railOf(tid))) saveRail(tid, { open: null });
   } else if (show) {
     openShowCard(tid, view);
     if (place) view.docked = place === 'dock';
-  } else view.closed = true;
+  } else if (!isAddonOpen(railOf(tid))) saveRail(tid, { open: null });
   const post = item === 'card' ? target : undefined;
   setShowView(tid, view, post);
   if (live) drawDockView(tid, item, post, before);
-  return { onScreen: isOnScreen(), shown: live, post: showViews[tid].post, docked: !!view.docked };
+  return { onScreen: isOnScreen(), shown: live, post: railOf(tid).post, docked: !!view.docked };
 }
 
 function drawDockView(tid, item, post, before) {
@@ -22321,7 +22328,7 @@ function drawDockView(tid, item, post, before) {
   // The old card would show for a moment while the list that holds the new one loads.
   if (!missing || !showState.posts.length) draw();
   // A list still on its way would put its own post on screen, or open a card just closed.
-  const overtakes = showState.listSeq !== showState.listDone && (post || showState.closed);
+  const overtakes = showState.listSeq !== showState.listDone && (post || railOf(tid).open !== RAIL_CARD);
   if (item === 'card' && (missing || overtakes)) loadShowPosts(tid, { shownId: post }).then((ok) => ok && draw());
 }
 
@@ -22329,13 +22336,7 @@ function dockItemHasFocus() {
   if (!isOnScreen() || !document.hasFocus()) return false;
   // A click in an add-on's page is in another process, and Chrome leaves activeElement on the terminal's frame.
   if (dockActivePane() && terminalCovers() && terminalPaneFocused()) return true;
-  return isDockItemFocused();
-}
-
-// Counts the card's header too, which isShowCardFocused leaves out.
-function isDockItemFocused() {
-  const el = document.activeElement;
-  return isDockFocused() || isShowCardFocused() || (el?.tagName !== 'IFRAME' && !!el?.closest('#show-card'));
+  return focusArea() === 'panel';
 }
 
 // An expanded item covers the terminal, so it goes back to its size first.
@@ -22343,44 +22344,33 @@ function leaveDockItem() {
   if (dockActivePane()) {
     if (dockExpanded) setDockExpanded(false);
   } else if (showExpanded() && !showState.collapsed) showCommand('expand');
-  focusTerminalPane();
+  leavePanel();
 }
 
 // Focus stays in the card when another post takes its place, else what had it is gone.
 function moveDockFocus({ on, post }) {
   const now = dockOnScreen();
-  if (now !== on) focusTerminalPane();
-  else if (now === 'show' && showState.rendered?.id !== post) focusShowBody();
+  if (now !== on) leavePanel();
+  else if (now === RAIL_CARD && showState.rendered?.id !== post) focusShowBody();
 }
 
 // Show and each add-on take the dock in turn; the one on screen hides it.
 function dockRailCommand(id) {
-  const active = dockActivePane();
-  if (id === 'show') {
-    if (dockShowOn(active) && !showState.collapsed) {
-      setDockAddon(null);
-      showState.closed = true;
-    } else openShowCard();
-  } else if (active?.id === id) {
-    closeDockAddon();
-  } else setDockAddon(id);
+  if (id === RAIL_CARD && !(cardOpen() && !showState.collapsed)) openShowCard();
+  else saveRail(railOwner(), { open: dockOnScreen() === id ? null : id });
   renderShow();
 }
 
-function dockRailItems(items = dockItems()) {
-  const ids = items.map((p) => p.id);
-  return ids.length && showState.posts.length ? ['show', ...ids] : ids;
-}
+// The card alone makes no rail.
+const dockRailItems = (items = dockItems()) => (items.length ? railIds(items) : []);
 
-// With nothing in the dock, Down starts at the first item and Up at the last.
 function stepDockRail(dir) {
   const items = dockRailItems();
   const cur = dockOnScreen();
-  const i = items.indexOf(cur);
-  const next = items[i < 0 ? (dir > 0 ? 0 : items.length - 1) : (i + dir + items.length) % items.length];
+  const next = stepItem(items, cur, dir);
   if (!next || next === cur) return;
   dockRailCommand(next);
-  if (next === 'show') focusShowBody();
+  if (next === RAIL_CARD) focusShowBody();
   else focusDockHead();
 }
 
@@ -22597,7 +22587,7 @@ function screenSnapshot() {
           ids: items.flatMap((it) => it.ids),
         }))
       : [],
-    card: terminal ? showCardSnapshot(dockId === 'show') : null,
+    card: terminal ? showCardSnapshot(dockId === RAIL_CARD) : null,
     dock: terminal ? dockItems().map(({ id, title }) => ({ id, title, open: id === dockId })) : [],
     dialogs: visibleDialogs(),
     drawer: !shellDrawerEl().hidden,
@@ -22669,7 +22659,7 @@ function showCommand(cmd) {
     showState.collapsed = false;
     if (showState.docked) return setDockExpanded(!dockExpanded);
     showState.expanded = !showState.expanded;
-  } else if (cmd === 'close') showState.closed = true;
+  } else if (cmd === 'close') saveRail(railOwner(), { open: null });
   else if (cmd === 'remove') {
     const id = showState.posts[showState.idx]?.id;
     if (!id) return;

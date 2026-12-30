@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const app = readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+const rail = require('../public/rail');
 
 const fnSource = (name) => new RegExp(`^(?:async )?function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(app)[0];
 
@@ -14,6 +15,8 @@ function appFunction(name, globals = {}) {
   vm.runInContext(src, context);
   return context[name];
 }
+
+const constSource = (name) => new RegExp(`^const ${name} =[\\s\\S]*?;$`, 'm').exec(app)[0];
 
 function appConst(name) {
   const m = new RegExp(`^const ${name} =\\s*([\\s\\S]*?);$`, 'm').exec(app);
@@ -58,47 +61,46 @@ describe('showDockWidth', () => {
 });
 
 describe('the card on screen per terminal', () => {
-  const SHOW_VIEW_FLAGS = appConst('SHOW_VIEW_FLAGS');
-
   function viewStore(saved = {}) {
     const writes = [];
-    const showViews = structuredClone(saved);
-    const set = appFunction('setShowView', { SHOW_VIEW_FLAGS, SHOW_VIEW_KEY: 'k', showViews, store: { writeJson: (_k, v) => writes.push(structuredClone(v)) } });
-    return { set, showViews, writes };
+    const rails = structuredClone(saved);
+    const ctx = vm.createContext({ ...rail, RAILS_KEY: 'k', rails, store: { writeJson: (_k, v) => writes.push(structuredClone(v)) } });
+    vm.runInContext([constSource('railOf'), fnSource('saveRail'), fnSource('setShowView')].join('\n'), ctx);
+    return { set: ctx.setShowView, rails, writes };
   }
 
   it('saves the shown post with the flags', () => {
     const v = viewStore();
     v.set('t1', { collapsed: true }, 'p2');
-    assert.deepEqual({ ...v.showViews.t1 }, { collapsed: true, post: 'p2' });
+    assert.deepEqual(v.rails.t1, { open: 'show', collapsed: true, post: 'p2' });
   });
 
   it('keeps the saved post when the view has none, and writes nothing for no change', () => {
-    const v = viewStore({ t1: { collapsed: true, post: 'p2' } });
+    const v = viewStore({ t1: { open: 'a1', last: 'a1', collapsed: true, post: 'p2' } });
     v.set('t1', { collapsed: true });
     assert.equal(v.writes.length, 0);
-    v.set('t1', { closed: true });
-    assert.deepEqual({ ...v.showViews.t1 }, { closed: true, post: 'p2' });
+    v.set('t1', {});
+    assert.deepEqual(v.rails.t1, { open: 'a1', last: 'a1', post: 'p2' });
   });
 
   it('writes when only the post changes', () => {
-    const v = viewStore({ t1: { collapsed: true, post: 'p2' } });
+    const v = viewStore({ t1: { open: 'a1', last: 'a1', collapsed: true, post: 'p2' } });
     v.set('t1', { collapsed: true }, 'p3');
-    assert.deepEqual(v.writes, [{ t1: { collapsed: true, post: 'p3' } }]);
+    assert.deepEqual(v.writes, [{ t1: { open: 'a1', last: 'a1', collapsed: true, post: 'p3' } }]);
   });
 
   it('keeps the dock per terminal, with the other flags', () => {
-    const v = viewStore({ t2: { collapsed: true } });
+    const v = viewStore({ t2: { open: 'show', collapsed: true } });
     v.set('t1', { docked: true, collapsed: true });
-    assert.deepEqual({ ...v.showViews.t1 }, { collapsed: true, docked: true });
-    assert.deepEqual({ ...v.showViews.t2 }, { collapsed: true });
+    assert.deepEqual(v.rails.t1, { open: 'show', collapsed: true, docked: true });
+    assert.deepEqual(v.rails.t2, { open: 'show', collapsed: true });
   });
 
   function loader(posts, state) {
     const showState = { listSeq: 0, terminalId: 't1', posts: [], idx: 0, marked: {}, ...state };
     const load = appFunction('loadShowPosts', {
       showState,
-      showViews: {},
+      railOf: rail.newRail,
       apiPath: (s, ...v) => s.reduce((a, p, i) => a + p + (v[i] ?? ''), ''),
       getJson: async () => ({ sessionId: 's1', posts }),
     });
@@ -263,7 +265,7 @@ describe('showCardKey', () => {
       matchKey: appFunction('matchKey'),
       focusShowBody: () => log.push('focus body'),
       showCommand: (cmd) => log.push(cmd),
-      focusTerminalPane: () => log.push('focus terminal'),
+      leavePanel: () => log.push('focus terminal'),
       confirmModal: () => new Promise(() => {}),
     });
     return { key, log };
@@ -378,9 +380,8 @@ describe('Ctrl+` with a dock item open', () => {
       paneNumberOf: () => 0,
       zoomDelta: () => undefined,
       matchKey: () => false,
-      shellDrawerFocused: () => false,
+      focusArea: () => (dock ? 'panel' : 'content'),
       wantsTerminal: () => terminal,
-      isDockItemFocused: () => dock,
     })(press('`', { code: 'Backquote', ctrlKey: true, getModifierState: () => false, ...mods }));
 
   it('goes to the terminal from the item, and toggles the terminal from anywhere else', () => {
@@ -399,7 +400,7 @@ describe('Ctrl+` with a dock item open', () => {
       showState: { docked, collapsed },
       setDockExpanded: (on) => log.push(`dock ${on}`),
       showCommand: (cmd) => log.push(cmd),
-      focusTerminalPane: () => log.push('terminal'),
+      leavePanel: () => log.push('terminal'),
     })();
     return log;
   }
@@ -681,39 +682,40 @@ describe('show chart palette', () => {
 
 describe('card and addon commands on the page', () => {
   const POSTS = [{ id: 'p1' }, { id: 'p2' }];
-  const FNS = ['setShowView', 'saveShowView', 'loadShowPosts', 'onShowPosted', 'postOpensCard', 'rememberShowPost', 'markShowPost', 'showCardInView', 'resetShowPosts', 'dockShowOn', 'dockOnScreen', 'setDockAddon', 'openShowCard', 'closeDockAddon', 'handleDockView', 'drawDockView', 'moveDockFocus'];
+  const FNS = ['saveRail', 'setShowView', 'saveShowView', 'loadShowPosts', 'onShowPosted', 'postOpensCard', 'rememberShowPost', 'markShowPost', 'showCardInView', 'resetShowPosts', 'openShowCard', 'handleDockView', 'drawDockView', 'moveDockFocus'];
 
   function page({ live = true, view = { collapsed: true }, addon, focused = false, posts = POSTS, loading = false } = {}) {
     const lists = [];
     const ctx = {
-      SHOW_VIEW_FLAGS: appConst('SHOW_VIEW_FLAGS'), SHOW_VIEW_KEY: 'v', DOCK_ADDON_KEY: 'a', log: [], renders: 0, lists,
+      ...rail, RAILS_KEY: 'r', log: [], renders: 0, lists,
       store: { writeJson() {} },
-      showViews: live ? {} : { t1: { ...view } },
-      dockAddons: addon ? { t1: addon } : {},
-      showState: { terminalId: live ? 't1' : 't2', sessionId: 's', posts: loading ? [] : [...posts], idx: 0, closed: false, collapsed: false, docked: false, expanded: false, ...(live && view), loading, listSeq: loading ? 1 : 0, listDone: 0, marked: {}, rendered: null },
+      rails: { t1: { open: addon ?? 'show', ...view } },
+      showState: { terminalId: live ? 't1' : 't2', sessionId: 's', posts: loading ? [] : [...posts], idx: 0, collapsed: false, docked: false, expanded: false, ...(live && view), loading, listSeq: loading ? 1 : 0, listDone: 0, marked: {}, rendered: null },
       apiPath: () => '',
       getJson: () => new Promise((resolve) => lists.push((p) => resolve({ sessionId: 's', posts: p }))),
       isOnScreen: () => true,
       wantsTerminal: () => true,
+      dockOnScreen: () => rail.shownItem(ctx.rails.t1, rail.railItems(['a1'], ctx.showState.posts.length > 0)),
       dockItemHasFocus: () => focused,
-      dockActivePane: () => (ctx.dockAddons[ctx.showState.terminalId] ? { id: ctx.dockAddons[ctx.showState.terminalId] } : null),
       renderShow: () => {
         ctx.renders++;
         ctx.saveShowView();
         const p = ctx.showState.posts[ctx.showState.idx];
-        ctx.showState.rendered = p && !ctx.showState.closed ? { id: p.id } : null;
+        ctx.showState.rendered = p && ctx.rails.t1.open === 'show' ? { id: p.id } : null;
       },
-      focusTerminalPane: () => ctx.log.push('terminal'),
+      leavePanel: () => ctx.log.push('terminal'),
       focusShowBody: () => ctx.log.push('card'),
     };
     vm.createContext(ctx);
+    vm.runInContext(['railOf', 'railOwner', 'cardChosen', 'cardOpen'].map(constSource).join('\n'), ctx);
     for (const f of FNS) vm.runInContext(fnSource(f), ctx);
     if (live && !loading) ctx.renderShow();
     ctx.renders = 0;
     ctx.run = (item, action, target, place) => JSON.parse(JSON.stringify(ctx.handleDockView({ terminalId: 't1', item, action, target, place })));
-    ctx.flags = () => ['closed', 'collapsed', 'docked'].filter((f) => ctx.showState[f]);
+    ctx.flags = () => ['collapsed', 'docked'].filter((f) => ctx.showState[f]);
+    ctx.open = () => ctx.rails.t1.open;
     ctx.card = () => ctx.showState.posts[ctx.showState.idx]?.id;
-    ctx.saved = () => ({ ...ctx.showViews.t1 });
+    ctx.saved = () => ({ ...ctx.rails.t1 });
     ctx.answer = async (p) => {
       lists.shift()(p);
       await new Promise((r) => setImmediate(r));
@@ -730,25 +732,25 @@ describe('card and addon commands on the page', () => {
     p.run('card', 'show');
     assert.deepEqual([p.flags(), p.card()], [['docked'], 'p2']);
     for (let i = 0; i < 2; i++) assert.deepEqual([p.run('card', 'show', undefined, 'float').docked, p.flags()], [false, []]);
-    for (let i = 0; i < 2; i++) assert.deepEqual([p.run('card', 'hide').shown, p.flags()], [true, ['closed']]);
+    for (let i = 0; i < 2; i++) assert.deepEqual([p.run('card', 'hide').shown, p.open()], [true, null]);
     assert.equal(p.renders, 7);
     assert.equal(p.lists.length, 0);
   });
 
   it('only saves for a terminal that is not on screen', () => {
-    const p = page({ live: false, view: { docked: true, closed: true, post: 'p1' }, addon: 'a1' });
+    const p = page({ live: false, view: { open: null, docked: true, post: 'p1' } });
     assert.deepEqual(p.run('card', 'show', 'p2'), { onScreen: true, shown: false, post: 'p2', docked: true });
-    assert.deepEqual([p.saved(), p.dockAddons, p.renders], [{ docked: true, post: 'p2' }, {}, 0]);
+    assert.deepEqual([p.saved(), p.renders], [{ open: 'show', docked: true, post: 'p2' }, 0]);
     p.run('addon', 'show', 'a1');
-    assert.deepEqual([p.saved(), { ...p.dockAddons }], [{ closed: true, docked: true, post: 'p2' }, { t1: 'a1' }]);
+    assert.deepEqual(p.saved(), { open: 'a1', docked: true, post: 'p2' });
     p.run('addon', 'hide');
-    assert.deepEqual([p.saved(), { ...p.dockAddons }], [{ closed: true, docked: true, post: 'p2' }, {}]);
+    assert.deepEqual([p.saved(), p.renders], [{ open: null, docked: true, post: 'p2' }, 0]);
   });
 
   it('asks once more for a card that its list lacks, with one redraw', async () => {
     const p = page({ view: {} });
     p.run('card', 'show', 'p3', 'dock');
-    assert.deepEqual([p.renders, p.saved()], [0, { docked: true, post: 'p3' }]);
+    assert.deepEqual([p.renders, p.saved()], [0, { open: 'show', docked: true, post: 'p3' }]);
     await p.answer([...POSTS, { id: 'p3' }]);
     assert.deepEqual([p.card(), p.flags(), p.renders], ['p3', ['docked'], 1]);
   });
@@ -768,7 +770,7 @@ describe('card and addon commands on the page', () => {
     await p.answer([...POSTS, { id: 'p3' }]);
     await p.answer([...POSTS, { id: 'p3' }]);
     await posted;
-    assert.deepEqual([p.flags(), p.showState.posts.length], [['closed'], 3]);
+    assert.deepEqual([p.open(), p.showState.posts.length], [null, 3]);
   });
 
   it('is not undone by a new card that was about to open', async () => {
@@ -783,18 +785,21 @@ describe('card and addon commands on the page', () => {
     const saved = post(true);
     await p.answer(list);
     await saved;
-    assert.ok(p.flags().includes('closed'));
+    assert.equal(p.open(), null);
   });
 
   it('puts an add-on over a docked card, and closes it as the rail does', () => {
     const p = page({ view: { docked: true } });
     for (let i = 0; i < 2; i++) p.run('addon', 'show', 'a1');
-    assert.deepEqual([{ ...p.dockAddons }, p.flags()], [{ t1: 'a1' }, ['closed', 'docked']]);
+    assert.deepEqual([p.open(), p.flags()], ['a1', ['docked']]);
     p.run('addon', 'hide');
-    assert.deepEqual([{ ...p.dockAddons }, p.flags()], [{}, ['closed', 'docked']]);
+    assert.deepEqual([p.open(), p.flags()], [null, ['docked']]);
+    p.run('addon', 'show', 'a1');
+    p.run('card', 'hide');
+    assert.equal(p.open(), 'a1');
     p.run('card', 'show');
     p.run('addon', 'hide');
-    assert.deepEqual(p.flags(), ['docked']);
+    assert.deepEqual([p.open(), p.flags()], ['show', ['docked']]);
   });
 
   it('gives the focus to the terminal when what had it goes, and else leaves it', () => {

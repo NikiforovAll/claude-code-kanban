@@ -6,13 +6,14 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const app = readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+const rail = require('../public/rail');
 const fnSource = (name) => new RegExp(`^(?:async )?function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(app)[0];
 const constSource = (name) => new RegExp(`^const ${name} =[\\s\\S]*?;$`, 'm').exec(app)[0];
 
 const FUNCTIONS = [
   'onShowPosted', 'postOpensCard', 'rememberShowPost', 'markShowPost', 'showCardInView', 'seeShowCard', 'loadShowPosts', 'setShowView',
-  'saveShowView', 'resetShowPosts', 'dropShowPost', 'onShowRemoved', 'onShowCleared', 'syncShowCard', 'renderShow',
-  'showTicksHtml', 'openShowCard', 'setDockAddon', 'dockActivePane', 'dockShowOn', 'dockRailCommand', 'closeDockAddon',
+  'saveShowView', 'resetShowPosts', 'dropShowPost', 'onShowRemoved', 'onShowCleared', 'syncShowCard', 'renderShow', 'drawShowCard',
+  'showTicksHtml', 'openShowCard', 'saveRail', 'cardItem', 'dockActivePane', 'dockRailCommand',
 ];
 
 function element() {
@@ -41,15 +42,15 @@ async function board({ view, posts = ['p1', 'p2'], terminals = { s1: 't1', s2: '
   const saved = [];
   const ctx = vm.createContext({
     showState: { terminalId: null, sessionId: null, posts: [], idx: 0, marked: {}, rendered: null, opening: null, listSeq: 0, listDone: 0 },
-    showViews: { ...(view && { t1: view }), ...views },
+    ...rail,
+    RAILS_KEY: 'rails',
+    rails: { ...(view && { t1: view }), ...views },
     terminalIds: new Map(Object.entries(terminals)),
     runningTerminals: new Set(Object.keys(terminals)),
-    dockAddons: {},
-    rail: [{ id: 'a1' }],
+    addons: [{ id: 'a1' }],
     currentSessionId: 's1',
     onScreen: true,
     terminalUp: true,
-    DOCK_ADDON_KEY: 'dock',
     store: { writeJson: (k, v) => saved.push([k, structuredClone(v)]) },
     document: { getElementById: (id) => els[id] },
     ResizeObserver: class { observe() {} disconnect() {} },
@@ -60,7 +61,7 @@ async function board({ view, posts = ['p1', 'p2'], terminals = { s1: 't1', s2: '
   Object.assign(ctx, {
     isOnScreen: () => ctx.onScreen,
     wantsTerminal: () => ctx.terminalUp,
-    dockItems: () => ctx.rail,
+    dockItems: () => ctx.addons,
     getJson: async (url) => structuredClone(server[/terminals\/(\w+)\//.exec(url)[1]]),
     showCardEl: () => els['show-card'],
     renderShowBody: (p) => {
@@ -78,8 +79,9 @@ async function board({ view, posts = ['p1', 'p2'], terminals = { s1: 't1', s2: '
   vm.runInContext(
     [
       'let showHostObserver = null;',
-      ...['SHOW_VIEW_FLAGS', 'SHOW_VIEW_KEY', 'hasShowMarks'].map(constSource),
+      ...['railOf', 'railOwner', 'railIds', 'dockOnScreen', 'cardChosen', 'cardOpen', 'hasShowMarks'].map(constSource),
       ...FUNCTIONS.map(fnSource),
+      'this.dockOnScreen = dockOnScreen;',
     ].join('\n'),
     ctx,
   );
@@ -91,10 +93,10 @@ async function board({ view, posts = ['p1', 'p2'], terminals = { s1: 't1', s2: '
     state: ctx.showState,
     selected: () => ctx.showState.posts[ctx.showState.idx]?.id,
     marks: () => ({ ...ctx.showState.marked }),
-    savedView: (tid) => structuredClone(ctx.showViews[tid]),
+    savedView: (tid) => structuredClone(ctx.rails[tid]),
     flags: () => {
-      const { closed, collapsed, docked } = ctx.showState;
-      return { closed: !!closed, collapsed: !!collapsed, docked: !!docked };
+      const { collapsed, docked } = ctx.showState;
+      return { open: ctx.rails.t1.open, collapsed: !!collapsed, docked: !!docked };
     },
     // The server stores the post, then every page gets the event.
     async post(id, { tid = 't1', sessionId = server[tid].sessionId } = {}) {
@@ -116,8 +118,8 @@ async function board({ view, posts = ['p1', 'p2'], terminals = { s1: 't1', s2: '
   return b;
 }
 
-const OPEN = { post: 'p1' };
-const NOTHING = { closed: false, collapsed: false, docked: false };
+const OPEN = { open: 'show', post: 'p1' };
+const NOTHING = { open: 'show', collapsed: false, docked: false };
 
 describe('a post while the card is in view', () => {
   for (const [name, view] of [['floating', OPEN], ['docked', { ...OPEN, docked: true }]]) {
@@ -179,8 +181,8 @@ describe('a post while the card is in view', () => {
 
 describe('a post while the card is not in view', () => {
   for (const [name, view, flags] of [
-    ['closed', { ...OPEN, closed: true }, { ...NOTHING, closed: true }],
-    ['closed and docked', { ...OPEN, closed: true, docked: true }, { closed: true, collapsed: false, docked: true }],
+    ['closed', { ...OPEN, open: null }, { ...NOTHING, open: null }],
+    ['closed and docked', { ...OPEN, open: null, docked: true }, { open: null, collapsed: false, docked: true }],
     ['collapsed', { ...OPEN, collapsed: true }, { ...NOTHING, collapsed: true }],
   ]) {
     for (const [what, id, mark] of [['new', 'p3', 'new'], ['updated', 'p2', 'updated']]) {
@@ -197,7 +199,7 @@ describe('a post while the card is not in view', () => {
   }
 
   it('marks the reopen chip of a closed card until the user opens it', async () => {
-    const b = await board({ view: { ...OPEN, closed: true } });
+    const b = await board({ view: { ...OPEN, open: null } });
     const chip = b.els['show-reopen'];
     await b.post('p3');
     assert.equal(chip.hidden, false);
@@ -213,12 +215,11 @@ describe('a post while the card is not in view', () => {
     const b = await board({ view: { ...OPEN, docked: true } });
     b.ctx.dockRailCommand('a1');
     await b.post('p3');
-    assert.equal(b.ctx.dockActivePane().id, 'a1');
-    assert.equal(b.state.closed, true);
+    assert.equal(b.ctx.dockOnScreen(), 'a1');
     assert.equal(b.selected(), 'p3');
     assert.deepEqual(b.marks(), { p3: 'new' });
     b.ctx.dockRailCommand('show');
-    assert.equal(b.ctx.dockActivePane(), null);
+    assert.equal(b.ctx.dockOnScreen(), 'show');
     assert.deepEqual(b.marks(), {});
   });
 
@@ -230,7 +231,7 @@ describe('a post while the card is not in view', () => {
     assert.deepEqual(b.flags(), NOTHING);
     assert.deepEqual(b.marks(), {});
     b.ctx.dockRailCommand('show');
-    assert.equal(b.state.closed, true);
+    assert.equal(b.ctx.dockOnScreen(), null);
   });
 
   it('selects it on a page off screen, and clears the mark when the page is back', async () => {
@@ -307,7 +308,7 @@ describe('the first card of a session', () => {
   });
 
   it('opens after the user closed the card and removed every post', async () => {
-    const b = await board({ view: { ...OPEN, closed: true, docked: true }, posts: ['p1'] });
+    const b = await board({ view: { ...OPEN, open: null, docked: true }, posts: ['p1'] });
     await b.empty();
     await b.post('p3');
     assert.deepEqual(b.flags(), { ...NOTHING, docked: true });
@@ -317,7 +318,7 @@ describe('the first card of a session', () => {
     const b = await board({ posts: [] });
     b.ctx.dockRailCommand('a1');
     b.ctx.dockRailCommand('a1');
-    assert.equal(b.ctx.dockActivePane(), null);
+    assert.equal(b.ctx.dockOnScreen(), null);
     await b.post('p1');
     assert.deepEqual(b.flags(), NOTHING);
   });
@@ -326,52 +327,50 @@ describe('the first card of a session', () => {
     const b = await board({ posts: [] });
     b.ctx.dockRailCommand('a1');
     await b.post('p1');
-    assert.equal(b.ctx.dockActivePane().id, 'a1');
-    assert.equal(b.state.closed, true);
+    assert.equal(b.ctx.dockOnScreen(), 'a1');
     assert.deepEqual(b.marks(), { p1: 'new' });
   });
 });
 
 describe('a post to a terminal that is not on screen', () => {
   it('leaves the saved view closed, and saves the card and its mark', async () => {
-    const b = await board({ view: OPEN, views: { t2: { closed: true, docked: true, post: 'q0' } }, others: ['q0'] });
+    const b = await board({ view: OPEN, views: { t2: { open: null, docked: true, post: 'q0' } }, others: ['q0'] });
     await b.post('q1', { tid: 't2' });
-    assert.deepEqual(b.savedView('t2'), { closed: true, docked: true, post: 'q1', marked: { q1: 'new' } });
+    assert.deepEqual(b.savedView('t2'), { open: null, docked: true, post: 'q1', marked: { q1: 'new' } });
     assert.equal(b.selected(), 'p1');
     assert.deepEqual(b.marks(), {});
   });
 
   it('opens the saved view on a new card, and not on an update', async () => {
-    const views = { t2: { collapsed: true, docked: true, post: 'q0' } };
+    const views = { t2: { open: 'show', collapsed: true, docked: true, post: 'q0' } };
     const b = await board({ view: OPEN, views, others: ['q0'] });
     await b.post('q0', { tid: 't2' });
-    assert.deepEqual(b.savedView('t2'), { collapsed: true, docked: true, post: 'q0', marked: { q0: 'updated' } });
+    assert.deepEqual(b.savedView('t2'), { open: 'show', collapsed: true, docked: true, post: 'q0', marked: { q0: 'updated' } });
     await b.post('q1', { tid: 't2' });
-    assert.deepEqual(b.savedView('t2'), { docked: true, post: 'q1', marked: { q0: 'updated', q1: 'new' } });
+    assert.deepEqual(b.savedView('t2'), { open: 'show', docked: true, post: 'q1', marked: { q0: 'updated', q1: 'new' } });
     assert.equal(b.selected(), 'p1');
   });
 
   it('opens on the first card, unless an add-on is in its place', async () => {
     const b = await board({ view: OPEN });
     await b.post('q1', { tid: 't2' });
-    assert.deepEqual(b.savedView('t2'), { post: 'q1', marked: { q1: 'new' } });
-    const c = await board({ view: OPEN, views: { t2: { closed: true } } });
-    c.ctx.dockAddons.t2 = 'a1';
+    assert.deepEqual(b.savedView('t2'), { open: 'show', post: 'q1', marked: { q1: 'new' } });
+    const c = await board({ view: OPEN, views: { t2: { open: 'a1' } } });
     await c.post('q1', { tid: 't2' });
-    assert.deepEqual(c.savedView('t2'), { closed: true, post: 'q1', marked: { q1: 'new' } });
+    assert.deepEqual(c.savedView('t2'), { open: 'a1', post: 'q1', marked: { q1: 'new' } });
   });
 
   it('shows the mark when the user goes to that session', async () => {
-    const b = await board({ view: OPEN, views: { t2: { closed: true } }, others: ['q0'] });
+    const b = await board({ view: OPEN, views: { t2: { open: null } }, others: ['q0'] });
     await b.post('q1', { tid: 't2' });
     b.ctx.currentSessionId = 's2';
     b.ctx.syncShowCard();
     await b.settle();
     assert.equal(b.selected(), 'q1');
-    assert.equal(b.state.closed, true);
+    assert.equal(b.savedView('t2').open, null);
     assert.deepEqual(b.marks(), { q1: 'new' });
     b.ctx.dockRailCommand('show');
-    assert.deepEqual(b.savedView('t2'), { post: 'q1' });
+    assert.deepEqual(b.savedView('t2'), { open: 'show', post: 'q1' });
   });
 
   it('counts the terminal behind another tab as not on screen', async () => {
@@ -379,7 +378,7 @@ describe('a post to a terminal that is not on screen', () => {
     b.ctx.terminalUp = false;
     b.ctx.syncShowCard();
     await b.post('p3');
-    assert.deepEqual(b.savedView('t1'), { post: 'p3', marked: { p3: 'new' } });
+    assert.deepEqual(b.savedView('t1'), { open: 'show', post: 'p3', marked: { p3: 'new' } });
     b.ctx.terminalUp = true;
     b.ctx.syncShowCard();
     await b.settle();
@@ -388,12 +387,12 @@ describe('a post to a terminal that is not on screen', () => {
   });
 
   it('keeps the mark of a post whose list was still loading when the user left', async () => {
-    const b = await board({ view: { ...OPEN, closed: true } });
+    const b = await board({ view: { ...OPEN, open: null } });
     const posting = b.post('p3');
     b.ctx.currentSessionId = 's2';
     b.ctx.syncShowCard();
     await posting;
-    assert.deepEqual(b.savedView('t1'), { closed: true, post: 'p3', marked: { p3: 'new' } });
+    assert.deepEqual(b.savedView('t1'), { open: null, post: 'p3', marked: { p3: 'new' } });
   });
 
   it('writes nothing when neither the card nor a mark changed', async () => {
@@ -407,7 +406,7 @@ describe('a post to a terminal that is not on screen', () => {
 
 describe('the marks', () => {
   it('drop the posts that are gone from the list', async () => {
-    const b = await board({ view: { closed: true, post: 'p1', marked: { p2: 'updated', gone: 'new' } } });
+    const b = await board({ view: { open: null, post: 'p1', marked: { p2: 'updated', gone: 'new' } } });
     assert.deepEqual(b.marks(), { p2: 'updated' });
     b.ctx.onShowRemoved({ terminalId: 't1', sessionId: 's1', id: 'p2' });
     assert.deepEqual(b.marks(), {});

@@ -1,5 +1,5 @@
 const CACHE_NAME = 'cc-kanban-v3';
-const PRECACHE_URLS = ['/', '/style.css', '/project-match.js', '/link-url.js', '/context-window.js', '/group-tree.js', '/text-match.js', '/tab-order.js', '/inbox.js', '/app.js'];
+const PRECACHE_URLS = ['/', '/style.css', '/project-match.js', '/link-url.js', '/context-window.js', '/group-tree.js', '/text-match.js', '/tab-order.js', '/rail.js', '/inbox.js', '/app.js'];
 
 let cachePromise = null;
 function getCache() {
