@@ -1,0 +1,59 @@
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const src = readFileSync(path.join(__dirname, '..', 'public/app.js'), 'utf8');
+const fn = (name) => new RegExp(`^function ${name}\\([^)]*\\) \\{[\\s\\S]*?^\\}`, 'm').exec(src)[0];
+const list = (name) => new RegExp(`^const ${name} = \\[[\\s\\S]*?\\];$`, 'm').exec(src)[0];
+
+function claimsOf({ plainKeys } = {}) {
+  const frame = () => {
+    const f = { src: 'http://localhost:4172/', hostPlainKeys: plainKeys, keys: [] };
+    f.contentWindow = { postMessage: (m) => (f.keys = m.keys) };
+    return f;
+  };
+  const tab = frame();
+  const rail = frame();
+  vm.runInNewContext(
+    `let terminalClaimsQueued = false;
+    ${list('PANE_CLAIMS')}
+    ${list('DOCK_CLAIMS')}
+    ${['comboClaims', 'sendHostKeys', 'pushTerminalClaims'].map(fn).join('\n')}
+    pushTerminalClaims();`,
+    {
+      URL,
+      queueMicrotask: (run) => run(),
+      termFrame: {},
+      kanbotState: {},
+      shellFrames: new Map(),
+      bridgedFrameEls: () => [],
+      urlPaneFrames: () => [tab],
+      dockFrameEls: () => [rail],
+      keyClaims: () => ({ keys: [], forward: ['ctrl+alt+w'] }),
+      bridgeClaims: (c) => ({ ...c, keys: vm.runInNewContext(`${list('PANE_CLAIMS')}; PANE_CLAIMS`) }),
+      sendBridgeClaimsAll() {},
+      sendFrameClaims() {},
+      postToKanbotFrame() {},
+      terminalFrameSend() {},
+      hasTerminalTab: () => false,
+    },
+  );
+  return { tab: tab.keys, rail: rail.keys };
+}
+
+const hasHubKey = (keys) => keys.some((k) => k.ctrlKey && k.altKey && k.code === 'KeyW');
+
+describe('keys an add-on page hands back', () => {
+  it('include the hub keys, on the rail and in a tab', () => {
+    const { tab, rail } = claimsOf();
+    assert.ok(hasHubKey(rail));
+    assert.ok(hasHubKey(tab));
+  });
+
+  it('include a plain key only when the page names it', () => {
+    assert.ok(!claimsOf().tab.some((k) => k.key === '|'));
+    assert.ok(claimsOf({ plainKeys: ['|'] }).tab.some((k) => k.key === '|'));
+  });
+});

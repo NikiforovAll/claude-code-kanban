@@ -76,6 +76,7 @@ const { createUserGroupStore } = require('./lib/user-groups');
 const { createSessionPinStore } = require('./lib/session-pins');
 const { stampedJsonFile } = require('./lib/stamped-json-file');
 const { topBarHidden, saveTopBar } = require('./lib/top-bar');
+const { createPageZoomStore } = require('./lib/page-zoom');
 const { terminalTabEnabled, saveTerminalTab } = require('./lib/terminal-tab');
 const { ownerLinks, moveRecipients } = require('./lib/owner-routing');
 const { parseReviewSource, parseActionBody, formatActionMarkdown } = require('./lib/preview-action');
@@ -91,7 +92,7 @@ const { createPaneStore, isOwnOrigin } = require('./lib/panes');
 const { createPageQuery, pickScreen, pickClosed, pickDockView } = require('./lib/screen');
 const { setTask } = require('./lib/md-tasks');
 const { pickerRows } = require('./lib/addon-catalog');
-const { createAddonStore, sampleUrl } = require('./lib/addons');
+const { createAddonStore, refreshNotes, addAndRefresh, sampleUrl } = require('./lib/addons');
 const { writeJsonAtomic } = require('./lib/write-json-atomic');
 const { createAddonRelay, formatPushMarkdown, openRequests } = require('./lib/addon-relay');
 const { createAddonRunner } = require('./lib/addon-runner');
@@ -333,6 +334,7 @@ function kanbotModelSetting() {
 }
 // Not cachedByMtime: its TTL would show the old state on a reload right after an edit.
 const openCckConfig = () => stampedJsonFile(CCK_CONFIG_FILE, writeJsonAtomic);
+const pageZoom = createPageZoomStore(stampedJsonFile(path.join(CCK_DIR, 'page-zoom.json'), writeJsonAtomic));
 // Kanbot's transcripts all land in one project folder, which the board never lists (docs/kanbot.md).
 const kanbot = createKanbot({ cckDir: CCK_DIR, projectsDir: PROJECTS_DIR });
 
@@ -3266,7 +3268,13 @@ app.get('/api/config', (_req, res) => {
     kanbot: kanbotEnabled(),
     topBar: { hidden: topBarHidden(cfg) },
     terminalTab: { enabled: terminalTabEnabled(cfg) },
+    pageZoom: pageZoom.all(),
   });
+});
+
+app.post('/api/config/page-zoom', (req, res) => {
+  const { origin, zoom } = req.body ?? {};
+  res.json(pageZoom.set(origin, zoom));
 });
 
 // The hub's settings dialog reads and sends `value` (dirSettings in hub-app.json), true for a shown
@@ -4888,6 +4896,13 @@ const addons = createAddonStore({
   },
   isOwnOrigin: (url) => isOwnOrigin(url, { boardPort, boardHosts, hubUrl: process.env.HUB_URL }),
 });
+function refreshAddons(options) {
+  try {
+    for (const line of refreshNotes(addons.refresh(options))) console.warn(`[addons] ${line}`);
+  } catch (e) {
+    console.warn(`[addons] Not updated from addon.json: ${e.message}`);
+  }
+}
 chokidar.watch([ADDONS_FILE, ADDON_PROJECTS_FILE], { ignoreInitial: true }).on('all', (event) => {
   if (event === 'add' || event === 'change') addons.reload();
 });
@@ -4902,11 +4917,13 @@ app.get('/api/addons', (req, res) => {
 
 app.post('/api/addons', (req, res) => {
   try {
-    const { scope: asked, url, title, icon, params, run, cwd, key, place, defaultPlace, agent, contract, fromSessions } = req.body || {};
+    const { scope: asked, url, title, icon, iconSvg, iconFile, params, run, cwd, key, place, defaultPlace, agent, contract, own, keepIcon, fromSessions, refresh } = req.body || {};
     const scope = addonScope(asked);
     // A run command is a command line the board will start, so it needs what dispatch needs.
-    if (run && !terminal.authorized(req.get('x-terminal-token'))) return res.status(401).json({ error: 'invalid terminal token' });
-    const result = addons.add(scope, { url, title, icon, params, run, cwd, key, place, defaultPlace, agent, contract, fromSessions });
+    const mayRun = terminal.authorized(req.get('x-terminal-token'));
+    if (run && !mayRun) return res.status(401).json({ error: 'invalid terminal token' });
+    const fields = { url, title, icon, iconSvg, iconFile, params, run, cwd, key, place, defaultPlace, agent, contract, own, keepIcon, fromSessions };
+    const result = refresh === true ? addAndRefresh(addons, scope, fields, mayRun ? 'all' : 'safe') : addons.add(scope, fields);
     res.status(result.added ? 201 : 200).json({ ...result, ...(scope.project && { project: scope.project }) });
   } catch (error) {
     paneRouteError(res, error, 'POST /api/addons');
@@ -5076,11 +5093,17 @@ app.post(`${LAUNCHER_ITEMS}/:id/restart`, async (req, res) => {
   const entry = addons.find(req.params.id)?.addon;
   if (!entry?.run) return res.status(404).json({ error: `No add-on ${req.params.id} with a run command`, code: 'no_addon' });
   try {
-    const result = await addonRunner.restart(entry);
-    if (result.state === 'failed' || result.state === 'external') return res.status(409).json(result);
-    const ids = addons.entries().map((x) => x.addon).filter((a) => addonRunner.sameServer(entry, a)).map((a) => a.id);
+    // Stopped before the refresh: run, folder and port are how the runner finds a server, and the refresh can change them.
+    const refused = await addonRunner.stop(entry);
+    if (refused) return res.status(409).json(refused);
+    if (entry.key) refreshAddons({ key: entry.key });
+    const now = addons.find(entry.id)?.addon ?? entry;
+    const result = await addonRunner.ensure(now);
+    if (result.state === 'failed') return res.status(409).json(result);
+    const ids = addons.entries().map((x) => x.addon).filter((a) => addonRunner.sameServer(entry, a) || addonRunner.sameServer(now, a)).map((a) => a.id);
     broadcast({ type: 'addon:restarted', id: entry.id, ids });
-    res.json({ state: 'running', message: `Restarted ${entry.title}` });
+    if (result.state === 'none') return res.json({ state: 'stopped', message: `Stopped ${now.title}: its addon.json has no start command now` });
+    res.json({ state: 'running', message: `Restarted ${now.title}` });
   } catch (error) {
     res.status(500).json({ state: 'failed', error: error.message });
   }
@@ -5625,6 +5648,7 @@ async function prewarmCaches() {
 
   const onReady = (actualPort) => {
     boardPort = Number(actualPort);
+    refreshAddons();
     terminal.setServerUrl(`http://127.0.0.1:${actualPort}`);
     // The port is configurable and falls back to a random one when taken, so the doorbell
     // mod cannot assume it -- publish the live one where it can read it.

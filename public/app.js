@@ -66,6 +66,7 @@ function namespacedStorage(area) {
   };
 }
 const store = namespacedStorage('localStorage');
+const STORAGE_FAILED = 'browser storage is full or blocked. Storage → Clean Orphaned frees space.';
 // Every config dir's board is served on the hub's one kanban origin, so sessionStorage is shared.
 const tabStore = namespacedStorage('sessionStorage');
 
@@ -2014,8 +2015,11 @@ function loadPins(sessionId) {
 }
 
 function savePins(sessionId, pins) {
-  if (pins.length) store.writeJson(pinsKey(sessionId), pins);
-  else store.removeItem(pinsKey(sessionId));
+  if (!pins.length) store.removeItem(pinsKey(sessionId));
+  else if (!store.writeJson(pinsKey(sessionId), pins)) {
+    showToast(`Pin not saved: ${STORAGE_FAILED}`, 'error');
+    if (sessionId === currentSessionId) currentPins = loadPins(sessionId);
+  }
 }
 
 function isPinned(m) {
@@ -2786,12 +2790,14 @@ function createResizeGrip({ onReset, ...drag }) {
 
 const MODAL_ZOOM_KEY = 'modal-zoom';
 const SHOW_ZOOM_KEY = 'show-zoom';
-const URL_ZOOM_KEY = 'url-zoom';
 const ZOOM_MIN = 0.7;
 const ZOOM_MAX = 2.0;
 let modalZoom = readZoom(MODAL_ZOOM_KEY);
 let showZoom = readZoom(SHOW_ZOOM_KEY);
-let urlZoom = readZoom(URL_ZOOM_KEY);
+// By origin; a site that is not in it is at 100%. The server keeps it (lib/page-zoom.js).
+let pageZooms = new Map();
+const pageZoomTimers = new Map();
+const PAGE_ZOOM_SAVE_MS = 300;
 
 function clampZoom(v, min = ZOOM_MIN, max = ZOOM_MAX) {
   return Math.min(max, Math.max(min, v));
@@ -2805,9 +2811,13 @@ function zoomLabel(z) {
   return `${Math.round(z * 100)}%`;
 }
 
+function nextZoom(z, delta, min, max) {
+  return delta === 0 ? 1 : clampZoom(Math.round((z + delta) * 10) / 10, min, max);
+}
+
 // delta 0 resets to 100%. At a limit it returns z as is; else it saves and toasts the new zoom.
 function stepZoom(z, delta, key, label, min, max) {
-  const next = delta === 0 ? 1 : clampZoom(Math.round((z + delta) * 10) / 10, min, max);
+  const next = nextZoom(z, delta, min, max);
   if (next === z && delta !== 0) return z;
   store.setItem(key, String(next));
   showToast(`${label} ${zoomLabel(next)}`);
@@ -2824,15 +2834,42 @@ function adjustModalZoom(delta) {
   applyModalZoom();
 }
 
-// URL and app panes keep their own zoom: a web page wants another scale than the board's text.
-function applyUrlZoom() {
-  document.documentElement.style.setProperty('--url-zoom', String(urlZoom));
-  for (const el of document.querySelectorAll('.pane-zoom-val')) el.textContent = zoomLabel(urlZoom);
+// URL and app panes keep a zoom for each site: a web page wants another scale than the board's text.
+const siteOfFrame = (frame) => URL.parse(frame.src)?.origin;
+
+function applyPageZoom(frame) {
+  const zoom = pageZooms.get(siteOfFrame(frame)) ?? 1;
+  frame.style.setProperty('--url-zoom', String(zoom));
+  frame.parentElement.querySelector('.pane-zoom-val').textContent = zoomLabel(zoom);
 }
 
-function adjustUrlZoom(delta) {
-  urlZoom = stepZoom(urlZoom, delta, URL_ZOOM_KEY, 'Page');
-  applyUrlZoom();
+function adjustPageZoom(view, delta) {
+  const site = siteOfFrame(view.querySelector('.pane-url-frame'));
+  const zoom = pageZooms.get(site) ?? 1;
+  const next = nextZoom(zoom, delta);
+  if (next === zoom && delta !== 0) return;
+  pageZooms.set(site, next);
+  showToast(`Page ${zoomLabel(next)}`);
+  clearTimeout(pageZoomTimers.get(site));
+  pageZoomTimers.set(
+    site,
+    setTimeout(() => savePageZoom(site), PAGE_ZOOM_SAVE_MS),
+  );
+  for (const frame of urlPaneFrames()) if (siteOfFrame(frame) === site) applyPageZoom(frame);
+}
+
+async function savePageZoom(origin) {
+  pageZoomTimers.delete(origin);
+  let error;
+  try {
+    const res = await api('/api/config/page-zoom', { method: 'POST', body: { origin, zoom: pageZooms.get(origin) } });
+    // A server from before this route: the zoom holds until a reload.
+    if (res.ok || res.status === 404) return;
+    error = (await res.json().catch(() => null))?.error || `HTTP ${res.status}`;
+  } catch (e) {
+    error = e.message;
+  }
+  showToast(`Page zoom not saved (${error})`, 'error');
 }
 
 // The show card above the terminal keeps its own text zoom: it sits beside a pane, so one
@@ -2885,7 +2922,7 @@ function zoomTarget() {
   if (isAskOnScreen()) return adjustModalZoom;
   if (isShowCardFocused()) return adjustShowZoom;
   const view = activePaneView();
-  if (view?.querySelector('.pane-url-frame')) return adjustUrlZoom;
+  if (view?.querySelector('.pane-url-frame')) return (delta) => adjustPageZoom(view, delta);
   return view?.querySelector('.modal-zoomable') ? adjustModalZoom : null;
 }
 
@@ -8199,7 +8236,7 @@ const SHORTCUT_TABS = [
         title: 'Terminal',
         rows: [
           { keys: ['Ctrl', '`'], combo: true, label: 'Show / hide terminal' },
-          { keys: ['Alt', '`'], combo: true, label: 'Focus terminal / page; from a shell pane, sidebar and back' },
+          { keys: ['Alt', '`'], combo: true, label: 'Focus sidebar / content' },
           { keys: ['Ctrl', 'Alt', '`'], combo: true, hubMod: true, label: 'Focus terminal / show card' },
           { keys: ['Alt', 'Shift', '`'], combo: true, label: 'End terminal' },
           { keys: ['Ctrl', 'Shift', '`'], combo: true, label: 'All terminals', cmd: 'terminal.manager' },
@@ -8273,8 +8310,10 @@ if (IS_MAC) document.getElementById('new-session-btn')?.setAttribute('title', 'N
 function sendKbd() {
   return `<kbd>${IS_MAC ? '⌘' : 'Ctrl'}</kbd>+<kbd>Enter</kbd>`;
 }
+// With the terminal on screen, Ctrl+` would leave it.
 function termKbd() {
-  return `<kbd>${IS_MAC ? '⌥' : 'Alt'}</kbd>+<kbd>\`</kbd>`;
+  const mod = terminalSelected() ? (IS_MAC ? '⌥' : 'Alt') : IS_MAC ? '⌃' : 'Ctrl';
+  return `<kbd>${mod}</kbd>+<kbd>\`</kbd>`;
 }
 
 // The keys of a help row as they read on this system. The hub's modifier is Ctrl+Alt, and on
@@ -8451,7 +8490,7 @@ const _scratchpadModal = document.getElementById('scratchpad-modal');
 const _scratchpadTextarea = document.getElementById('scratchpad-textarea');
 const _scratchpadCharcount = document.getElementById('scratchpad-charcount');
 
-let _scratchpadKeyOverride = null;
+let _openScratchpadKey = null;
 
 const SESSION_PAD_PREFIX = 'scratchpad-';
 const PROJECT_PAD_PREFIX = `${SESSION_PAD_PREFIX}project:`;
@@ -8526,7 +8565,7 @@ function _padEmojiKey(sessionId) {
 }
 
 function _scratchpadEmojiSessionId() {
-  const pad = _parsePadKey(_scratchpadKey() || '');
+  const pad = _parsePadKey(_openScratchpadKey || '');
   return pad?.kind === 'session' ? pad.id : null;
 }
 
@@ -8619,12 +8658,6 @@ _scratchpadEmojiPicker.addEventListener('keydown', (e) => {
   }
 });
 
-function _scratchpadKey() {
-  if (_scratchpadKeyOverride) return _scratchpadKeyOverride;
-  if (currentSessionId) return _sessionScratchpadKey(currentSessionId);
-  return null;
-}
-
 function _scratchpadKeyOf(el) {
   if (!el) return null;
   if (el.dataset.sessionId) return _sessionScratchpadKey(el.dataset.sessionId);
@@ -8648,10 +8681,11 @@ function openSessionScratchpad(sessionId) {
   showScratchpad(_sessionScratchpadKey(sessionId));
 }
 
-function showScratchpad(keyOverride) {
-  _scratchpadKeyOverride = keyOverride || null;
-  const key = _scratchpadKey();
+function showScratchpad(padKey) {
+  const key = padKey || (currentSessionId && _sessionScratchpadKey(currentSessionId));
   if (!key) return;
+  // Fixed while the note is open: one that cannot be saved stays open when the board changes session.
+  _openScratchpadKey = key;
   _scratchpadTextarea.value = store.getItem(key) || '';
   _scratchpadCharcount.textContent = `${_scratchpadTextarea.value.length} chars`;
   _syncScratchpadEmojiBtn();
@@ -8661,30 +8695,42 @@ function showScratchpad(keyOverride) {
 }
 
 function closeScratchpad() {
-  if (_scratchpadSaveTimer) {
-    clearTimeout(_scratchpadSaveTimer);
-    _scratchpadSaveTimer = null;
-  }
-  saveScratchpad();
+  clearTimeout(_scratchpadSaveTimer);
+  if (saveScratchpad()) hideScratchpad();
+}
+
+function hideScratchpad() {
+  clearTimeout(_scratchpadSaveTimer);
+  _scratchpadSaveTimer = null;
   _closeScratchpadEmojiPicker(false);
-  _scratchpadKeyOverride = null;
+  _openScratchpadKey = null;
   _scratchpadModal.classList.remove('visible');
 }
 
+// False when the browser refused the write.
 function saveScratchpad() {
-  const key = _scratchpadKey();
-  if (!key) return;
+  const key = _openScratchpadKey;
+  if (!key) return true;
   const val = _scratchpadTextarea.value;
   const had = _hasScratchpad(key);
   const has = !!val.trim();
   if (has) {
-    store.setItem(key, val);
+    if (!store.setItem(key, val)) {
+      showToast(`Note not saved: ${STORAGE_FAILED}`, 'error', {
+        label: 'Close without saving',
+        onClick: () => {
+          if (_openScratchpadKey === key) hideScratchpad();
+        },
+      });
+      return false;
+    }
   } else {
     store.removeItem(key);
   }
   if (had !== has) {
     renderSessions();
   }
+  return true;
 }
 
 _scratchpadTextarea.addEventListener('input', () => {
@@ -17231,7 +17277,7 @@ function renderPaneTabs(sid) {
       return tab(
         id,
         '',
-        `<span class="kind addon-glyph">${escapeHtml(addonGlyph(p))}</span><span class="pane-title">${escapeHtml(p.title)}</span>`,
+        `<span class="kind addon-glyph">${addonIconHtml(p)}</span><span class="pane-title">${escapeHtml(p.title)}</span>`,
         p.loading ? p.title : `${p.title} · add-on, ${addonScopeText(p)}`,
       );
     }
@@ -17330,7 +17376,7 @@ function watchScrollFades(el) {
 // keys zoom the whole window and the pane keys do nothing. The bar zooms without keys and
 // says when the page has the keyboard; a click on it gives the keys back.
 function paneUrlBarHtml() {
-  return `<div class="pane-url-bar"><button class="icon-btn" data-pane-zoom="-0.1" title="Smaller" aria-label="Smaller">−</button><button class="icon-btn pane-zoom-val" data-pane-zoom="0" title="Reset size">${zoomLabel(urlZoom)}</button><button class="icon-btn" data-pane-zoom="0.1" title="Larger" aria-label="Larger">+</button><button class="icon-btn pane-keys" title="The page has keyboard focus. Click to turn the board shortcuts back on">Board shortcuts off · click to turn on</button></div>`;
+  return `<div class="pane-url-bar"><button class="icon-btn" data-pane-zoom="-0.1" title="Smaller" aria-label="Smaller">−</button><button class="icon-btn pane-zoom-val" data-pane-zoom="0" title="Reset size"></button><button class="icon-btn" data-pane-zoom="0.1" title="Larger" aria-label="Larger">+</button><button class="icon-btn pane-keys" title="The page has keyboard focus. Click to turn the board shortcuts back on">Board shortcuts off · click to turn on</button></div>`;
 }
 
 function markPaneFrameFocus() {
@@ -17426,6 +17472,7 @@ function mountPaneUrlFrame(pane, view) {
   frame.addEventListener('load', () => view.classList.remove('keys-bridged'));
   view.appendChild(frame);
   view.insertAdjacentHTML('beforeend', paneUrlBarHtml());
+  applyPageZoom(frame);
   return frame;
 }
 
@@ -18870,7 +18917,7 @@ paneViews.addEventListener('click', (e) => {
   const retry = e.target.closest('[data-pane-retry]');
   if (retry) reloadAddonTabs((view) => view.contains(retry));
   const zoom = e.target.closest('[data-pane-zoom]');
-  if (zoom) adjustUrlZoom(Number(zoom.dataset.paneZoom));
+  if (zoom) adjustPageZoom(zoom.closest('.pane-view'), Number(zoom.dataset.paneZoom));
 });
 // The page keeps the keyboard: losing it would hide the notice beside the button and move the button away mid-click.
 paneViews.addEventListener('mousedown', (e) => {
@@ -19075,7 +19122,7 @@ function hideTerminal() {
   syncTerminal();
 }
 
-// The show card sits in the pane but is not the terminal, so Alt+` from it goes to the terminal.
+// The show card sits in the pane but is not the terminal.
 function terminalPaneFocused() {
   const active = document.activeElement;
   return document.getElementById('terminal-pane').contains(active) && !showCardEl().contains(active);
@@ -19149,7 +19196,7 @@ function terminalShortcut(e, probe = false) {
   if (e.ctrlKey && !e.altKey && !e.shiftKey && shellDrawerFocused()) return leaveShellDrawer;
   if (ctrlAlt) return toggleShowFocus;
   if (e.ctrlKey && !e.altKey) return e.shiftKey ? openTerminalManager : toggleTerminal;
-  if (e.altKey && !e.ctrlKey && !e.shiftKey) return toggleTerminalFocus;
+  if (e.altKey && !e.ctrlKey && !e.shiftKey) return toggleSidebarFocus;
   if (!e.altKey || !e.shiftKey || e.ctrlKey) return null;
   if (termState.attached && wantsTerminal()) return () => closeTerminalSession();
   if (viewMode === 'session' && runningTerminals.has(currentSessionId)) {
@@ -19178,29 +19225,36 @@ async function swapToPreviousSession() {
   await revealSession(target);
 }
 
-// A shell types the keys that reach the sidebar, so Alt+` takes a shell pane there and back.
-let shellLeftForSidebar = null;
-
-// Esc belongs to Claude, so leaving the terminal without hiding it needs its own key.
-function toggleTerminalFocus() {
+function contentFocused() {
+  if (shellDrawerFocused() || isDockFocused() || isShowCardFocused()) return true;
   const active = document.activeElement;
-  if (shellFrames.has(active)) {
+  return terminalPane.contains(active) || paneViews.contains(active);
+}
+
+// Moves between the sidebar and the content on screen, and never changes the tab. A click into a frame
+// from another origin fires no focusin, so focusZone can still say 'sidebar' there: the real focus decides.
+function toggleSidebarFocus() {
+  const active = document.activeElement;
+  const inSidebar = !!active.closest('.sidebar');
+  const drawer = !shellDrawerEl().hidden && shellDrawer.frame?.el;
+  const pane = viewMode === 'session' && paneFocusTarget(activePaneView());
+  const target = drawer || terminalSelected() || pane;
+  const modal = isAnyModalOpen();
+  if (!modal && (contentFocused() || (!target && !inSidebar && focusZone !== 'sidebar'))) {
+    if (dockFocusFrame) setDockFrameFocused(dockFocusFrame, false);
+    showState.frameFocused = false;
     leaveTerminalPane();
-    shellLeftForSidebar = active;
     return;
   }
-  const shell = shellLeftForSidebar;
-  shellLeftForSidebar = null;
-  if (shell && focusZone === 'sidebar' && paneFocusTarget(activePaneView()) === shell) {
-    focusActivePane();
+  if (inSidebar) active.blur();
+  if (!target) {
+    if (!modal && document.querySelector('.task-card, .column-add')) setFocusZone('board');
     return;
   }
-  if (!wantsTerminal()) {
-    toggleTerminal();
-    return;
-  }
-  if (terminalPaneFocused()) leaveTerminalPane();
-  else focusTerminalPane();
+  dropSidebarZone();
+  if (drawer) focusPaneTarget(drawer);
+  else if (terminalSelected()) focusTerminalPane();
+  else focusPaneTarget(pane);
 }
 
 function toggleShowFocus() {
@@ -19748,8 +19802,9 @@ function pushTerminalClaims() {
     const claims = keyClaims();
     const base = bridgeClaims(claims);
     sendBridgeClaimsAll(bridged, base);
-    sendHostKeys(urlFrames, base);
-    sendHostKeys(dockEls, { keys: [...base.keys, ...DOCK_CLAIMS, ...claims.forward.flatMap(comboClaims)] });
+    const pageKeys = [...base.keys, ...claims.forward.flatMap(comboClaims)];
+    sendHostKeys(urlFrames, { keys: pageKeys });
+    sendHostKeys(dockEls, { keys: [...pageKeys, ...DOCK_CLAIMS] });
     const sig = JSON.stringify(claims);
     sendFrameClaims(kanbotState, claims, sig, postToKanbotFrame);
     const termClaims = hasTerminalTab()
@@ -21733,6 +21788,13 @@ const addonScopeText = ({ global, project }) =>
 const addonsLoaded = (sid) => addonLists.has(sid) && !addonRequests.has(sid);
 const addonGlyph = (p) => p.icon || [...p.title][0]?.toUpperCase() || '?';
 
+// A mask takes the color of the text, and a script or a link in the file cannot run.
+function addonIconHtml(p) {
+  if (!p.iconSvg) return escapeHtml(addonGlyph(p));
+  const style = `--icon:url("data:image/svg+xml,${encodeURIComponent(p.iconSvg)}")`;
+  return `<span class="addon-icon" style="${escapeHtml(style)}"></span>`;
+}
+
 // The add-ons in one place with their URLs filled: the global ones, the project's, then the session's.
 function addonItems(sid, place) {
   const list = addonsOf(sid);
@@ -21745,6 +21807,7 @@ function addonItems(sid, place) {
     kind: 'url',
     title: a.title,
     icon: a.icon,
+    iconSvg: a.iconSvg,
     target: fillAddonUrl(a.url, { ...a.params, ...params[a.id], ...values }),
     addon: true,
     global: global.includes(a),
@@ -21934,7 +21997,7 @@ function renderDockRail() {
     const n = showState.posts.length;
     if (n) html += dockRailButton('show', showIcon('card'), `Show · ${n}`, onScreen === 'show', dockShowDot);
     for (const p of addons) {
-      html += dockRailButton(p.id, escapeHtml(addonGlyph(p)), p.title, p === active, false);
+      html += dockRailButton(p.id, addonIconHtml(p), p.title, p === active, false);
     }
     html += dockRailAdd();
   }
@@ -23706,7 +23769,6 @@ initSidebarResize();
 initSidebarPeek();
 applyModalZoom();
 applyShowZoom();
-applyUrlZoom();
 loadModalFullscreen();
 initModalResize();
 initAgentViewsZoom();
@@ -23909,6 +23971,7 @@ if (urlState.search) {
 getJson('/api/config')
   .then((c) => {
     if (c) appConfig = c;
+    pageZooms = new Map(Object.entries(appConfig.pageZoom ?? {}));
     // Before the first session opens, so a hidden bar never shows on load.
     setTopBarHidden(!!appConfig.topBar?.hidden);
     setTerminalTab(!!appConfig.terminalTab?.enabled);

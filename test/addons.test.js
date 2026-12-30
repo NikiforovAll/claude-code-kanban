@@ -49,6 +49,25 @@ describe('add-on store', () => {
     assert.equal(addons.find('a9'), null);
   });
 
+  it('keeps an SVG icon in its own field with no short icon, and either one replaces the other', () => {
+    const addons = memoryStore().open();
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/>';
+    const look = ({ addon: { icon, iconSvg, iconFile } }) => ({ icon, iconSvg, iconFile });
+    const drawn = { icon: undefined, iconSvg: svg, iconFile: 'icon.svg' };
+    const short = { icon: 'O', iconSvg: undefined, iconFile: undefined };
+    for (const id of [{ key: 'k' }, {}]) {
+      const add = (more) => addons.add('s1', { ...id, url: `http://localhost:4100/${id.key ?? ''}`, title: 'T', ...more });
+      assert.deepEqual(look(add({ icon: 'O' })), short);
+      assert.deepEqual(look(add({ iconSvg: svg, iconFile: 'icon.svg' })), drawn);
+      assert.equal(add({ iconSvg: svg, iconFile: 'icon.svg' }).updated, false);
+      assert.deepEqual(look(add({ icon: 'O' })), short);
+    }
+    assert.deepEqual(look(addons.add('s1', { key: 'k', url: 'http://localhost:4100/k', icon: 'icon.svg' })), { ...short, icon: undefined }, 'the path that an older CLI sends');
+    assert.throws(() => addons.add('s1', { url: 'http://localhost:4100/', iconSvg: '<p/>' }), code('bad_icon'));
+    addons.add('s1', { key: 'k', url: 'http://localhost:4100/k', iconSvg: svg });
+    assert.equal(addons.copyTo('s2', addons.list('s1').session.find((a) => a.key === 'k').id).addon.iconSvg, svg);
+  });
+
   it('updates the entry for the same URL in the same scope with the fields it is given', () => {
     const { open } = memoryStore();
     const addons = open();

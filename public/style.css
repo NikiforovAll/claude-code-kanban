@@ -5676,6 +5676,13 @@ body.show-resizing iframe {
   height: 13px;
 }
 
+.addon-icon {
+  width: 13px;
+  height: 13px;
+  background: currentColor;
+  mask: var(--icon) center / contain no-repeat;
+}
+
 .pane-tab .addon-glyph {
   display: grid;
   place-items: center;

@@ -12,11 +12,15 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const port = Number(process.env.PORT || process.argv[2]) || 4100;
-const page = fs.readFileSync(path.join(__dirname, 'index.html'));
+const FILES = {
+  '/': [fs.readFileSync(path.join(__dirname, 'index.html')), 'text/html'],
+  '/cck-addon.js': [fs.readFileSync(path.join(__dirname, 'cck-addon.js')), 'text/javascript'],
+};
 http.createServer((req, res) => {
-  const url = new URL(req.url, 'http://x');
-  if (url.pathname === '/') return res.writeHead(200, { 'Content-Type': 'text/html' }).end(page);
-  res.writeHead(404).end();
+  const { pathname } = new URL(req.url, 'http://x');
+  if (!Object.hasOwn(FILES, pathname)) return res.writeHead(404).end();
+  const [body, type] = FILES[pathname];
+  res.writeHead(200, { 'Content-Type': type }).end(body);
 }).listen(port, '127.0.0.1', () => console.log(`http://localhost:${port}/`));
 ```
 
@@ -48,28 +52,19 @@ addEventListener('message', (e) => {
 
 ## 4. Hand back the board's keys and focus
 
-While the page has focus, it gets every key press, so the board's keys (Alt+Enter to expand, Alt+W, Alt+↑/↓, the terminal and hub keys) stop working, and the board cannot tell that the dock has focus. Put this script in the page, as it is. The board sends the presses it wants (`hub:hostKeys`), the script hands only those back, and it reports focus so the dock lights up. The `hub:hostReady` line tells the board that its keys come back, so a tab can give the page the keyboard:
+While the page has focus, it gets every key press, so the board's and the hub's keys stop working, and the board cannot tell that the page has focus. Copy `scripts/cck-addon.js` of this skill into the add-on, as it is, load it with a `<script>`, and call this at the end of the page's script:
 
 ```js
-let boardKeys = new Set();
-let board = null;
-const sigs = (e) => {
-  const mods = [e.ctrlKey && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', e.metaKey && 'meta'].filter(Boolean).join('+');
-  return [e.code && `${mods}|c:${e.code}`, e.key && e.key !== 'Unidentified' && `${mods}|k:${e.key.toLowerCase()}`];
-};
-addEventListener('message', (e) => {
-  if (e.source !== parent || e.data?.type !== 'hub:hostKeys') return;
-  board = e.origin;
-  boardKeys = new Set(e.data.keys.map((k) => sigs(k).find(Boolean)));
-  parent.postMessage({ type: 'hub:hostReady' }, board);
-});
-addEventListener('keydown', (e) => {
-  if (!board || !sigs(e).some((s) => boardKeys.has(s))) return;
-  e.preventDefault();
-  parent.postMessage({ type: 'hub:hostKey', key: e.key, code: e.code, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey }, board);
-}, true);
-for (const on of [true, false]) addEventListener(on ? 'focus' : 'blur', () => parent.postMessage({ type: 'cck-show:focus', on }, '*'));
+CckAddon.keys({ own: 'K, D, 1 to 6', scroll: 'main' });
 ```
+
+The page then hands back the keys the board wants, and only those.
+
+- `own` names the page's letter and digit keys. Leave it out when the page has none. Browser extensions such as Vimium take plain keys before the page, except while a text field has the focus. So with `own`, a hidden read-only field takes the focus when nothing else needs it, and a screen reader says the text. In a key handler, match `input:not([readonly])` when you skip text fields, because the hidden field is an `input`.
+- `scroll` goes with `own`: the selector of the element that Page Down, Space, Home and End scroll.
+- `plain` lists the plain keys the page gives to the board, by default `\`, `|`, `[`, `]`, `{` and `}`: they move between tabs, split them and toggle the sidebar. To use one in the page, pass a list without it.
+
+For the page's own keys, use letters, digits, arrows, Enter, Space, Tab and Escape. Leave combinations with Ctrl, Alt or Meta to the board and the hub: a press they claim never reaches the page's handlers. When the page needs a combination, check that it is free: the `keys` of the `hub:hostKeys` message are the exact list for this user, so log them in the page. What each key does: [Kanban](https://nikiforovall.blog/claude-code-kanban/reference/keyboard-shortcuts/), [hub](https://nikiforovall.blog/claude-code-hub/reference/shortcuts/).
 
 ## 5. Push updates
 
@@ -79,10 +74,12 @@ When the content follows files, the server watches them (`fs.watch`) and pushes 
 
 Put an `addon.json` in the folder. When an agent uses the add-on, give it an `agent` text: when to use the add-on, what to send, and what to do with the answers, or the skill that says so. It holds at most 600 characters and takes the URL's placeholders. `addon add` and `addon list` print it.
 
-`place` is where the add-on shows when it is first added: `rail` (the default) is a button beside the terminal, `pane` is a tab of the session. Use `pane` when the page needs the width of a tab. The user can move it, and a later add keeps that place.
+`place` is where the add-on shows when it is first added: `rail`, a button that opens the page beside the terminal, or `pane`, a tab of the session. Always set it, by the rule at the top of the skill: a page to glance at goes on the rail, a page to read or work in goes in a tab. Without it, the add-on goes on the rail. The user can move it, and a later add keeps that place.
+
+`icon` is what the button or the tab shows: one or two characters, or the path of an SVG file in the folder, such as `icon.svg`. Without it, the first letter of the title shows. Kanban draws the SVG at 13 px in one color, that of the text around it, so draw a line icon: `viewBox="0 0 24 24"`, a stroke of 2, `currentColor`, no text and no small detail. The file is at most 16 KB and needs `xmlns` and `viewBox`. When Kanban cannot use it, `addon add` prints `Icon not used:` with the reason. The entry holds a copy; section 10 says how to update it.
 
 ```json
-{ "manifest": 1, "kind": "addon", "id": "review", "title": "Review", "url": "http://localhost:4100/?session={sessionId}", "run": "node server.js", "place": "pane",
+{ "manifest": 1, "kind": "addon", "id": "review", "title": "Review", "icon": "icon.svg", "url": "http://localhost:4100/?session={sessionId}", "run": "node server.js", "place": "pane",
   "agent": "Send each finding as one `finding`. When the user has answered, fix the accepted ones." }
 ```
 
@@ -112,7 +109,7 @@ Skip this when the page only shows things. An add-on talks to a session through 
 - At most 20 inputs and 20 actions, each with a `description` of at most 200 characters.
 - Not allowed in a schema: `pattern`, `patternProperties`, `format`, and a `$ref` that does not start with `#`. The contract holds at most 8 KB. After a change, run `addon add --manifest` again.
 
-Copy `scripts/cck-addon.js` of this skill into the add-on, load it with a `<script>`, and use it:
+Connect with `cck-addon.js` from step 4:
 
 ```js
 const addon = CckAddon.connect();
@@ -151,4 +148,5 @@ A pass does not prove the page follows the theme. The check reads one file, so i
 1. Start the server where the user can see and stop it, such as a tmux window, or ask the user to start it.
 2. Check that it answers 200: `curl -s -o /dev/null -w '%{http_code}' http://localhost:4100/`.
 3. Register it with `claude-code-kanban addon add "<url>" --title <t> --run "<start command>" --cwd <server folder>`, so the board starts the server when the add-on opens, also after a restart. With an `addon.json`, use `claude-code-kanban addon add --manifest <folder>` instead. Add `--global` when the user asked for every session. The server reads its port from `PORT`. It also gets `CCK_URL`, the board's address for the CLI, and `CCK_ADDON_ID`, but not the board's terminal token.
+   After a change to `addon.json` or the icon file, run the same command again: it updates the add-on in every session and project that has it. A restart of its server from the hub's app launcher does so too.
 4. Stop the server you started in step 1, so the board's run owns the port, then tell the user where it is: on the rail, or in a tab.

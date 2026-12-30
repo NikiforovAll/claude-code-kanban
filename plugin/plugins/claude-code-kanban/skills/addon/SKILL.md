@@ -6,7 +6,14 @@ argument-hint: '[install <name> | add <url> | list | set <id> k=v | rm <id> | bu
 
 # Dock add-ons
 
-An add-on is a page from a server the user runs. It stays on the dock rail of this session, of every session of its project with `--project`, or of every session with `--global`, until it is removed. It can be a tab instead: use `--place pane` or `addon move` only when the user asks for a tab. For a view of this conversation only, post a show card instead.
+An add-on is a page from a server the user runs. It stays in this session, in every session of its project with `--project`, or in every session with `--global`, until it is removed. For a view of this conversation only, post a show card instead.
+
+It shows in one of two places. Choose by how the user will use the page:
+
+- **Rail** (`--place rail`): a narrow column beside the terminal, for a page the user glances at while they work with Claude, such as a status, a short list or a few controls.
+- **Tab** (`--place pane`): the width of the board, for a page the user reads or works in, such as a document, a table or a review.
+
+An add-on with an `addon.json` names its own place: keep it. When the user names a place, use that one. `addon move` changes it later.
 
 ## Add, list, set, remove
 

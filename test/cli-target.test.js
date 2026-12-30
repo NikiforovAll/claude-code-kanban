@@ -954,8 +954,8 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       assert.equal(offline.code, 1);
       assert.deepEqual(seen, [
         { token: 'tok', body: { scope: 'abcdef12-full', url: 'http://localhost:4180/?session={sessionId}', title: 'Daily', params: {}, run: 'node server.js', cwd: path.resolve(cwd) } },
-        { token: 'tok', body: { scope: 'abcdef12-full', key: 'daily', url: 'http://localhost:4180/', title: 'Daily', params: {}, run: 'node server.js', cwd: path.resolve(dir), place: 'rail', defaultPlace: 'pane' } },
-        { token: 'tok', body: { scope: 'abcdef12-full', key: 'daily', url: 'http://localhost:4180/', title: 'Daily', params: {}, run: 'node server.js', cwd: path.resolve(dir), defaultPlace: 'pane' } },
+        { token: 'tok', body: { scope: 'abcdef12-full', key: 'daily', url: 'http://localhost:4180/', title: 'Daily', params: {}, run: 'node server.js', cwd: path.resolve(dir), place: 'rail', defaultPlace: 'pane', refresh: true } },
+        { token: 'tok', body: { scope: 'abcdef12-full', key: 'daily', url: 'http://localhost:4180/', title: 'Daily', params: {}, run: 'node server.js', cwd: path.resolve(dir), defaultPlace: 'pane', refresh: true } },
       ]);
     } finally {
       srv.close();
@@ -991,6 +991,60 @@ describe('CLI argument parsing', { concurrency: true }, () => {
     const again = await runCli(['addon', 'rm', '--key', 'git-changes', '--offline'], cliEnv);
     assert.equal(again.code, 0);
     assert.match(again.stdout, /No add-on has the key git-changes/);
+  });
+
+  it('addon add --manifest sends the text of an SVG icon, names the file in the JSON, and says why a bad one does not show', async () => {
+    const configDir = tempConfigDir();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cck-addon-'));
+    fs.writeFileSync(path.join(dir, 'addon.json'), JSON.stringify({ kind: 'addon', id: 'review', title: 'Review', icon: 'icon.svg', url: 'http://localhost:4171/' }));
+    const draw = (x) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M${x} 1h2"/></svg>`;
+    const add = (...more) => runCli(['addon', 'add', '--manifest', dir, '--global', '--offline', ...more], { CLAUDE_CONFIG_DIR: configDir, PORT: '1' });
+    const saved = () => JSON.parse(fs.readFileSync(path.join(configDir, '.cck', 'addons.json'), 'utf8')).global[0];
+    const missing = await add();
+    assert.equal(missing.code, 0, missing.stderr);
+    assert.match(missing.stdout, /^Icon not used: icon\.svg is missing\. The first letter of the title shows\.$/m);
+    assert.deepEqual([saved().icon, saved().iconSvg], [undefined, undefined]);
+    for (const x of [1, 2]) {
+      fs.writeFileSync(path.join(dir, 'icon.svg'), draw(x));
+      const json = JSON.parse((await add('--json')).stdout);
+      assert.deepEqual([json.icon, json.iconSvg], ['icon.svg', undefined]);
+      assert.deepEqual([saved().icon, saved().iconSvg, saved().iconFile], [undefined, draw(x), 'icon.svg'], 'an update takes the new drawing');
+    }
+    assert.equal(JSON.parse((await add('--icon', 'R', '--json')).stdout).icon, 'R');
+  });
+
+  it('addon add --manifest --offline updates every place, and --existing adds nothing and keeps a title given by hand', async () => {
+    const configDir = tempConfigDir();
+    const cck = path.join(configDir, '.cck');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cck-addon-'));
+    const manifest = (fields) => fs.writeFileSync(path.join(dir, 'addon.json'), JSON.stringify({ kind: 'addon', id: 'review', title: 'Review', url: 'http://localhost:4171/', run: 'node server.js', ...fields }));
+    const add = (...more) => runCli(['addon', 'add', '--manifest', dir, '--global', '--offline', ...more], { CLAUDE_CONFIG_DIR: configDir, PORT: '1' });
+    const entry = (id, more) => ({ id, key: 'review', title: 'Old', url: 'http://localhost:4171/', cwd: dir, run: 'node server.js', params: {}, place: 'rail', addedAt: 1, ...more });
+    const read = (name) => JSON.parse(fs.readFileSync(path.join(cck, name), 'utf8'));
+    const titles = () => [...read('addons.json').global, ...Object.values(read('addons.json').sessions).flatMap((s) => s.addons), ...read('addon-projects.json').projects.flatMap((p) => p.addons)].map((a) => a.title);
+    fs.mkdirSync(cck, { recursive: true });
+    fs.writeFileSync(path.join(cck, 'addons.json'), JSON.stringify({ nextId: 5, global: [], sessions: { s1: { addons: [entry('a1')], updatedAt: Date.now() }, s2: { addons: [entry('a2', { title: 'Mine', own: ['title'] })], updatedAt: Date.now() } } }));
+    fs.writeFileSync(path.join(cck, 'addon-projects.json'), JSON.stringify({ projects: [{ path: dir, addons: [entry('a3')] }] }));
+
+    manifest({});
+    const first = await add('--existing');
+    assert.equal(first.code, 0, first.stderr);
+    assert.equal(first.stdout, 'Updated review in 2 places.\n');
+    assert.deepEqual(titles(), ['Review', 'Mine', 'Review']);
+    manifest({ url: 'http://localhost:4171/?r={repo}' });
+    const lacking = await add('--existing');
+    assert.equal(lacking.code, 0);
+    assert.match(lacking.stdout, /^Not updated: review, a1 in session s1: it needs a value for \{repo\}$/m);
+    const flag = await add('--existing', '--title', 'X');
+    assert.equal(flag.code, 1);
+    assert.match(flag.stderr, /takes no --title/);
+    manifest({ title: 'Third' });
+    assert.equal((await add('--title', 'By hand', '--from-sessions')).code, 0);
+    assert.deepEqual(titles(), ['By hand']);
+    manifest({ title: 'Fourth' });
+    await add('--existing');
+    await add();
+    assert.deepEqual(titles(), ['By hand']);
   });
 
   it('addon add --manifest --offline takes a new entry to the place of the manifest, and a repeat keeps a move', async () => {

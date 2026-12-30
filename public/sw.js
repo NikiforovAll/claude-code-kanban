@@ -1,4 +1,4 @@
-const CACHE_NAME = 'cc-kanban-v2';
+const CACHE_NAME = 'cc-kanban-v3';
 const PRECACHE_URLS = ['/', '/style.css', '/project-match.js', '/link-url.js', '/context-window.js', '/group-tree.js', '/text-match.js', '/tab-order.js', '/inbox.js', '/app.js'];
 
 let cachePromise = null;
@@ -7,12 +7,17 @@ function getCache() {
   return cachePromise;
 }
 
-function cacheResponse(request, response) {
+function cacheResponse(key, response) {
   if (response.ok) {
     const clone = response.clone();
-    getCache().then(cache => cache.put(request, clone));
+    getCache().then(cache => cache.put(key, clone));
   }
   return response;
+}
+
+// The server sends the same page for every session link (/?session=…), so all of them share one copy.
+function cacheKey(request, url) {
+  return url.pathname === '/' || url.pathname === '/index.html' ? '/' : request;
 }
 
 self.addEventListener('install', (event) => {
@@ -42,11 +47,12 @@ self.addEventListener('fetch', (event) => {
 
   // Network-first for same-origin, fallback to cache
   if (url.origin === self.location.origin) {
+    const key = cacheKey(event.request, url);
     event.respondWith(
       fetch(event.request)
-        .then(r => cacheResponse(event.request, r))
+        .then(r => cacheResponse(key, r))
         // respondWith(undefined) throws, so a miss while the server is down must still be a Response.
-        .catch(() => caches.match(event.request).then(cached => cached || Response.error()))
+        .catch(() => caches.match(key).then(cached => cached || Response.error()))
     );
     return;
   }

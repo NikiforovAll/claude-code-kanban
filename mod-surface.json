@@ -27,7 +27,8 @@
   },
   "states": {
     "session-card": {
-      "active": "While it is the open session."
+      "active": "While it is the open session.",
+      "kb-selected": "While the keyboard cursor is on it."
     },
     "task-card": {
       "pending": "Not started.",

@@ -328,7 +328,7 @@ describe('showCardKey', () => {
 });
 
 const toggleShowFocus = () => {};
-const toggleTerminalFocus = () => {};
+const toggleSidebarFocus = () => {};
 const toggleMessagePanel = () => {};
 const toggleLastMessage = () => {};
 const stickied = [];
@@ -340,7 +340,7 @@ const shortcut = appFunction('terminalShortcut', {
   nextNeedsYou,
   toggleInbox,
   toggleShowFocus,
-  toggleTerminalFocus,
+  toggleSidebarFocus,
   toggleMessagePanel,
   toggleLastMessage,
   toggleSessionSticky: (id) => stickied.push(id),
@@ -354,9 +354,9 @@ const shortcut = appFunction('terminalShortcut', {
 describe('Ctrl+Alt+` focuses the show card', () => {
   const tick = (mods) => press('`', { code: 'Backquote', getModifierState: () => false, ...mods });
 
-  it('maps Ctrl+Alt+` to the card and leaves Alt+` on the terminal toggle', () => {
+  it('maps Ctrl+Alt+` to the card and leaves Alt+` on the sidebar toggle', () => {
     assert.equal(shortcut(tick({ ctrlKey: true, altKey: true })), toggleShowFocus);
-    assert.equal(shortcut(tick({ altKey: true })), toggleTerminalFocus);
+    assert.equal(shortcut(tick({ altKey: true })), toggleSidebarFocus);
   });
 
   it('leaves AltGr+` to the terminal', () => {

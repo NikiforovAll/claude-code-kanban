@@ -71,6 +71,23 @@ describe('add-on runner', () => {
     }
   });
 
+  it('stops a server and frees its port, so an entry with another run and port starts in its place', async () => {
+    const runner = createAddonRunner({ logDir: tmpDir() });
+    const run = (text) => `node -e "/* ${text} */ require('net').createServer().listen(+process.env.PORT, '127.0.0.1')"`;
+    const old = { id: 'a6', url: 'http://127.0.0.1:4123/', run: run('old') };
+    const next = { id: 'a6', url: 'http://127.0.0.1:4124/', run: run('new') };
+    try {
+      await runner.ensure(old);
+      assert.equal(await runner.stop(old), null);
+      assert.deepEqual([runner.owns(old), await runner.status(old)], [false, 'stopped']);
+      runner.retain([next]);
+      assert.equal((await runner.ensure(next)).state, 'up');
+      assert.equal(await runner.status(next), 'running');
+    } finally {
+      runner.shutdown();
+    }
+  });
+
   it('keeps a server whose entry is the same, and stops it once the entry changes or goes', async () => {
     const runner = createAddonRunner({ logDir: tmpDir() });
     const entry = {

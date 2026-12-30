@@ -19,8 +19,11 @@ describe('send and terminal key hints', () => {
   it('read Ctrl and Alt on Windows and Linux, Cmd and Option on macOS', () => {
     assert.match(appFunction('sendKbd', { IS_MAC: false })(), /<kbd>Ctrl<\/kbd>\+<kbd>Enter<\/kbd>/);
     assert.match(appFunction('sendKbd', { IS_MAC: true })(), /<kbd>⌘<\/kbd>\+<kbd>Enter<\/kbd>/);
-    assert.match(appFunction('termKbd', { IS_MAC: false })(), /<kbd>Alt<\/kbd>/);
-    assert.match(appFunction('termKbd', { IS_MAC: true })(), /<kbd>⌥<\/kbd>/);
+    const termKbd = (IS_MAC, shown) => appFunction('termKbd', { IS_MAC, terminalSelected: () => shown })();
+    assert.match(termKbd(false, true), /<kbd>Alt<\/kbd>/);
+    assert.match(termKbd(false, false), /<kbd>Ctrl<\/kbd>/);
+    assert.match(termKbd(true, true), /<kbd>⌥<\/kbd>/);
+    assert.match(termKbd(true, false), /<kbd>⌃<\/kbd>/);
   });
 });
 

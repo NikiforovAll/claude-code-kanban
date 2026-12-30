@@ -221,11 +221,11 @@ const COMMANDS = {
         usage: 'claude-code-kanban addon add <url> | --manifest <dir> [--title <text>] [--icon <glyph>] [--param <k=v> ...] [--run <cmd> [--cwd <dir>]] [--place rail|pane] [--global [--offline [--existing]] | --project [<dir>]] [--from-sessions] [--session <id>] [--json]',
         flags: {
           '<url>': 'An http(s) URL. {sessionId}, {cwd} and {project} are filled for each session, {<name>} from --param',
-          '--manifest <dir>': 'Add the add-on in <dir> from its addon.json (url, title, icon, run, place, agent, contract), run in <dir>. Its id names the entry, so a repeat add updates it',
+          '--manifest <dir>': 'Add the add-on in <dir> from its addon.json (url, title, icon, run, place, agent, contract), run in <dir>. Its id names the entry, so a repeat add updates it, and the add-on in its other places too',
           '--offline': 'With --global: write the board\'s addons.json directly, with no board running and no terminal token. A running board picks the change up',
-          '--existing': 'With --offline: update the entry and keep its values, and change nothing when every session does not have it',
-          '--title <text>': 'Rail and header title (default: the host)',
-          '--icon <glyph>': 'One or two characters on the rail button (default: the first letter of the title)',
+          '--existing': 'With --offline: only update what is there and keep its values, and add nothing. With --manifest: the add-on in every session, project and single session that has it',
+          '--title <text>': 'Rail and header title (default: the host). With --manifest, later updates keep it',
+          '--icon <glyph>': 'One or two characters on the rail button or the tab (default: the first letter of the title). An SVG file goes in `icon` of addon.json. With --manifest, later updates keep it',
           '--param <k=v>': 'A value for {k} in the URL; repeat for each. `addon set` changes it for one session',
           '--place <rail|pane>': '`rail`: a button beside the terminal. `pane`: a tab in the session\'s tab row. The default is the manifest\'s place, else `rail`. Use it only when the user asks for a place. A repeat add without it keeps the place',
           '--global': 'Show it in every session. Use only when the user asks for every session',
@@ -1605,29 +1605,8 @@ function placeArg(entry, args) {
   return null;
 }
 
-// The add-on's own manifest (addon.json); the store checks the fields it keeps. Throws what is wrong with it.
-function parseAddonManifest(dir) {
-  const file = path.join(dir, 'addon.json');
-  let m;
-  try {
-    m = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch (e) {
-    throw new Error(`Cannot read ${file}: ${e.code || e.message}`);
-  }
-  if (m?.kind !== 'addon' || typeof m.id !== 'string' || typeof m.url !== 'string') {
-    throw new Error(`${file} is not an add-on manifest: it needs "kind": "addon", an id and a url`);
-  }
-  return m;
-}
-
-function readAddonManifest(entry, dir) {
-  try {
-    return parseAddonManifest(dir);
-  } catch (e) {
-    usageError(entry, e.message);
-    return null;
-  }
-}
+// An agent has no use for the drawing, so the output names the file.
+const withIconName = ({ iconSvg, iconFile, ...addon }) => (iconSvg ? { ...addon, icon: iconFile } : addon);
 
 // With no board: the store writes addons.json itself, and a running board reads the change.
 function offlineAddons() {
@@ -1674,9 +1653,11 @@ async function runAddonAddCli(args, entry) {
   if (manifestDir) {
     if (getArgValue(args, 'run') || getArgValue(args, 'cwd')) return usageError(entry, '--manifest takes run from addon.json and runs it in that folder');
     const dir = path.resolve(manifestDir);
-    const m = readAddonManifest(entry, dir);
-    if (!m) return 1;
-    spec = { url: m.url, run: m.run, cwd: dir, title: m.title, icon: m.icon, key: m.id, defaultPlace: m.place, agent: m.agent, contract: m.contract };
+    try {
+      spec = require('./lib/addon-manifest').readAddonManifest(dir);
+    } catch (e) {
+      return usageError(entry, e.message);
+    }
   } else {
     const cwd = getArgValue(args, 'cwd');
     spec = { url: urlArg, run: getArgValue(args, 'run'), cwd: cwd && path.resolve(cwd) };
@@ -1694,18 +1675,26 @@ async function runAddonAddCli(args, entry) {
   if (cwd && !run && !manifestDir) return usageError(entry, '--cwd needs --run');
   const existing = args.includes('--existing');
   if (existing && !offline) return usageError(entry, '--existing needs --global --offline');
+  if (existing && manifestDir) {
+    const extra = ['title', 'icon', 'param', 'place', 'from-sessions'].find((name) => hasFlag(args, name));
+    if (extra) return usageError(entry, `--existing with --manifest takes no --${extra}`);
+    return refreshOffline(key, cwd);
+  }
   const needsToken = run && !offline;
   const token = needsToken ? readTerminalToken() : null;
   if (needsToken && !token) return 1;
   try {
     const scope = isGlobal ? 'global' : isProject ? await projectScope(entry, args, projectDir) : (await resolveSessionArg(entry, args, ADDONS_WHY))?.id;
     if (!scope) return 1;
-    const icon = getArgValue(args, 'icon') || spec.icon;
-    const title = getArgValue(args, 'title') || spec.title || '';
-    const fields = { ...(key && { key }), url, title, ...(icon && { icon }), params, ...(run && { run }), ...(cwd && { cwd }), ...(place && { place }), defaultPlace, ...(agent && { agent }), ...(contract !== undefined && { contract }), ...(fromSessions && { fromSessions }) };
+    const glyph = getArgValue(args, 'icon');
+    const { icon, iconSvg, iconFile, iconError } = glyph ? { icon: glyph } : spec;
+    const ownTitle = getArgValue(args, 'title');
+    const title = ownTitle || spec.title || '';
+    const own = manifestDir ? [...(ownTitle ? ['title'] : []), ...(glyph ? ['icon'] : [])] : [];
+    const fields = { ...(key && { key }), url, title, ...(icon && { icon }), ...(iconSvg && { iconSvg, iconFile }), params, ...(run && { run }), ...(cwd && { cwd }), ...(place && { place }), defaultPlace, ...(agent && { agent }), ...(contract !== undefined && { contract }), ...(own.length && { own }), ...(iconError && { keepIcon: true }), ...(fromSessions && { fromSessions }) };
     const out = offline
-      ? offlineAddons().add(scope, { ...fields, existing })
-      : await cliPostJson('/api/addons', { scope, ...fields }, 'Add-on add', token ? { 'x-terminal-token': token } : undefined);
+      ? addOffline(scope, { ...fields, existing })
+      : await cliPostJson('/api/addons', { scope, ...fields, ...(manifestDir && { refresh: true }) }, 'Add-on add', token ? { 'x-terminal-token': token } : undefined);
     if (!out && existing) {
       console.log('Not in every session, so there is nothing to update.');
       return 0;
@@ -1713,10 +1702,26 @@ async function runAddonAddCli(args, entry) {
     if (!out) return 1;
     const [addon] = await withAgentText([out.addon], isGlobal || isProject ? callingSession() : scope);
     const note = args.includes('--json') ? console.error : console.log;
+    if (iconError) note(`Icon not used: ${iconError}. ${addon.icon || addon.iconSvg ? 'The icon from before stays' : 'The first letter of the title shows'}.`);
+    for (const line of out.notes ?? []) note(line);
     for (const d of out.dropped ?? []) note(`Not kept: the values of the project ${d.project} for ${d.params.join(', ')}. Its sessions now use the values of every session, except a session that set its own.`);
-    if (args.includes('--json')) console.log(JSON.stringify(addon, null, 2));
+    if (args.includes('--json')) console.log(JSON.stringify(withIconName(addon), null, 2));
     else console.log(`${addon.id}  ${addon.title} (${isProject ? 'every session of the project' : scopeText({ scope })})${out.added ? '' : out.updated ? ' (updated)' : ' (already there)'}${agentLine(addon)}`);
     if (out.project && !args.includes('--json')) console.log(`Project: ${out.project}`);
+    return 0;
+  } catch (e) { reportCliError(e); return 1; }
+}
+
+function addOffline(scope, fields) {
+  return require('./lib/addons').addAndRefresh(offlineAddons(), scope, fields, 'all');
+}
+
+function refreshOffline(key, dir) {
+  const { refreshNotes } = require('./lib/addons');
+  try {
+    const result = offlineAddons().refresh({ key, dir, noRun: 'all' });
+    for (const line of refreshNotes(result)) console.log(line);
+    console.log(`Updated ${key} in ${result.updated.length} place${result.updated.length === 1 ? '' : 's'}.`);
     return 0;
   } catch (e) { reportCliError(e); return 1; }
 }
@@ -1724,7 +1729,7 @@ async function runAddonAddCli(args, entry) {
 // A manifest changed since the add would add another add-on than the listed one.
 function isManifestOf(dir, { url, run }) {
   try {
-    const m = parseAddonManifest(dir);
+    const m = require('./lib/addon-manifest').parseAddonManifest(dir);
     return m.url === url && m.run === run;
   } catch {
     return false;
@@ -1774,6 +1779,7 @@ async function runAddonListCli(args, entry) {
     const SCOPES = ['global', 'project', 'session'].filter((s) => list[s]);
     for (const s of SCOPES) list[s] = all.splice(0, list[s].length);
     if (args.includes('--json')) {
+      for (const s of SCOPES) list[s] = list[s].map(withIconName);
       console.log(JSON.stringify(list, null, 2));
       return 0;
     }
