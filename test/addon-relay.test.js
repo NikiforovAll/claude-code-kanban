@@ -271,7 +271,7 @@ describe('an add-on with a contract in the store', () => {
     const again = m.make();
     assert.equal(again.list('s1').session[0].url, url);
     assert.equal(again.relayEntry('a1', 's1').contract, null);
-    again.setParams('s1', 'a1', { k: 'v' });
+    again.setOrder('s1', ['a1']);
     assert.deepEqual(m.disk().sessions.s1.addons[0].contract, { version: 7 });
     assert.deepEqual(m.log, ['[addons] a1: relay off, contract.version: must be 1']);
   });
@@ -378,14 +378,14 @@ describe('the add-on relay routes and CLI', () => {
   });
 
   it('CLI: describe, send and read by key, with the session entry before the global one', async () => {
-    const own = await add(S1, { key: 'publish', url: 'http://localhost:4306/', agent: 'For {sessionId}, {who}', params: { who: 'me' } });
+    const own = await add(S1, { key: 'publish', url: 'http://localhost:4306/', agent: 'For {sessionId}, {who}', settings: [{ key: 'who', type: 'text', label: 'Who' }], set: { who: 'me' } });
     // The store refuses this pair now, but an addons.json from before can hold it.
     const shared = 'a900';
     const storeFile = path.join(dir, '.cck', 'addons.json');
     const store = JSON.parse(fs.readFileSync(storeFile, 'utf8'));
     store.global.push({ id: shared, key: 'publish', url: 'http://localhost:4307/', title: manifest.title, place: 'rail', contract: manifest.contract, addedAt: Date.now() });
     fs.writeFileSync(storeFile, JSON.stringify(store));
-    await api('PATCH', `/api/addons/${own}`, { session: S1, params: { who: 'you' } });
+    await api('PUT', `/api/addons/${own}/settings`, { session: S1, scope: 'session', values: { who: 'you' } });
     const file = path.join(dir, 'update.json');
     fs.writeFileSync(file, JSON.stringify({ requests: { q1: version('One?') } }));
     const [describe, sent, other] = await Promise.all([cli(['describe', 'publish']), cli(['send', 'publish', file]), cli(['send', 'publish', '-'], { input: '{"data":{}}', session: S2 })]);

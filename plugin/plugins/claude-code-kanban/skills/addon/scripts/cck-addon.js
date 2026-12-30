@@ -1,4 +1,4 @@
-// What an add-on page shares with the board: its keys, and the relay (message version 1). Copy it into the add-on
+// What an add-on page shares with the board: its keys, the relay and its settings (message version 1). Copy it into the add-on
 // and load it with a plain <script>. See references/build.md.
 globalThis.CckAddon = {
   connect() {
@@ -6,8 +6,10 @@ globalThis.CckAddon = {
     const RESULT_MS = 10000;
     const onState = [];
     const onAvailable = [];
+    const onSettings = [];
     const waiting = new Map();
     let state = null;
+    let settings = null;
     let available = null;
     let board = null;
     let lastCall = 0;
@@ -32,21 +34,26 @@ globalThis.CckAddon = {
           for (const fn of onState) fn(state);
         }
         setAvailable(body.relay);
+      } else if (type === 'cck-addon:settings') {
+        board = e.origin;
+        const isNew = JSON.stringify(settings) !== JSON.stringify(body);
+        settings = body;
+        if (isNew) for (const fn of onSettings) fn(settings.values);
       } else if (type === 'cck-addon:pushResult' && e.origin === board) {
         waiting.get(n)?.(body);
         waiting.delete(n);
       }
     });
 
-    const call = (type, body) => {
-      if (!available) return Promise.resolve(failed('The board is not available'));
+    const call = (type, body, from = available && state) => {
+      if (!from) return Promise.resolve(failed('The board is not available'));
       const n = ++lastCall;
       return new Promise((resolve) => {
         waiting.set(n, resolve);
         setTimeout(() => {
           if (waiting.delete(n)) resolve(failed('No answer from the board. The next state shows whether it was saved'));
         }, RESULT_MS);
-        parent.postMessage({ type, n, sessionId: state.sessionId, ...body }, board);
+        parent.postMessage({ type, n, sessionId: from.sessionId, ...body }, board);
       });
     };
 
@@ -67,6 +74,12 @@ globalThis.CckAddon = {
         onAvailable.push(fn);
         if (available !== null) fn(available);
       },
+      // `fn` gets the values as {key: value}, now and after each change.
+      onSettings(fn) {
+        onSettings.push(fn);
+        if (settings) fn(settings.values);
+      },
+      setSettings: (values) => call('cck-addon:set', { values }, settings),
       push: (items) => call('cck-addon:push', { items }),
       deliver: (push) => call('cck-addon:deliver', { push }),
     };

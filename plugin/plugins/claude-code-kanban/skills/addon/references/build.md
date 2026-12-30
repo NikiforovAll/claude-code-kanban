@@ -28,7 +28,9 @@ The server binds to `127.0.0.1` and sends its pages with no `X-Frame-Options` or
 
 ## 2. Read the context from the URL
 
-Without a contract (step 7), the URL is the page's only input from the board. The page reads the values the board filled in, such as `?cwd={cwd}`, from `location.search`, and passes them to its server on each request. One server serves the page of every session that starts it the same way, so each request carries its session or folder, and the server keeps no "current" one.
+Without a contract (step 7) or settings (step 6), the URL is the page's only input from the board. The page reads the values the board filled in, such as `?cwd={cwd}`, from `location.search`, and passes them to its server on each request. One server serves the page of every session that starts it the same way, so each request carries its session or folder, and the server keeps no "current" one.
+
+`{cwd}` is the folder where the session is now: it changes when the session goes to another folder or into a worktree. `{project}` is the folder where the session started, and stays. An add-on that searches the project's folder uses `{project}`, because `{cwd}` can be in another repo.
 
 ## 3. Take the board's theme
 
@@ -82,6 +84,39 @@ Put an `addon.json` in the folder. When an agent uses the add-on, give it an `ag
 { "manifest": 1, "kind": "addon", "id": "review", "title": "Review", "icon": "icon.svg", "url": "http://localhost:4100/?session={sessionId}", "run": "node server.js", "place": "pane",
   "agent": "Send each finding as one `finding`. When the user has answered, fix the accepted ones." }
 ```
+
+### Settings
+
+A value that the user or the agent chooses, such as a folder or a view, is a setting. The board saves it outside the add-on, so it stays after a remove and a new add.
+
+```json
+"url": "http://localhost:4100/?session={sessionId}&notes={notes}",
+"settings": [
+  { "key": "notes", "type": "folder", "label": "Notes", "help": "The folder with your notes.", "required": true },
+  { "key": "view", "type": "choice", "label": "View", "default": "list", "scopes": ["session", "global"],
+    "options": [{ "value": "list", "label": "List" }, { "value": "board", "label": "Board" }] }
+]
+```
+
+- `type` is `boolean`, `choice` (2 to 6 `options`), `text` or `folder`. `text` and `folder` are one line of at most 500 characters. A `folder` is a full path. The board does not check that the folder exists, so the page says when it does not.
+- `boolean` and `choice` need a `default`. `text` and `folder` can have one, or `"required": true`: an add with no value is then refused. An optional one with no value is empty.
+- `scopes` limits where a value can be set: `session`, `project`, `global`. Without it, all three. The session's value wins, then the project's, then the one of every session, then the default.
+- A project value belongs to the folder where the session started. For a linked worktree, it is the main repo, so all worktrees of a repo share the value. This folder can differ from `{cwd}`.
+- `{key}` in `url` takes the value, URL-encoded. A name in `url` that is not a setting or one of the board's own is an error. A change of a setting that is in `url` loads the page again. The page gets the other ones with no reload.
+- Do not use a setting for a secret. The board saves values as plain text, prints them in `addon list` and puts them in the URL.
+
+The page reads and changes its settings with `cck-addon.js` from step 4, with or without a contract:
+
+```js
+const addon = CckAddon.connect();
+addon.onSettings(({ view }) => draw(view)); // now, and after each change
+button.onclick = async () => {
+  const r = await addon.setSettings({ view: 'board' });
+  if (!r.ok) showStatus(r.errors[0].message);
+};
+```
+
+`setSettings` sets the value for the session that the page shows, and counts as the user's choice. So the board takes it only just after a click or a key press on the page. An empty value (`''`) clears the session's value. Call `connect` once and use the result for the settings and the contract.
 
 ## 7. Talk to the session
 

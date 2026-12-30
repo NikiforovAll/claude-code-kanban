@@ -12487,7 +12487,7 @@ function setupEventSource() {
 
       if (data.type === 'addon:changed') {
         refetchAddons();
-        refreshRelays();
+        if (!data.onlyValues) refreshRelays();
       }
 
       if (data.type === 'addon:relay') {
@@ -19276,12 +19276,18 @@ function focusContent(from) {
   const target = contentTarget();
   if (from === 'sidebar') document.activeElement.blur();
   if (!target) {
-    if (!isAnyModalOpen() && document.querySelector('.task-card, .column-add')) setFocusZone('board');
+    if (terminalClosed() && !isAnyModalOpen()) toggleTerminal();
+    else if (!isAnyModalOpen() && document.querySelector('.task-card, .column-add')) setFocusZone('board');
     return;
   }
   dropSidebarZone();
   if (target === 'terminal') focusTerminalPane();
   else focusPaneTarget(target);
+}
+
+// The board stands where the terminal was, so the way back into the content opens the terminal again.
+function terminalClosed() {
+  return viewMode === 'session' && terminalAvailable() && !wantsTerminal() && !runningTerminals.has(currentSessionId);
 }
 
 function contentTarget() {
@@ -19773,36 +19779,68 @@ function moveDockRelays(sid) {
     if (!f.relay) continue;
     f.relay.sid = sid;
     sendRelayState(f);
+    sendSettings(f);
   }
 }
 
-async function relayPush(frame, { type, sessionId, items, push }) {
-  const refused = (message) => ({ ok: false, errors: [{ at: '', message }] });
+const pageRefused = (message) => ({ ok: false, errors: [{ at: '', message }] });
+
+// What an add-on page sends counts as the user's, so it needs the user's click or key. Null when the board takes it.
+function pageRefusal(frame, sessionId) {
   if (!userActedIn(frame)) {
-    return refused('The board takes this only right after a click or a key press in the page');
+    return pageRefused('The board takes this only right after a click or a key press in the page');
   }
-  const { relay } = frame;
   // The page can still show the session before a switch, whose request ids can be the same.
-  if (sessionId !== relay.sid) return refused('The page shows another session now. Send it again');
+  return sessionId === frame.relay.sid ? null : pageRefused('The page shows another session now. Send it again');
+}
+
+async function setPageSettings(frame, { values }) {
+  const { id, sid } = frame.relay;
+  const out = await paneRequest('PUT', apiPath`/api/addons/${id}/settings`, { session: sid, scope: 'session', values });
+  return out.error ? pageRefused(out.error) : { ok: true };
+}
+
+// The page of an add-on gets the values of its settings when it connects and when one changes.
+function sendSettings(frame) {
+  const { relay } = frame;
+  const addon = relay?.on && allAddons(addonsOf(relay.sid)).find((a) => a.id === relay.id);
+  if (!addon?.settings) return;
+  const values = Object.fromEntries(addon.settings.map(({ key }) => [key, addon.values[key].value]));
+  const sig = JSON.stringify([relay.sid, values]);
+  if (sig === relay.settingsSig) return;
+  relay.settingsSig = sig;
+  postToFrame(frame, { type: 'cck-addon:settings', v: 1, sessionId: relay.sid, values });
+}
+
+function refreshSettings(sid) {
+  for (const f of [...dockFrameEls(), ...urlPaneFrames()]) if (f.relay?.sid === sid) sendSettings(f);
+}
+
+async function relayPush(frame, { type, items, push }) {
+  const { relay } = frame;
   const path = `${relayPath(relay)}/push${type === 'cck-addon:deliver' ? `/${encodeURIComponent(push)}/deliver` : ''}`;
   const out = await newSessionPost(path, { items }, 'Not sent');
-  if (out.error) return out.errors ? { ok: false, errors: out.errors } : refused(out.error);
+  if (out.error) return out.errors ? { ok: false, errors: out.errors } : pageRefused(out.error);
   if (out.markdown) toastDelivery(out, 'answer');
   return { ok: true, push: out.push, delivered: out.delivered };
 }
 
 window.addEventListener('message', async (e) => {
   const { type, v, n } = e.data || {};
-  if (type !== 'cck-addon:connect' && type !== 'cck-addon:push' && type !== 'cck-addon:deliver') return;
+  if (!['cck-addon:connect', 'cck-addon:push', 'cck-addon:deliver', 'cck-addon:set'].includes(type)) return;
   const { frame } = pageFrameOf(e);
   if (!frame?.relay) return;
   if (type === 'cck-addon:connect') {
     if (v !== 1) return;
     frame.relay.on = true;
+    frame.relay.settingsSig = null;
     sendRelayState(frame);
+    sendSettings(frame);
     return;
   }
-  postToFrame(frame, { type: 'cck-addon:pushResult', n, ...(await relayPush(frame, e.data)) });
+  const handle = type === 'cck-addon:set' ? setPageSettings : relayPush;
+  const result = pageRefusal(frame, e.data.sessionId) ?? (await handle(frame, e.data));
+  postToFrame(frame, { type: 'cck-addon:pushResult', n, ...result });
 });
 
 window.addEventListener('message', (e) => {
@@ -21881,7 +21919,7 @@ function addonValues(sid) {
   return { sessionId: sid, cwd, project: s?.project || cwd };
 }
 
-const addonsOf = (sid) => addonLists.get(sid) || { global: lastGlobalAddons, session: [], params: {} };
+const addonsOf = (sid) => addonLists.get(sid) || { global: lastGlobalAddons, session: [] };
 // A board from before the project scope sends no `project`.
 const allAddons = ({ global, project = [], session }) => [...global, ...project, ...session];
 const addonScopeText = ({ global, project }) =>
@@ -21899,7 +21937,7 @@ function addonIconHtml(p) {
 // The add-ons in one place with their URLs filled: the global ones, the project's, then the session's.
 function addonItems(sid, place) {
   const list = addonsOf(sid);
-  const { global, project = [], projectPath, params } = list;
+  const { global, project = [], projectPath } = list;
   const entries = allAddons(list).filter((a) => a.place === place);
   if (!entries.length) return [];
   const values = addonValues(sid);
@@ -21909,11 +21947,12 @@ function addonItems(sid, place) {
     title: a.title,
     icon: a.icon,
     iconSvg: a.iconSvg,
-    target: fillAddonUrl(a.url, { ...a.params, ...params[a.id], ...values }),
+    target: fillAddonUrl(a.url, values),
     addon: true,
     global: global.includes(a),
     project: project.includes(a) ? projectPath : null,
     run: !!a.run,
+    hasSettings: !!a.settings,
   }));
 }
 
@@ -21990,10 +22029,12 @@ function takeAddons(sid, list) {
 function applyAddons(sid, list) {
   const was = addonItems(sid, 'pane');
   addonLists.set(sid, list);
-  lastGlobalAddons = list.global;
+  // The values of settings are this session's, so another session waits for its own list.
+  lastGlobalAddons = list.global.filter((a) => !a.settings);
   const ids = new Set(addonItems(sid, 'pane').map((p) => p.id));
   for (const p of was) if (!ids.has(p.id)) unmountPane(sid, p.id);
   leaveGoneTab(sid);
+  refreshSettings(sid);
   if (sid === dockSid) renderDockRail();
   if (sid === paneSessionId()) syncTerminal();
 }
@@ -22058,7 +22099,10 @@ function renderDockRail() {
     saveRail(railOwner(), { open: pendingDockAddon.id });
     pendingDockAddon = null;
   }
+  // The address of an add-on with settings is known only from the session's own list.
+  const waits = sid && !addonLists.has(sid);
   for (const [id, view] of dockFrames) {
+    if (waits && view.relay?.hasSettings) continue;
     if (!addons.some((p) => p.id === id && p.target === view.dataset.target)) dropDockView(id);
   }
   if (moved) moveDockRelays(sid);
@@ -22174,7 +22218,7 @@ function createDockFrame(pane) {
   const frame = paneUrlFrame(pane, 'dock-addon-frame');
   frame.dataset.target = pane.target;
   frame.addEventListener('load', () => onDockFrameLoad(pane.id, frame));
-  if (pane.addon) frame.relay = { sid: dockSid, id: pane.id };
+  if (pane.addon) frame.relay = { sid: dockSid, id: pane.id, hasSettings: pane.hasSettings };
   if (pane.addon || paneFraming.get(pane.target)) return frame;
   const sid = dockSid;
   probePaneFraming(sid, pane).then((frameable) => {

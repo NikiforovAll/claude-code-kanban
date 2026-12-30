@@ -51,22 +51,26 @@ function setup() {
   return { addons, open, add, saved, failing, counts, files };
 }
 
+const REPO = { key: 'repo', type: 'text', label: 'Repository', required: true };
+
 describe('refresh from addon.json', () => {
   for (const scope of SCOPES.slice(1)) {
     it(`takes the details of addon.json and keeps what the entry owns, for ${scopeName(scope)}`, () => {
       const { addons, add, saved } = setup();
       const { dir, manifest, icon } = addonFolder();
-      const before = add(scope, dir, { params: { repo: 'x' }, place: 'pane' });
+      const before = add(scope, dir, { settings: [REPO], set: { repo: 'x' }, place: 'pane' });
       addons.setOrder('s2', [before.id]);
       const contract = { version: 1, data: { type: 'object' }, actions: { done: { description: 'The user is done' } } };
-      manifest({ ...V1, title: 'New', url: 'http://localhost:4172/?r={repo}', run: 'node new.js', agent: 'New text', contract, place: 'rail' });
+      manifest({ ...V1, title: 'New', url: 'http://localhost:4172/?r={repo}', settings: [REPO], run: 'node new.js', agent: 'New text', contract, place: 'rail' });
       icon(svg(2));
       assert.deepEqual(addons.refresh(), { updated: [before.id], problems: [], icons: [] });
       assert.deepEqual(saved(before.id), {
-        ...{ id: before.id, key: 'review', cwd: dir, params: { repo: 'x' }, place: 'pane', addedAt: 1000 },
+        ...{ id: before.id, key: 'review', cwd: dir, settings: [REPO], place: 'pane', addedAt: 1000 },
         ...{ title: 'New', url: 'http://localhost:4172/?r={repo}', port: 4171, run: 'node new.js', agent: 'New text', relay: true },
         ...{ iconSvg: svg(2), iconFile: 'icon.svg' },
       });
+      const seen = addons.list('s2', PROJECT);
+      assert.equal([...seen.global, ...seen.project, ...seen.session][0].values.repo.value, 'x');
       if (scope !== 'global') assert.equal(addons.list(scope).global.length, 0);
       if (!scope.project) assert.deepEqual(addons.relayEntry(before.id, 's2').contract.raw, contract);
       assert.deepEqual(addons.list('s2').order, [before.id]);
@@ -146,20 +150,14 @@ describe('refresh from addon.json', () => {
     });
   }
 
-  it('keeps only the entry that lacks a value, and names the value and the place', () => {
-    for (const lacking of SCOPES.slice(1)) {
-      const { addons, add, saved } = setup();
-      const { dir, manifest } = addonFolder();
-      const other = lacking === 'global' ? null : 's1';
-      const poor = add(lacking, dir);
-      const rich = other && add(other, dir, { params: { repo: 'x' } });
-      manifest({ ...V1, title: 'New', url: 'http://localhost:4171/?r={repo}' });
-      const result = addons.refresh();
-      assert.deepEqual([result.updated, saved(poor.id)], [rich ? [rich.id] : [], poor]);
-      if (rich) assert.equal(saved(rich.id).title, 'New');
-      const place = lacking === 's2' ? 'session s2' : lacking === 'global' ? 'every session' : `the project ${PROJECT}`;
-      assert.deepEqual(refreshNotes(result), [`Not updated: review, ${poor.id} in ${place}: it needs a value for {repo}`]);
-    }
+  it('takes a manifest that needs a new value, and the list names what is missing', () => {
+    const { addons, add } = setup();
+    const { dir, manifest } = addonFolder();
+    const { id } = add('s1', dir);
+    manifest({ ...V1, title: 'New', url: 'http://localhost:4171/?r={repo}', settings: [REPO] });
+    assert.deepEqual(addons.refresh(), { updated: [id], problems: [], icons: [] });
+    const [entry] = addons.list('s1').session;
+    assert.deepEqual([entry.title, entry.url, entry.needs], ['New', 'http://localhost:4171/?r=', ['repo']]);
   });
 
   it('uses the other details and keeps the icon from before when the icon file is bad', () => {
@@ -239,7 +237,7 @@ describe('refresh from addon.json', () => {
     add('global', dir, { title: 'Mine', own: ['title'] });
     const [{ own, ...entry }] = JSON.parse(files.main).global;
     assert.deepEqual(own, ['title']);
-    const known = ['id', 'key', 'url', 'title', 'icon', 'iconSvg', 'iconFile', 'run', 'cwd', 'agent', 'contract', 'params', 'place', 'addedAt'];
+    const known = ['id', 'key', 'url', 'title', 'icon', 'iconSvg', 'iconFile', 'run', 'cwd', 'agent', 'contract', 'place', 'addedAt'];
     assert.deepEqual(Object.keys(entry).filter((k) => !known.includes(k)), []);
   });
 });
@@ -260,7 +258,7 @@ describe('refresh on a board', () => {
   function seed(configDir, folder, port) {
     const cck = path.join(configDir, '.cck');
     fs.mkdirSync(cck, { recursive: true });
-    const entry = (id, more) => ({ id, key: 'review', url: `http://127.0.0.1:${port}/`, title: 'Old', run: 'node server.js', cwd: folder.dir, params: { v: id }, place: 'pane', addedAt: Date.now(), ...more });
+    const entry = (id, more) => ({ id, key: 'review', url: `http://127.0.0.1:${port}/`, title: 'Old', run: 'node server.js', cwd: folder.dir, place: 'pane', addedAt: Date.now(), ...more });
     const now = Date.now();
     fs.writeFileSync(path.join(cck, 'addons.json'), JSON.stringify({ nextId: 9, global: [entry('a4', { key: 'page', run: undefined, cwd: folder.page })], sessions: { [SID]: { addons: [entry('a1')], updatedAt: now }, [SID2]: { addons: [entry('a2')], updatedAt: now } } }));
     fs.writeFileSync(path.join(cck, 'addon-projects.json'), JSON.stringify({ projects: [{ path: PROJECT, addons: [entry('a3')] }] }));
@@ -294,7 +292,7 @@ describe('refresh on a board', () => {
     assert.throws(() => process.kill(pid, 0), 'the old server is gone');
     assert.ok(await (await fetch(`http://127.0.0.1:${port}/`)).text());
     assert.deepEqual(titles(configDir), ['New', 'New', 'New', 'Old']);
-    for (const id of ['a1', 'a2', 'a3', 'a4']) assert.ok(entries(configDir).includes(`"params":{"v":"${id}"},"place":"pane"`), id);
+    for (const id of ['a1', 'a2', 'a3', 'a4']) assert.ok(entries(configDir).match(new RegExp(`"id":"${id}".*?"place":"(\\w+)"`))[1] === 'pane', id);
 
     const page = { kind: 'addon', id: 'review', title: 'Page now', url: `http://127.0.0.1:${next}/` };
     folder.manifest(page);

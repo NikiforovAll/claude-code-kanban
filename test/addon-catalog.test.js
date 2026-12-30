@@ -4,7 +4,8 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { addonCatalog, pickerRows } = require('../lib/addon-catalog');
 
-const entry = (id, scope, over = {}) => ({ scope, addon: { id, url: 'http://localhost:1/?root={root}&s={sessionId}', title: 'Files', place: 'rail', params: { root: 'C:/secret' }, ...over } });
+const ROOT = { key: 'root', type: 'folder', label: 'Notes folder', required: true };
+const entry = (id, scope, over = {}) => ({ scope, addon: { id, url: 'http://localhost:1/?root={root}&s={sessionId}', title: 'Files', place: 'rail', settings: [ROOT], ...over } });
 const list = (entries, over = {}) => addonCatalog(entries, { sessionId: 's1', sessionArg: null, isManifestOf: () => false, ...over });
 
 describe('pickerRows', () => {
@@ -17,13 +18,13 @@ describe('pickerRows', () => {
       entry('a5', 's3', { url: 'http://localhost:4/', run: 'node b.js' }),
       entry('a6', 's3', { url: 'http://localhost:2/' }),
     ];
-    assert.deepEqual(pickerRows(entries, { sessionId: 's1' }), [
-      { id: 'a2', key: 'files', url: 'http://localhost:2/', title: 'Files', icon: null, place: 'pane', needs: [], hints: {}, global: null, project: null, here: 'a2', projects: [], sessions: 3, projectSessions: 0 },
-      { id: 'a3', key: 'daily', url: 'http://localhost:1/?root={root}&s={sessionId}', title: 'Files', icon: 'D', place: 'rail', needs: ['root'], hints: {}, global: 'a3', project: null, here: null, projects: [], sessions: 0, projectSessions: 0 },
-      { id: 'a4', key: null, url: 'http://localhost:4/', title: 'Files', icon: null, place: 'rail', needs: [], hints: {}, global: null, project: null, here: null, projects: [], sessions: 2, projectSessions: 0 },
+    const missingAt = (_scope, { key }) => (key === 'daily' ? [ROOT] : []);
+    assert.deepEqual(pickerRows(entries, { sessionId: 's1' }, missingAt), [
+      { id: 'a2', key: 'files', url: 'http://localhost:2/', title: 'Files', icon: null, place: 'pane', needs: [], global: null, project: null, here: 'a2', projects: [], sessions: 3, projectSessions: 0 },
+      { id: 'a3', key: 'daily', url: 'http://localhost:1/?root={root}&s={sessionId}', title: 'Files', icon: 'D', place: 'rail', needs: [{ ...ROOT, missing: ['session', 'global'] }], global: 'a3', project: null, here: null, projects: [], sessions: 0, projectSessions: 0 },
+      { id: 'a4', key: null, url: 'http://localhost:4/', title: 'Files', icon: null, place: 'rail', needs: [], global: null, project: null, here: null, projects: [], sessions: 2, projectSessions: 0 },
     ]);
     assert.deepEqual(pickerRows(entries, { sessionId: null }).map((r) => r.here), [null, null, null]);
-    assert.doesNotMatch(JSON.stringify(pickerRows(entries, { sessionId: 's1' })), /secret/);
   });
 
   it('finds the entry of the project by any spelling of its folder, and does not count it as a session', () => {
@@ -41,21 +42,11 @@ describe('pickerRows', () => {
     assert.deepEqual([item.here, item.add, item.projects, item.sessions], ['a1', null, ['C:\\App', 'C:\\Other'], ['s2']]);
   });
 
-  it('takes the hints from the addon.json in the folder of an add-on that needs a value', () => {
-    const asked = [];
-    const hints = (over, manifest) =>
-      pickerRows([entry('a1', 's1', { cwd: 'C:/daily', ...over })], { sessionId: 's1' }, (dir) => {
-        asked.push(dir);
-        return manifest;
-      })[0].hints;
-    const { url } = entry('a1', 's1').addon;
-    const paramHints = { root: 'Notes folder' };
-    assert.deepEqual(hints({}, { url, paramHints }), paramHints);
-    assert.deepEqual(hints({}, { url: 'http://localhost:7/', paramHints }), {});
-    assert.deepEqual(hints({}, null), {});
-    assert.deepEqual(asked, ['C:/daily', 'C:/daily', 'C:/daily']);
-    assert.deepEqual(hints({ url: 'http://localhost:2/' }, { url, paramHints }), {});
-    assert.equal(asked.length, 3);
+  it('names the scopes where a required setting has no value', () => {
+    const missingAt = (scope) => (scope?.project ? [] : [ROOT]);
+    const needs = (o) => pickerRows([entry('a1', 's2')], o, missingAt)[0].needs.map((s) => [s.label, s.missing]);
+    assert.deepEqual(needs({ sessionId: 's1', project: 'C:/app' }), [['Notes folder', ['session', 'global']]]);
+    assert.deepEqual(needs({ sessionId: null }), [['Notes folder', ['global']]]);
   });
 });
 
@@ -64,18 +55,17 @@ describe('addonCatalog', () => {
     const run = { run: 'node server.js', cwd: 'C:\\tools\\files' };
     const all = list([
       entry('a1', 's2', run),
-      entry('a2', 's3', { ...run, title: 'Mine', place: 'pane', params: { root: 'D:/other' } }),
+      entry('a2', 's3', { ...run, title: 'Mine', place: 'pane' }),
       entry('a3', 's3', { ...run, cwd: 'C:\\tools\\copy' }),
       entry('a4', 's3', { ...run, run: 'node other.js' }),
     ]);
     assert.deepEqual(all.map((a) => [a.title, a.places, a.sessions]), [['Files', ['rail', 'pane'], ['s2', 's3']], ['Files', ['rail'], ['s3']], ['Files', ['rail'], ['s3']]]);
   });
 
-  it('names the values it needs once, never one that a session set', () => {
-    const [a] = list([entry('a1', 's2', { url: 'http://localhost:1/{root}/{cwd}/{project}/{sessionId}?r={root}&q={q}' })]);
+  it('puts each value that is missing in the command', () => {
+    const [a] = list([entry('a1', 's2')], { missingAt: () => [ROOT, { key: 'q' }] });
     assert.deepEqual(a.needs, ['root', 'q']);
-    assert.match(a.add, / --param 'root=<value>' --param 'q=<value>'$/);
-    assert.doesNotMatch(JSON.stringify(a), /secret/);
+    assert.match(a.add, / --set 'root=<value>' --set 'q=<value>'$/);
   });
 
   it('gives no command for one the session already has', () => {
@@ -85,7 +75,7 @@ describe('addonCatalog', () => {
   });
 
   it('hides each literal value of the address, and keeps the path and the placeholders', () => {
-    const address = (url) => /addon add '([^']*)'/.exec(list([entry('a1', 's2', { url, params: {} })])[0].add)[1];
+    const address = (url) => /addon add '([^']*)'/.exec(list([entry('a1', 's2', { url })])[0].add)[1];
     for (const [url, shown] of [
       ['http://localhost:1/app?token=SECRET&s={sessionId}&k=', 'http://localhost:1/app?token=<value>&s={sessionId}&k='],
       ['http://me:SE@CRET@localhost:1/{root}#access_token=SECRET', 'http://<value>@localhost:1/{root}#access_token=<value>'],

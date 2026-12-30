@@ -8,14 +8,22 @@ function memoryStore() {
   const clock = { t: 1_000_000 };
   let disk = null;
   let projects = null;
-  const open = (onChange, projectOf, onMove) =>
+  let settings = null;
+  const open = (onChange, projectOf, onMove, onValues) =>
     createAddonStore({
+      onValues,
       projectOf,
       onMove,
       projectFile: {
         load: () => (projects ? JSON.parse(projects) : null),
         save: (data) => {
           projects = JSON.stringify(data);
+        },
+      },
+      settingsFile: {
+        load: () => (settings ? JSON.parse(settings) : null),
+        save: (data) => {
+          settings = JSON.stringify(data);
         },
       },
       load: () => (disk ? JSON.parse(disk) : null),
@@ -25,10 +33,13 @@ function memoryStore() {
       onChange,
       now: () => clock.t,
     });
-  return { open, clock, disk: () => ({ ...JSON.parse(disk), ...(projects && JSON.parse(projects)) }), rewrite: (change) => { disk = JSON.stringify(change(JSON.parse(disk))); } };
+  return { open, clock, disk: () => ({ ...JSON.parse(disk), ...(projects && JSON.parse(projects)) }), values: () => JSON.parse(settings), rewrite: (change) => { disk = JSON.stringify(change(JSON.parse(disk))); } };
 }
 
 const code = (c) => (e) => e.code === c;
+const setting = (key, more) => ({ key, type: 'text', label: key, ...more });
+const ROOT = [setting('root', { required: true })];
+const inUseOf = (entry, key = 'root') => [entry.values[key].value, entry.values[key].from];
 
 describe('add-on store', () => {
   it('adds a session add-on and a global one, with ids unique across scopes, and keeps them on disk', () => {
@@ -38,11 +49,11 @@ describe('add-on store', () => {
     const g = addons.add('global', { url: 'http://localhost:4200/{sessionId}' });
     assert.deepEqual(s, {
       added: true,
-      addon: { id: 'a1', url: 'http://localhost:4100/?cwd={cwd}', title: 'Changes', icon: '±', params: {}, place: 'rail', addedAt: clock.t },
+      addon: { id: 'a1', url: 'http://localhost:4100/?cwd={cwd}', title: 'Changes', icon: '±', place: 'rail', addedAt: clock.t },
     });
     assert.equal(g.addon.id, 'a2');
     assert.equal(g.addon.title, 'localhost:4200');
-    assert.deepEqual(open().list('s1'), { global: [g.addon], project: [], projectPath: null, session: [s.addon], params: {}, order: [] });
+    assert.deepEqual(open().list('s1'), { global: [g.addon], project: [], projectPath: null, session: [s.addon], order: [] });
     assert.deepEqual(open().list('s2').session, []);
     assert.deepEqual(addons.find('a2'), { addon: g.addon, scope: 'global' });
     assert.deepEqual(addons.find('a1'), { addon: s.addon, scope: 's1' });
@@ -76,21 +87,33 @@ describe('add-on store', () => {
     const b = addons.add('s1', { url: 'http://localhost:4100/', title: 'Other', icon: 'O' });
     assert.deepEqual(b, { added: false, updated: true, addon: { ...a.addon, title: 'Other', icon: 'O' } });
     assert.equal(addons.add('s1', { url: 'http://localhost:4100/' }).addon.title, 'Other');
-    addons.add('s1', { url: 'http://localhost:4101/?x={x}', params: { x: '1' } });
-    assert.deepEqual(addons.add('s1', { url: 'http://localhost:4101/?x={x}', params: { x: '2' } }).addon.params, { x: '2' });
-    assert.equal(addons.add('s2', { url: 'http://localhost:4100/' }).addon.id, 'a3');
+    assert.equal(addons.add('s2', { url: 'http://localhost:4100/' }).addon.id, 'a2');
   });
 
-  it('refuses a bad URL, a placeholder with no value and a bad param', () => {
+  it('refuses a bad URL, a placeholder that no setting declares, and bad settings', () => {
     const addons = memoryStore().open();
     assert.throws(() => addons.add('s1', { url: 'not a url' }), code('bad_url'));
     assert.throws(() => addons.add('s1', { url: 'file:///C:/x.html' }), code('bad_url'));
-    assert.throws(() => addons.add('s1', { url: 'http://localhost:1/{repo}' }), code('missing_param'));
+    assert.throws(() => addons.add('s1', { url: 'http://localhost:1/{repo}' }), code('unknown_setting'));
     const own = createAddonStore({ load: () => null, save: () => {}, isOwnOrigin: (u) => u.startsWith('http://localhost:3541/') });
     assert.throws(() => own.add('s1', { url: 'http://localhost:3541/{sessionId}' }), code('own_origin'));
-    assert.throws(() => addons.add('s1', { url: 'http://localhost:1/', params: { cwd: 'x' } }), code('bad_param'));
-    assert.throws(() => addons.add('s1', { url: 'http://localhost:1/', params: { a: '' } }), code('bad_param'));
-    assert.equal(addons.add('s1', { url: 'http://localhost:1/{repo}', params: { repo: 'cck' } }).addon.params.repo, 'cck');
+    const add = (settings, more) => addons.add('s1', { url: 'http://localhost:1/', key: 'k', settings, ...more });
+    assert.throws(() => add([setting('cwd')]), code('bad_settings'));
+    assert.throws(() => add([{ key: 'a', type: 'text' }]), code('bad_settings'));
+    assert.throws(() => add([setting('a')], { key: undefined }), code('bad_settings'));
+    assert.equal(add([setting('repo')], { url: 'http://localhost:1/{repo}', set: { repo: 'a b' } }).addon.url, 'http://localhost:1/a%20b');
+  });
+
+  it('encodes a setting in the address, on Windows and on POSIX', () => {
+    const page = { url: 'http://localhost:1/{repo}/?root={repo}&c={cwd}', key: 'k', settings: [setting('repo')] };
+    const addons = memoryStore().open();
+    const ofPath = (repo) => addons.add('s1', { ...page, set: { repo } }).addon.url;
+    for (const repo of ['C:\\Work\\a b#1 & 50% {cwd} \u043d\u043e\u0442\u0430\u0442\u043a\u0438', '/home/me/a b#1 & 50%?x=1 \u65e5\u672c']) {
+      const url = ofPath(repo);
+      assert.ok(url.endsWith('&c={cwd}'), url);
+      const { pathname, searchParams, hash } = new URL(url);
+      assert.deepEqual([decodeURIComponent(pathname.slice(1, -1)), searchParams.get('root'), searchParams.get('c'), hash], [repo, repo, '{cwd}', '']);
+    }
   });
 
   it('caps each scope at the limit', () => {
@@ -103,23 +126,12 @@ describe('add-on store', () => {
   it('removes a global add-on with no session, and a session one only in its session', () => {
     const { open } = memoryStore();
     const addons = open();
-    const g = addons.add('global', { url: 'http://localhost:1/{q}', params: { q: 'a' } }).addon;
+    const g = addons.add('global', { url: 'http://localhost:1/' }).addon;
     const s = addons.add('s1', { url: 'http://localhost:2/' }).addon;
-    addons.setParams('s1', g.id, { q: 'b' });
     assert.equal(addons.remove('s2', s.id), null);
     assert.equal(addons.remove(null, g.id).scope, 'global');
-    assert.deepEqual(addons.list('s1').params, {});
     assert.equal(addons.remove('s1', s.id).scope, 's1');
-    assert.deepEqual(open().list('s1'), { global: [], project: [], projectPath: null, session: [], params: {}, order: [] });
-  });
-
-  it('sets per-session params, and an empty value drops the override', () => {
-    const addons = memoryStore().open();
-    const g = addons.add('global', { url: 'http://localhost:1/{q}', params: { q: 'a' } }).addon;
-    assert.deepEqual(addons.setParams('s1', g.id, { q: 'b' }).params, { [g.id]: { q: 'b' } });
-    assert.deepEqual(addons.list('s2').params, {});
-    assert.deepEqual(addons.setParams('s1', g.id, { q: '' }).params, {});
-    assert.equal(addons.setParams('s1', 'a99', { q: 'x' }), null);
+    assert.deepEqual(open().list('s1'), { global: [], project: [], projectPath: null, session: [], order: [] });
   });
 
   it('prunes expired sessions and keeps the global entries', () => {
@@ -139,9 +151,8 @@ describe('add-on store', () => {
     const { open } = memoryStore();
     let writes = 0;
     const addons = open(() => writes++);
-    const g = addons.add('global', { url: 'http://localhost:1/{q}', params: { q: 'a' }, run: 'node a.js', cwd: process.cwd() }).addon;
+    const g = addons.add('global', { url: 'http://localhost:1/', run: 'node a.js', cwd: process.cwd() }).addon;
     const s = addons.add('s1', { url: 'http://localhost:2/' }).addon;
-    addons.setParams('s1', g.id, { q: 'b' });
     writes = 0;
     assert.deepEqual(addons.move(null, g.id, 'pane'), { addon: { ...g, place: 'pane' }, scope: 'global' });
     assert.deepEqual(addons.move('s1', s.id, 'pane'), { addon: { ...s, place: 'pane' }, scope: 's1' });
@@ -149,8 +160,8 @@ describe('add-on store', () => {
     assert.equal(writes, 2);
     assert.equal(addons.move('s2', s.id, 'rail'), null);
     assert.throws(() => addons.move('s1', s.id, 'tab'), code('bad_place'));
-    const { global, session, params } = open().list('s1');
-    assert.deepEqual([global[0].place, session[0].place, params], ['pane', 'pane', { [g.id]: { q: 'b' } }]);
+    const { global, session } = open().list('s1');
+    assert.deepEqual([global[0].place, session[0].place], ['pane', 'pane']);
   });
 
   it('keeps the place on a repeat add, unless the add names one', () => {
@@ -187,9 +198,9 @@ describe('add-on store', () => {
     const { open, clock } = memoryStore();
     const addons = open();
     const known = new Set(['kept', 'bare']);
-    const { id } = addons.add('global', { url: 'http://localhost:1/{q}', params: { q: 'a' } }).addon;
+    const { id } = addons.add('global', { url: 'http://localhost:1/', key: 'k', settings: [setting('q')] }).addon;
     addons.add('kept', { url: 'http://localhost:2/' });
-    addons.setParams('bare', id, { q: 'b' });
+    addons.setValues('bare', id, { values: { q: 'b' } });
     clock.t += 90 * DAY_MS;
     assert.equal(addons.prune({ known, maxAgeMs: 30 * DAY_MS }), 1);
     assert.equal(addons.list('kept').session.length, 1);
@@ -201,6 +212,20 @@ describe('add-on store', () => {
     assert.equal(addons.prune({ known, maxAgeMs: 30 * DAY_MS }), 1);
     assert.equal(addons.list('kept').session.length, 0);
     assert.equal(addons.list('s0').session.length, 1);
+  });
+
+  it('reports a change of only values apart from a change of the add-ons, also from another process', () => {
+    const { open } = memoryStore();
+    const seen = [];
+    const a = open(() => seen.push('addons'), undefined, undefined, () => seen.push('values'));
+    const { id } = a.add('s1', { url: 'http://localhost:1/?r={root}', key: 'notes', settings: ROOT, set: { root: 'a' } }).addon;
+    const b = open();
+    seen.length = 0;
+    a.setValues('s1', id, { values: { root: 'b' } });
+    b.setValues('s1', id, { values: { root: 'c' } });
+    a.reload();
+    assert.deepEqual(seen, ['values', 'values']);
+    assert.deepEqual(inUseOf(a.list('s1').session[0]), ['c', 'session']);
   });
 
   it('reads a change another process wrote, and keeps ids rising past the ones on disk', () => {
@@ -272,7 +297,7 @@ describe('add-on store', () => {
     assert.deepEqual(adopted, {
       added: false,
       updated: true,
-      addon: { id: old.addon.id, key: 'git-changes', url: 'http://localhost:4117/?cwd={cwd}', title: 'Changes', icon: '±', run: 'node server.js', cwd, params: {}, place: 'rail', addedAt: clock.t },
+      addon: { id: old.addon.id, key: 'git-changes', url: 'http://localhost:4117/?cwd={cwd}', title: 'Changes', icon: '±', run: 'node server.js', cwd, place: 'rail', addedAt: clock.t },
     });
     let writes = 0;
     const watched = open(() => writes++);
@@ -292,9 +317,8 @@ describe('add-on store', () => {
   it('keeps the agent text, refuses a long one, and fills only the placeholders that have a value', () => {
     const addons = memoryStore().open();
     const url = 'http://localhost:4100/?r={root}';
-    const add = (over) => addons.add('s1', { url, params: { root: 'C:/a' }, ...over }).addon;
+    const add = (over) => addons.add('s1', { url, key: 'log', settings: ROOT, set: { root: 'C:/a' }, ...over }).addon;
     assert.equal(add({ agent: 'Write {root}/x.json\nas {id, title}.' }).agent, 'Write {root}/x.json as {id, title}.');
-    assert.equal(add({}).agent, 'Write {root}/x.json as {id, title}.');
     assert.throws(() => add({ agent: 'a'.repeat(601) }), code('bad_agent'));
     assert.throws(() => add({ agent: { text: 'x' } }), code('bad_agent'));
     assert.equal('agent' in add({ key: 'files' }), false);
@@ -306,26 +330,27 @@ describe('add-on store', () => {
     let writes = 0;
     const addons = open(() => writes++);
     const url = 'http://localhost:4100/?r={root}';
-    const at = (sid, root) => addons.add(sid, { url, key: 'daily', params: { root } }).addon;
-    const [a, b] = [at('s1', 'C:/one'), at('s2', 'C:/all')];
+    const daily = { url, key: 'daily', settings: ROOT };
+    const at = (sid, root) => addons.add(sid, { ...daily, set: { root } }).addon;
+    const [a, b] = [at('s1', 'C:/one'), at('s2', 'C:/two')];
     const other = addons.add('s1', { url: 'http://localhost:4300/' }).addon;
     addons.setOrder('s1', [other.id, a.id]);
     writes = 0;
-    assert.throws(() => addons.add('s1', { url, params: { root: 'x' }, fromSessions: true }), code('bad_scope'));
-    const g = addons.add('global', { url, key: 'daily', params: { root: 'C:/all' }, fromSessions: true }).addon;
+    assert.throws(() => addons.add('s1', { ...daily, fromSessions: true }), code('bad_scope'));
+    const g = addons.add('global', { ...daily, set: { root: 'C:/all' }, fromSessions: true }).addon;
     assert.equal(writes, 1);
     const [one, two] = [open().list('s1'), open().list('s2')];
-    assert.deepEqual([one.session.map((x) => x.id), one.order, one.params], [[other.id], [other.id, g.id], { [g.id]: { root: 'C:/one' } }]);
-    assert.deepEqual([two.session, two.params], [[], {}]);
+    assert.deepEqual([one.session.map((x) => x.id), one.order, inUseOf(one.global[0])], [[other.id], [other.id, g.id], ['C:/one', 'session']]);
+    assert.deepEqual([two.session, inUseOf(two.global[0]), inUseOf(addons.list('s3').global[0])], [[], ['C:/two', 'session'], ['C:/all', 'global']]);
     assert.equal(addons.find(b.id), null);
   });
 
   it('copies an entry to another scope without its values', () => {
     const addons = memoryStore().open();
-    const { addon } = addons.add('s1', { url: 'http://localhost:4100/?r={root}', title: 'Log', params: { root: 'C:/one' }, run: 'node a.js', cwd: path.resolve('a') });
-    assert.throws(() => addons.copyTo('s2', addon.id), code('missing_param'));
-    const copied = addons.copyTo('s2', addon.id, { params: { root: 'C:/two' } }).addon;
-    assert.deepEqual([copied.title, copied.run, copied.params], ['Log', 'node a.js', { root: 'C:/two' }]);
+    const { addon } = addons.add('s1', { url: 'http://localhost:4100/?r={root}', title: 'Log', key: 'log', settings: ROOT, set: { root: 'C:/one' }, run: 'node a.js', cwd: path.resolve('a') });
+    assert.throws(() => addons.copyTo('s2', addon.id), code('missing_setting'));
+    const copied = addons.copyTo('s2', addon.id, { set: { root: 'C:/two' } }).addon;
+    assert.deepEqual([copied.title, copied.run, inUseOf(copied)], ['Log', 'node a.js', ['C:/two', 'session']]);
     assert.notEqual(copied.id, addon.id);
     assert.equal(addons.copyTo('s2', 'a99'), null);
   });
@@ -334,6 +359,7 @@ describe('add-on store', () => {
     const APP = 'C:\\Work\\App';
     const folders = { s1: APP, s2: 'c:/work/app/', other: 'C:\\Work\\App2', lost: null };
     const url = 'http://localhost:4100/?r={root}';
+    const page = { url, key: 'k', settings: ROOT };
     const setup = () => {
       const disk = memoryStore();
       const open = () => disk.open(undefined, (sid) => folders[sid]);
@@ -343,12 +369,12 @@ describe('add-on store', () => {
 
     it('shows a project entry in the sessions of that project only, by any spelling of its folder', () => {
       const { addons, open, disk } = setup();
-      const { addon } = addons.add({ project: APP }, { url, params: { root: 'x' } });
+      const { addon } = addons.add({ project: APP }, { ...page, set: { root: 'x' } });
       assert.deepEqual([addons.list('s1').project, addons.list('s1').projectPath], [[addon], APP]);
       assert.deepEqual(ids(open().list('s2').project), [addon.id]);
       for (const sid of ['other', 'lost', null]) assert.deepEqual(addons.list(sid).project, []);
       assert.deepEqual(disk().projects.map((p) => p.path), [APP]);
-      assert.equal(addons.add({ project: 'c:/work/app' }, { url, title: 'New', params: { root: 'x' } }).added, false);
+      assert.equal(addons.add({ project: 'c:/work/app' }, { ...page, title: 'New' }).added, false);
       assert.deepEqual(addons.find(addon.id).project, APP);
       assert.equal(addons.relayEntry(addon.id, 's2').id, addon.id);
       assert.equal(addons.relayEntry(addon.id, 'other'), null);
@@ -358,8 +384,8 @@ describe('add-on store', () => {
       const disk = memoryStore();
       let known = null;
       const addons = disk.open(undefined, (sid) => (sid === 's1' ? known : APP));
-      const own = addons.add('s1', { url, params: { root: 'mine' } }).addon;
-      const { addon } = addons.add({ project: APP }, { url, params: { root: 'x' } });
+      const own = addons.add('s1', { ...page, set: { root: 'mine' } }).addon;
+      const { addon } = addons.add({ project: APP }, { ...page, set: { root: 'x' } });
       known = APP;
       assert.deepEqual([ids(addons.list('s1').session), addons.list('s1').project], [[own.id], []]);
       assert.deepEqual(ids(addons.list('s2').project), [addon.id]);
@@ -367,20 +393,20 @@ describe('add-on store', () => {
 
     it('takes a value for one session, and a removal takes it out of the whole project', () => {
       const { addons, disk } = setup();
-      const { id } = addons.add({ project: APP }, { url, params: { root: 'x' } }).addon;
-      assert.deepEqual(addons.setParams('s1', id, { root: 'mine' }).params, { [id]: { root: 'mine' } });
-      assert.equal(addons.setParams('other', id, { root: 'no' }), null);
-      assert.deepEqual(addons.list('s2').params, {});
+      const { id } = addons.add({ project: APP }, { ...page, set: { root: 'x' } }).addon;
+      assert.deepEqual(inUseOf(addons.setValues('s1', id, { values: { root: 'mine' } }).project[0]), ['mine', 'session']);
+      assert.equal(addons.setValues('other', id, { values: { root: 'no' } }), null);
+      assert.deepEqual(inUseOf(addons.list('s2').project[0]), ['x', 'project']);
       assert.deepEqual(addons.move('s2', id, 'pane').project, APP);
       assert.equal(addons.remove('other', id), null);
       const gone = addons.remove('s2', id);
       assert.deepEqual([gone.scope, gone.project], ['project', APP]);
-      assert.deepEqual([addons.list('s1').project, addons.list('s1').params, disk().projects], [[], {}, []]);
+      assert.deepEqual([addons.list('s1').project, disk().projects], [[], []]);
     });
 
     it('refuses the narrow scope when a wider one has the add-on, and the wide one until it moves the others', () => {
       const { addons } = setup();
-      const add = (scope, more) => addons.add(scope, { url, key: 'k', params: { root: 'x' }, ...more });
+      const add = (scope, more) => addons.add(scope, { ...page, set: { root: 'x' }, ...more });
       const p = add({ project: APP }).addon;
       assert.throws(() => add('s1'), (e) => e.code === 'in_project' && e.message.includes(APP) && e.message.includes(`addon rm ${p.id}`));
       add('other');
@@ -391,27 +417,29 @@ describe('add-on store', () => {
 
     it('moves the entries of the sessions of that project only, with their values', () => {
       const { addons } = setup();
-      const own = addons.add('s1', { url, params: { root: 'one' } }).addon;
-      const far = addons.add('other', { url, params: { root: 'far' } }).addon;
+      const own = addons.add('s1', { ...page, set: { root: 'one' } }).addon;
+      const far = addons.add('other', { ...page, set: { root: 'far' } }).addon;
       addons.setOrder('s1', ['p1', own.id]);
-      assert.throws(() => addons.add({ project: APP }, { url, params: { root: 'x' } }), code('in_sessions'));
-      const { addon } = addons.add({ project: APP }, { url, params: { root: 'x' }, fromSessions: true });
+      assert.throws(() => addons.add({ project: APP }, { ...page, set: { root: 'x' } }), code('in_sessions'));
+      const { addon } = addons.add({ project: APP }, { ...page, set: { root: 'x' }, fromSessions: true });
       const list = addons.list('s1');
-      assert.deepEqual([list.session, list.params, list.order], [[], { [addon.id]: { root: 'one' } }, ['p1', addon.id]]);
+      assert.deepEqual([list.session, inUseOf(list.project[0]), list.order], [[], ['one', 'session'], ['p1', addon.id]]);
       assert.deepEqual(ids(addons.list('other').session), [far.id]);
     });
 
-    it('moves a project entry to every session, keeps what a session set, and names the values that go', () => {
+    it('moves a project entry to every session, and the project keeps its values', () => {
       const { addons, disk } = setup();
-      const u = 'http://localhost:4100/?r={root}&b={branch}';
-      const own = addons.add({ project: APP }, { url: u, params: { root: 'app', branch: 'main' } }).addon;
-      addons.setParams('s1', own.id, { branch: 'dev' });
+      const more = { url: `${url}&b={branch}`, settings: [...ROOT, setting('branch', { default: 'main' })] };
+      const own = addons.add({ project: APP }, { ...page, ...more, set: { root: 'app' } }).addon;
+      addons.setValues('s1', own.id, { values: { branch: 'dev' } });
       addons.setOrder('s2', [own.id, 'p1']);
-      const { addon, dropped } = addons.add('global', { url: u, params: { root: 'all', branch: 'main' }, fromSessions: true });
-      assert.deepEqual(dropped, [{ project: APP, params: ['root'] }]);
+      const { addon } = addons.add('global', { ...page, ...more, set: { root: 'all' }, fromSessions: true });
       assert.deepEqual(disk().projects, []);
-      assert.deepEqual(addons.list('s1').params, { [addon.id]: { root: 'app', branch: 'dev' } });
-      assert.deepEqual([addons.list('s2').params, addons.list('s2').order], [{}, [addon.id, 'p1']]);
+      const inUse = (sid) => addons.list(sid).global.map((x) => [x.id, inUseOf(x), inUseOf(x, 'branch')])[0];
+      assert.deepEqual(inUse('s1'), [addon.id, ['app', 'project'], ['dev', 'session']]);
+      assert.deepEqual(inUse('s2'), [addon.id, ['app', 'project'], ['main', 'default']]);
+      assert.deepEqual(inUse('other'), [addon.id, ['all', 'global'], ['main', 'default']]);
+      assert.deepEqual(addons.list('s2').order, [addon.id, 'p1']);
     });
 
     it('does not expire, and drops an entry of any scope by its id', () => {
@@ -445,6 +473,7 @@ describe('add-on store', () => {
 
   describe('project scope beside the others', () => {
     const url = 'http://localhost:4100/?r={root}';
+    const page = { url, key: 'k', settings: ROOT };
     const setup = () => {
       const store = memoryStore();
       const moves = [];
@@ -454,7 +483,7 @@ describe('add-on store', () => {
 
     it('shows the global entry only, when an older board added what the project has', () => {
       const { addons, rewrite } = setup();
-      const p = addons.add({ project: 'C:\\App' }, { url, params: { root: 'x' } }).addon;
+      const p = addons.add({ project: 'C:\\App' }, { ...page, set: { root: 'x' } }).addon;
       rewrite((file) => ({ ...file, nextId: 9, global: [{ ...p, id: 'a8' }] }));
       addons.reload();
       const list = addons.list('s1');
@@ -471,25 +500,25 @@ describe('add-on store', () => {
 
     it('keeps the values of an idle session that a move takes from', () => {
       const { addons, clock } = setup();
-      addons.add('s1', { url, params: { root: 'one' } });
+      addons.add('s1', { ...page, set: { root: 'one' } });
       clock.t += 100 * DAY_MS;
-      const { addon } = addons.add({ project: 'C:\\App' }, { url, params: { root: 'x' }, fromSessions: true });
+      const { addon } = addons.add({ project: 'C:\\App' }, { ...page, set: { root: 'x' }, fromSessions: true });
       clock.t += GRACE_MS + 1;
       addons.prune({ known: new Set(['s1']), maxAgeMs: 30 * DAY_MS });
-      assert.deepEqual(addons.list('s1').params, { [addon.id]: { root: 'one' } });
+      assert.deepEqual(inUseOf(addons.list('s1').project.find((x) => x.id === addon.id)), ['one', 'session']);
     });
 
     it('tells which entries a move took, and only updates with `existing`', () => {
       const { addons, moves } = setup();
-      const own = addons.add('s1', { url, params: { root: 'one' } }).addon;
-      const p = addons.add({ project: 'C:\\App' }, { url, params: { root: 'x' }, fromSessions: true }).addon;
+      const own = addons.add('s1', { ...page, set: { root: 'one' } }).addon;
+      const p = addons.add({ project: 'C:\\App' }, { ...page, set: { root: 'x' }, fromSessions: true }).addon;
       assert.deepEqual(moves.map((m) => [m.sid, m.from.id, m.to.id]), [['s1', own.id, p.id]]);
-      assert.equal(addons.add('global', { url, existing: true }), null);
+      assert.equal(addons.add('global', { ...page, existing: true }), null);
       assert.deepEqual(addons.list('s2').global, []);
-      const g = addons.add('global', { url, params: { root: 'y' }, fromSessions: true }).addon;
+      const g = addons.add('global', { ...page, set: { root: 'y' }, fromSessions: true }).addon;
       assert.deepEqual(moves.slice(1).map((m) => [m.sid, m.from.id, m.to.id]), [[null, p.id, g.id]]);
-      assert.equal(addons.add('global', { url, title: 'New', existing: true }).updated, true);
-      assert.deepEqual(addons.list('s2').global[0].params, { root: 'y' });
+      assert.equal(addons.add('global', { ...page, title: 'New', existing: true }).updated, true);
+      assert.deepEqual(inUseOf(addons.list('other').global[0]), ['y', 'global']);
     });
   });
 

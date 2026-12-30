@@ -500,7 +500,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
         if (req.method === 'DELETE') return res.end('{"layout":{}}');
         if (req.method === 'PATCH') return res.end(JSON.stringify({ layout: { panes: [{ ...pane, title: JSON.parse(raw).title }] } }));
         if (req.url.endsWith('/framing')) return res.end('{"frameable":false}');
-        if (req.url.startsWith('/api/addons')) return res.end('{"global":[],"session":[],"params":{}}');
+        if (req.url.startsWith('/api/addons')) return res.end('{"global":[],"session":[]}');
         if (req.url.endsWith('/row')) return res.end('{"order":["board","p1"],"groups":[],"splits":[]}');
         res.end(JSON.stringify({ rev: 1, panes: [pane], updatedAt: 1 }));
       });
@@ -589,8 +589,8 @@ describe('CLI argument parsing', { concurrency: true }, () => {
 
   it('addon verbs call the add-on routes, with the session or the global scope', async () => {
     const seen = [];
-    const global = { id: 'a1', url: 'http://localhost:4200/{sessionId}', run: 'node server.js', title: 'Notes', params: {}, place: 'rail' };
-    const own = { id: 'a2', url: 'http://localhost:4100/?cwd={cwd}&r={repo}', title: 'Changes', params: { repo: 'cck' }, place: 'rail' };
+    const global = { id: 'a1', url: 'http://localhost:4200/{sessionId}', run: 'node server.js', title: 'Notes', place: 'rail' };
+    const own = { id: 'a2', url: 'http://localhost:4100/?cwd={cwd}&r=kanban', title: 'Changes', place: 'rail', settings: [{ key: 'repo', type: 'text', label: 'Repository' }, { key: 'dir', type: 'folder', label: 'Folder', required: true }], values: { repo: { value: 'kanban', from: 'project', by: 'user' }, dir: { value: '', from: null } }, needs: ['dir'] };
     const srv = http.createServer((req, res) => {
       let raw = '';
       req.on('data', (c) => { raw += c; });
@@ -601,14 +601,14 @@ describe('CLI argument parsing', { concurrency: true }, () => {
         if (req.url.startsWith('/api/addons/conflicts')) return res.end('{"a1":"Review uses port 4200"}');
         if (req.method === 'POST') return res.end(JSON.stringify({ addon: own, added: true }));
         if (req.method === 'DELETE') return res.end(JSON.stringify({ addon: own, scope: 'abcdef12-full' }));
-        res.end(JSON.stringify({ global: [global], session: [own], params: { a2: { repo: 'kanban' } } }));
+        res.end(JSON.stringify({ global: [global], session: [own] }));
       });
     });
     await new Promise((r) => srv.listen(0, '127.0.0.1', r));
     try {
       const cliEnv = { CLAUDE_CONFIG_DIR: tempConfigDir(), PORT: String(srv.address().port) };
-      const run = (args) => runCli(['addon', ...args, '--session', 'abcdef'], cliEnv);
-      const add = await run(['add', 'http://localhost:4100/?cwd={cwd}&r={repo}', '--title', 'Changes', '--param', 'repo=cck']);
+      const run = (args, from = '') => runCli(['addon', ...args, '--session', 'abcdef'], { ...cliEnv, CLAUDE_CODE_SESSION_ID: from, PREVIEW_SESSION: '' });
+      const add = await run(['add', 'http://localhost:4100/?cwd={cwd}', '--title', 'Changes', '--set', 'repo=cck']);
       assert.equal(add.code, 0, add.stderr);
       assert.match(add.stdout, /^a2 {2}Changes \(this session\)/);
       const glob = await run(['add', 'http://localhost:4200/{sessionId}', '--global']);
@@ -618,17 +618,19 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       const list = await run(['list']);
       assert.match(list.stdout, /a1 +global +rail +Notes +http:\/\/localhost:4200\/\{sessionId\}/);
       assert.match(list.stdout, /Port conflict: Review uses port 4200/);
-      assert.match(list.stdout, /a2 +session +rail +Changes .*repo=kanban/);
+      assert.match(list.stdout, /a2 +session +rail +Changes .*\n.*repo=kanban/);
       assert.equal((await run(['set', 'a2', 'repo=hub'])).code, 0);
+      assert.equal((await run(['set', 'a2', 'repo=all', 'dir=', '--global', '--force'], 'abcdef12-full')).code, 0);
       assert.equal((await run(['rm', 'a2'])).code, 0);
       assert.equal((await run(['set', 'a2', 'bad'])).code, 1);
       assert.deepEqual(seen.filter((s) => !s.includes('/resolve')), [
-        'POST /api/addons {"scope":"abcdef12-full","url":"http://localhost:4100/?cwd={cwd}&r={repo}","title":"Changes","params":{"repo":"cck"}}',
-        'POST /api/addons {"scope":"global","url":"http://localhost:4200/{sessionId}","title":"","params":{}}',
-        'POST /api/addons {"scope":"global","url":"http://localhost:4200/{sessionId}","title":"","params":{},"fromSessions":true}',
+        'POST /api/addons {"scope":"abcdef12-full","url":"http://localhost:4100/?cwd={cwd}","title":"Changes","set":{"repo":"cck"},"by":"user"}',
+        'POST /api/addons {"scope":"global","url":"http://localhost:4200/{sessionId}","title":""}',
+        'POST /api/addons {"scope":"global","url":"http://localhost:4200/{sessionId}","title":"","fromSessions":true}',
         'GET /api/addons?session=abcdef12-full',
         'GET /api/addons/conflicts?ids=a1',
-        'PATCH /api/addons/a2 {"session":"abcdef12-full","params":{"repo":"hub"}}',
+        'PUT /api/addons/a2/settings {"session":"abcdef12-full","scope":"session","values":{"repo":"hub"},"by":"user"}',
+        'PUT /api/addons/a2/settings {"session":"abcdef12-full","scope":"global","values":{"repo":"all","dir":""},"by":"agent","force":true}',
         'DELETE /api/addons/a2?session=abcdef12-full',
       ]);
     } finally {
@@ -639,7 +641,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
   it('addon add, list and rm take a project, and an old board is not asked to add', async () => {
     const seen = [];
     let old = false;
-    const item = { id: 'a3', key: 'docs', url: 'http://localhost:4300/', title: 'Docs', params: {}, place: 'rail' };
+    const item = { id: 'a3', key: 'docs', url: 'http://localhost:4300/', title: 'Docs', place: 'rail' };
     const srv = http.createServer((req, res) => {
       let raw = '';
       req.on('data', (c) => { raw += c; });
@@ -649,7 +651,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
         if (req.method !== 'GET') seen.push([req.method, req.url, raw && JSON.parse(raw).scope]);
         if (req.method === 'POST') return res.end(JSON.stringify({ addon: item, added: true, project: 'C:/app' }));
         if (req.method === 'DELETE') return res.end(JSON.stringify({ addon: item, scope: 'project', project: 'C:/app' }));
-        res.end(JSON.stringify({ global: [], ...(!old && { project: [item], projectPath: 'C:/app' }), session: [], params: {} }));
+        res.end(JSON.stringify({ global: [], ...(!old && { project: [item], projectPath: 'C:/app' }), session: [] }));
       });
     });
     await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -680,6 +682,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
     const T1 = 'dddddddd-0000-0000-0000-000000000001';
     const S1 = 'abcdef12-full';
     const S2 = 'bbbbbbbb-0000-4000-8000-000000000002';
+    const ROOT = { key: 'root', type: 'text', label: 'Notes', required: true };
     const POSTS = [
       { id: 'x1', title: 'Plan', key: 'plan', kind: 'markdown', file: null, claim: '/s/x1.md' },
       { id: 'x2', title: 'Chart', key: null, kind: 'html', file: '/w/chart.html', claim: null },
@@ -739,17 +742,18 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       }
     });
 
-    it('lists the add-ons of every session with the command that adds each, and no param value', async () => {
+    it('lists the add-ons of every session with the command that adds each, and no value', async () => {
       const b = await board();
       try {
         const tool = path.join(b.dir, 'tool');
-        const files = { id: 'a1', url: 'http://localhost:4100/?root={root}', title: 'Files', place: 'pane', params: { root: 'C:/other-project' }, run: 'node server.js', cwd: tool };
-        const daily = { id: 'a2', url: 'http://localhost:4200/{sessionId}', title: 'Daily', params: {} };
+        const files = { id: 'a1', url: 'http://localhost:4100/?root={root}', title: 'Files', place: 'pane', settings: [ROOT], key: 'files', run: 'node server.js', cwd: tool };
+        const daily = { id: 'a2', url: 'http://localhost:4200/{sessionId}', title: 'Daily' };
         fs.mkdirSync(tool);
-        fs.writeFileSync(path.join(tool, 'addon.json'), JSON.stringify({ kind: 'addon', id: 'files', url: files.url, run: files.run, place: 'rail' }));
-        fs.writeFileSync(path.join(b.dir, '.cck', 'addons.json'), JSON.stringify({ version: 1, nextId: 3, global: [daily], sessions: { [S2]: { addons: [files], params: { a2: { x: 'other-value' } }, updatedAt: Date.now() } } }));
+        fs.writeFileSync(path.join(tool, 'addon.json'), JSON.stringify({ kind: 'addon', id: 'files', url: files.url, settings: [ROOT], run: files.run, place: 'rail' }));
+        fs.writeFileSync(path.join(b.dir, '.cck', 'addons.json'), JSON.stringify({ version: 1, nextId: 3, global: [daily], sessions: { [S2]: { addons: [files], updatedAt: Date.now() } } }));
+        fs.writeFileSync(path.join(b.dir, '.cck', 'addon-settings.json'), JSON.stringify({ version: 1, sessions: { [S2]: { updatedAt: Date.now(), values: { files: { root: { value: 'C:/other-project', by: 'user' } } } } } }));
         const env = { CLAUDE_CODE_SESSION_ID: S1, PREVIEW_SESSION: '' };
-        const add = `claude-code-kanban addon add --manifest '${tool}' --param 'root=<value>'`;
+        const add = `claude-code-kanban addon add --manifest '${tool}' --set 'root=<value>'`;
         const [text, json, named] = await Promise.all([b.run(['addon', 'list', '--all'], env), b.run(['addon', 'list', '--all', '--json'], env), b.run(['addon', 'list', '--all', '--session', S1], { ...env, CLAUDE_CODE_SESSION_ID: '' })]);
         assert.equal(text.stdout, `TITLE  PLACE  NEEDS  USED IN\nDaily  rail   -      every session\n  Already in this session as a2.\nFiles  pane   root   other work\n  ${add}\n`, text.stderr);
         assert.ok(named.stdout.includes(`${add} --session '${S1}'\n`), named.stdout);
@@ -774,7 +778,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
         assert.equal(add.code, 0, add.stderr);
         const file = path.join(b.dir, '.cck', 'addons.json');
         const { global: [entry] } = JSON.parse(fs.readFileSync(file, 'utf8'));
-        fs.writeFileSync(file, JSON.stringify({ version: 1, nextId: 3, global: [], sessions: { [S2]: { addons: [entry], params: {}, updatedAt: Date.now() } } }));
+        fs.writeFileSync(file, JSON.stringify({ version: 1, nextId: 3, global: [], sessions: { [S2]: { addons: [entry], updatedAt: Date.now() } } }));
         assert.ok((await b.run(['addon', 'list', '--all'], env)).stdout.includes(`addon add --manifest '${tool}'\n`));
         fs.rmSync(path.join(tool, 'addon.json'));
         assert.match((await b.run(['addon', 'list', '--all'], env)).stdout, /addon add 'http:\/\/localhost:4300\/' --title 'Notes'\n/);
@@ -786,8 +790,8 @@ describe('CLI argument parsing', { concurrency: true }, () => {
     it('says when the printed command would replace an add-on of this session', async () => {
       const b = await board();
       try {
-        const files = { id: 'a1', url: 'http://localhost:4100/?token=SECRET', title: 'Files', run: 'node server.js', params: {} };
-        const session = (addon) => ({ addons: [addon], params: {}, updatedAt: Date.now() });
+        const files = { id: 'a1', url: 'http://localhost:4100/?token=SECRET', title: 'Files', run: 'node server.js' };
+        const session = (addon) => ({ addons: [addon], updatedAt: Date.now() });
         fs.writeFileSync(path.join(b.dir, '.cck', 'addons.json'), JSON.stringify({ version: 1, nextId: 3, global: [], sessions: { [S2]: session(files), [S1]: session({ ...files, id: 'a2', run: 'node mine.js' }) } }));
         const { stdout, stderr } = await b.run(['addon', 'list', '--all'], { CLAUDE_CODE_SESSION_ID: S1, PREVIEW_SESSION: '' });
         assert.match(stdout, /addon add 'http:\/\/localhost:4100\/\?token=<value>' .*\n {2}This command would replace a2, which this session already has\.\n/, stderr);
@@ -800,18 +804,19 @@ describe('CLI argument parsing', { concurrency: true }, () => {
     it('prints the agent text of an add-on, with the values of this session only', async () => {
       const agent = 'Write {root}/{sessionId}.json for {cwd}, as {id}.';
       const url = 'http://localhost:4100/?root={root}';
-      const files = { id: 'a1', url, title: 'Files', params: { root: 'C:/mine' }, agent };
-      const b = await board({ addons: { global: [{ id: 'a3', title: 'Plain', url: 'http://localhost:1/' }], session: [files], params: { a1: { root: 'C:/set' } } } });
+      const files = { id: 'a1', url, key: 'files', title: 'Files', settings: [ROOT], agent };
+      const shown = { ...files, url: 'http://localhost:4100/?root=C%3A%2Fset', values: { root: { value: 'C:/set', from: 'session', by: 'user' } } };
+      const b = await board({ addons: { global: [{ id: 'a3', title: 'Plain', url: 'http://localhost:1/' }], session: [shown] } });
       try {
-        fs.writeFileSync(path.join(b.dir, '.cck', 'addons.json'), JSON.stringify({ version: 1, nextId: 2, global: [], sessions: { [S2]: { addons: [files], params: {}, updatedAt: Date.now() } } }));
-        fs.writeFileSync(path.join(b.dir, 'addon.json'), JSON.stringify({ kind: 'addon', id: 'files', url, agent }));
+        fs.writeFileSync(path.join(b.dir, '.cck', 'addons.json'), JSON.stringify({ version: 1, nextId: 2, global: [], sessions: { [S2]: { addons: [files], updatedAt: Date.now() } } }));
+        fs.writeFileSync(path.join(b.dir, 'addon.json'), JSON.stringify({ kind: 'addon', id: 'files', url, settings: [ROOT], agent }));
         const env = { CLAUDE_CODE_SESSION_ID: S1, PREVIEW_SESSION: '' };
         const [list, json, all] = await Promise.all([b.run(['addon', 'list'], env), b.run(['addon', 'list', '--json'], env), b.run(['addon', 'list', '--all'], env)]);
-        assert.match(list.stdout, /Plain .*\na1 .*\n {2}For the agent: Write C:\/set\/abcdef12-full\.json for C:\/work, as \{id\}\.\n$/);
+        assert.match(list.stdout, /Plain .*\na1 .*\n {2}Settings: root=C:\/set \(this session, set by the user\)\n {2}For the agent: Write C:\/set\/abcdef12-full\.json for C:\/work, as \{id\}\.\n$/);
         assert.equal(JSON.parse(json.stdout).session[0].agent, 'Write C:/set/abcdef12-full.json for C:/work, as {id}.');
         assert.match(all.stdout, /For the agent: Write \{root\}\/abcdef12-full\.json for C:\/work, as \{id\}\.\n$/);
         assert.doesNotMatch(all.stdout, /C:\/mine/);
-        await b.run(['addon', 'add', '--manifest', b.dir, '--param', 'root=C:/mine'], env);
+        await b.run(['addon', 'add', '--manifest', b.dir, '--set', 'root=C:/mine'], env);
         assert.equal(b.sent.at(-1)[2].agent, agent);
       } finally {
         b.close();
@@ -821,7 +826,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
     describe('an add-on in a tab', () => {
       const tab = { id: 'a8', title: 'Changes', url: 'http://localhost:4117/?cwd={cwd}', place: 'pane' };
       const named = { id: 'p3', kind: 'markdown', title: 'a16 notes', target: '/w/a16.md' };
-      const open = () => board({ addons: { global: [tab], session: [{ id: 'a16', title: 'Files', url: 'http://localhost:2/', place: 'pane' }], params: {} }, panes: [named], terminals: [] });
+      const open = () => board({ addons: { global: [tab], session: [{ id: 'a16', title: 'Files', url: 'http://localhost:2/', place: 'pane' }] }, panes: [named], terminals: [] });
       const ENV = { CCK_TERMINAL_ID: '', CLAUDE_CODE_SESSION_ID: S1 };
 
       it('moves, lists and shows, with no terminal', async () => {
@@ -957,9 +962,9 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       const offline = await runCli(['addon', 'add', '--manifest', dir, '--session', 'abcdef', '--offline'], cliEnv);
       assert.equal(offline.code, 1);
       assert.deepEqual(seen, [
-        { token: 'tok', body: { scope: 'abcdef12-full', url: 'http://localhost:4180/?session={sessionId}', title: 'Daily', params: {}, run: 'node server.js', cwd: path.resolve(cwd) } },
-        { token: 'tok', body: { scope: 'abcdef12-full', key: 'daily', url: 'http://localhost:4180/', title: 'Daily', params: {}, run: 'node server.js', cwd: path.resolve(dir), place: 'rail', defaultPlace: 'pane', refresh: true } },
-        { token: 'tok', body: { scope: 'abcdef12-full', key: 'daily', url: 'http://localhost:4180/', title: 'Daily', params: {}, run: 'node server.js', cwd: path.resolve(dir), defaultPlace: 'pane', refresh: true } },
+        { token: 'tok', body: { scope: 'abcdef12-full', url: 'http://localhost:4180/?session={sessionId}', title: 'Daily', run: 'node server.js', cwd: path.resolve(cwd) } },
+        { token: 'tok', body: { scope: 'abcdef12-full', key: 'daily', url: 'http://localhost:4180/', title: 'Daily', run: 'node server.js', cwd: path.resolve(dir), place: 'rail', defaultPlace: 'pane', refresh: true } },
+        { token: 'tok', body: { scope: 'abcdef12-full', key: 'daily', url: 'http://localhost:4180/', title: 'Daily', run: 'node server.js', cwd: path.resolve(dir), defaultPlace: 'pane', refresh: true } },
       ]);
     } finally {
       srv.close();
@@ -984,7 +989,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
     const file = JSON.parse(fs.readFileSync(path.join(configDir, '.cck', 'addons.json'), 'utf8'));
     assert.deepEqual(
       file.global.map(({ addedAt, ...e }) => e),
-      [{ id: 'a1', key: 'git-changes', url: 'http://localhost:4118/?cwd={cwd}', title: 'Changes', icon: '±', run: 'node server.js', cwd: path.resolve(dir), params: {}, port, place: 'rail' }],
+      [{ id: 'a1', key: 'git-changes', url: 'http://localhost:4118/?cwd={cwd}', title: 'Changes', icon: '±', run: 'node server.js', cwd: path.resolve(dir), port, place: 'rail' }],
     );
     const url = await runCli(['addon', 'add', 'http://localhost:1/', '--manifest', dir], cliEnv);
     assert.equal(url.code, 1);
@@ -1027,7 +1032,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cck-addon-'));
     const manifest = (fields) => fs.writeFileSync(path.join(dir, 'addon.json'), JSON.stringify({ kind: 'addon', id: 'review', title: 'Review', url: 'http://localhost:4171/', run: 'node server.js', ...fields }));
     const add = (...more) => runCli(['addon', 'add', '--manifest', dir, '--global', '--offline', ...more], { CLAUDE_CONFIG_DIR: configDir, PORT: '1' });
-    const entry = (id, more) => ({ id, key: 'review', title: 'Old', url: 'http://localhost:4171/', cwd: dir, run: 'node server.js', params: {}, place: 'rail', addedAt: 1, ...more });
+    const entry = (id, more) => ({ id, key: 'review', title: 'Old', url: 'http://localhost:4171/', cwd: dir, run: 'node server.js', place: 'rail', addedAt: 1, ...more });
     const read = (name) => JSON.parse(fs.readFileSync(path.join(cck, name), 'utf8'));
     const titles = () => [...read('addons.json').global, ...Object.values(read('addons.json').sessions).flatMap((s) => s.addons), ...read('addon-projects.json').projects.flatMap((p) => p.addons)].map((a) => a.title);
     fs.mkdirSync(cck, { recursive: true });
@@ -1042,7 +1047,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
     manifest({ url: 'http://localhost:4171/?r={repo}' });
     const lacking = await add('--existing');
     assert.equal(lacking.code, 0);
-    assert.match(lacking.stdout, /^Not updated: review, a1 in session s1: it needs a value for \{repo\}$/m);
+    assert.match(lacking.stdout, /^Not updated: review: \{repo\} in the url is not in the "settings"/m);
     const flag = await add('--existing', '--title', 'X');
     assert.equal(flag.code, 1);
     assert.match(flag.stderr, /takes no --title/);
@@ -1078,11 +1083,11 @@ describe('CLI argument parsing', { concurrency: true }, () => {
   it('addon rm --key --offline removes the key from every scope, a session entry included', async () => {
     const configDir = tempConfigDir();
     const sid = 'abcdef12-full';
-    const entry = (id) => ({ id, key: 'daily', url: 'http://localhost:4180/', title: 'Daily', params: {}, addedAt: 1 });
+    const entry = (id) => ({ id, key: 'daily', url: 'http://localhost:4180/', title: 'Daily', addedAt: 1 });
     fs.mkdirSync(path.join(configDir, '.cck'), { recursive: true });
     fs.writeFileSync(path.join(configDir, '.cck', 'addons.json'), JSON.stringify({
       version: 1, nextId: 3, global: [entry('a1')],
-      sessions: { [sid]: { addons: [entry('a2')], params: {}, updatedAt: Date.now(), order: [] } },
+      sessions: { [sid]: { addons: [entry('a2')], updatedAt: Date.now(), order: [] } },
     }));
     const rm = await runCli(['addon', 'rm', '--key', 'daily', '--offline'], { CLAUDE_CONFIG_DIR: configDir, PORT: '1' });
     assert.equal(rm.code, 0, rm.stderr);

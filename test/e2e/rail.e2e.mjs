@@ -241,6 +241,19 @@ for (const [name, style] of Object.entries(STYLES)) {
       await sees('Keys', 'terminal');
     });
 
+    for (const [name, key] of Object.entries({ 'Ctrl+`': TERMINAL, 'Alt+`': SIDEBAR })) {
+      it(`${name} opens a closed terminal again`, async () => {
+        const sid = await board.startSession('Closed');
+        await switchTo(sid);
+        await clickTerminal();
+        await press('Alt+Shift+Backquote');
+        await waitFor(() => page.evaluate(() => !wantsTerminal() && !runningTerminals.has(currentSessionId)), 'the close');
+        await press(key);
+        await waitFor(() => page.evaluate(() => wantsTerminal() && termState.attached), 'the terminal');
+        assert.equal(await focus(), 'terminal');
+      });
+    }
+
     it('Ctrl+` leaves the terminal and comes back to the same open panel', async () => {
       await click('Keys');
       await clickTerminal();

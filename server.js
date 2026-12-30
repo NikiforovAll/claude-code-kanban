@@ -147,6 +147,7 @@ const LINKED_DOCS_FILE = path.join(CCK_DIR, 'linked-docs.json');
 const PANES_FILE = path.join(CCK_DIR, 'panes.json');
 const ADDONS_FILE = path.join(CCK_DIR, 'addons.json');
 const ADDON_PROJECTS_FILE = path.join(CCK_DIR, 'addon-projects.json');
+const ADDON_SETTINGS_FILE = path.join(CCK_DIR, 'addon-settings.json');
 const ADDON_RELAY_DIR = path.join(CCK_DIR, 'addon-relay');
 const SERVER_INFO_FILE = path.join(CCK_DIR, 'server.json');
 const TERMINAL_TOKENS_DIR = path.join(CCK_DIR, 'terminal-tokens');
@@ -4892,6 +4893,7 @@ const addonRelay = createAddonRelay({ dir: ADDON_RELAY_DIR, onChange: (change) =
 const addons = createAddonStore({
   ...stampedJsonFile(ADDONS_FILE, writeJsonAtomic),
   projectFile: stampedJsonFile(ADDON_PROJECTS_FILE, writeJsonAtomic),
+  settingsFile: stampedJsonFile(ADDON_SETTINGS_FILE, writeJsonAtomic),
   projectOf: sessionProject,
   onMove: addonRelay.move,
   onChange: (all) => {
@@ -4899,6 +4901,7 @@ const addons = createAddonStore({
     addonPorts.sync(all);
     broadcast({ type: 'addon:changed' });
   },
+  onValues: () => broadcast({ type: 'addon:changed', onlyValues: true }),
   isOwnOrigin: (url) => isOwnOrigin(url, { boardPort, boardHosts, hubUrl: process.env.HUB_URL }),
 });
 function refreshAddons(options) {
@@ -4908,7 +4911,7 @@ function refreshAddons(options) {
     console.warn(`[addons] Not updated from addon.json: ${e.message}`);
   }
 }
-chokidar.watch([ADDONS_FILE, ADDON_PROJECTS_FILE], { ignoreInitial: true }).on('all', (event) => {
+chokidar.watch([ADDONS_FILE, ADDON_PROJECTS_FILE, ADDON_SETTINGS_FILE], { ignoreInitial: true }).on('all', (event) => {
   if (event === 'add' || event === 'change') addons.reload();
 });
 
@@ -4920,14 +4923,17 @@ app.get('/api/addons', (req, res) => {
   res.json(addons.list(sessionId, projectQuery(req)));
 });
 
+// Who a value is from. The CLI says 'agent' when a Claude Code session runs it.
+const settingOwner = ({ by, force }) => ({ by: by === 'agent' ? 'agent' : 'user', force: force === true });
+
 app.post('/api/addons', async (req, res) => {
   try {
-    const { scope: asked, url, title, icon, iconSvg, iconFile, params, run, cwd, key, place, defaultPlace, agent, contract, own, keepIcon, fromSessions, refresh } = req.body || {};
+    const { scope: asked, url, title, icon, iconSvg, iconFile, settings, set, by, force, run, cwd, key, place, defaultPlace, agent, contract, own, keepIcon, fromSessions, refresh } = req.body || {};
     const scope = addonScope(asked);
     // A run command is a command line the board will start, so it needs what dispatch needs.
     const mayRun = terminal.authorized(req.get('x-terminal-token'));
     if (run && !mayRun) return res.status(401).json({ error: 'invalid terminal token' });
-    const fields = { url, title, icon, iconSvg, iconFile, params, run, cwd, key, place, defaultPlace, agent, contract, own, keepIcon, fromSessions };
+    const fields = { url, title, icon, iconSvg, iconFile, settings, set, ...settingOwner({ by, force }), run, cwd, key, place, defaultPlace, agent, contract, own, keepIcon, fromSessions };
     const add = refresh === true ? (f) => addAndRefresh(addons, scope, f, mayRun ? 'all' : 'safe') : undefined;
     const result = await addWithPort(addons, addonPorts, scope, fields, add);
     res.status(result.added ? 201 : 200).json({ ...result, ...(scope.project && { project: scope.project }) });
@@ -4958,15 +4964,15 @@ app.put('/api/addons/:id/place', (req, res) => {
   }
 });
 
-app.patch('/api/addons/:id', (req, res) => {
+app.put('/api/addons/:id/settings', (req, res) => {
   try {
-    const { session, params } = req.body || {};
-    if (typeof session !== 'string' || !session) throw previewError(400, 'session is required', 'bad_scope');
-    const list = addons.setParams(session, req.params.id, params);
-    if (!list) throw previewError(404, `No add-on ${req.params.id} in session ${session}`, 'no_addon');
+    const { session, scope, values, by, force } = req.body || {};
+    const sid = typeof session === 'string' && session ? session : null;
+    const list = addons.setValues(sid, req.params.id, { scope, values, ...settingOwner({ by, force }) });
+    if (!list) throw previewError(404, `No add-on ${req.params.id} here`, 'no_addon');
     res.json(list);
   } catch (error) {
-    paneRouteError(res, error, 'PATCH /api/addons/:id');
+    paneRouteError(res, error, 'PUT /api/addons/:id/settings');
   }
 });
 
@@ -5074,20 +5080,19 @@ app.post('/api/addons/:id/relay/:sessionId/push/:push/deliver', relayRoute('POST
 // The hub's add-on picker (lib/addon-catalog.js). The hub installs from its registry with the CLI; a copy
 // starts from an entry of this board, so no request brings a command line and it needs no terminal token.
 const ADDON_PICKER = '/api/hub/addons';
-const readAddonJson = (dir) => readJsonOrNull(path.join(dir, 'addon.json'));
 
 app.get(ADDON_PICKER, (req, res) => {
   addons.reload();
   const session = typeof req.query.session === 'string' ? req.query.session : null;
   const project = (session && sessionProject(session)) || null;
-  res.json({ addons: pickerRows(addons.entries(), { sessionId: session, project, projectOf: sessionProject }, readAddonJson), project });
+  res.json({ addons: pickerRows(addons.entries(), { sessionId: session, project, projectOf: sessionProject }, addons.missingAt), project });
 });
 
 app.post(`${ADDON_PICKER}/:id/copy`, (req, res) => {
   try {
-    const { scope, params, fromSessions } = req.body || {};
+    const { scope, set, fromSessions } = req.body || {};
     if (typeof scope === 'string' && scope !== 'global' && !isUUID(scope)) throw previewError(400, "scope must be 'global', a session id, {project} or {projectOf}", 'bad_scope');
-    const result = addons.copyTo(addonScope(scope), req.params.id, { params, fromSessions: fromSessions === true });
+    const result = addons.copyTo(addonScope(scope), req.params.id, { set, fromSessions: fromSessions === true });
     if (!result) throw previewError(404, `No add-on ${req.params.id}`, 'no_addon');
     res.json(result);
   } catch (error) {
