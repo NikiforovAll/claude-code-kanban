@@ -71,6 +71,14 @@ describe('an add-on contract', () => {
     assert.deepEqual(compileContract(c).data({ pattern: 1 }, 'data'), [{ at: 'data.pattern', message: 'must be string' }]);
   });
 
+  it('can name a path on the server of the add-on for the number of unsettled items, and nothing that leaves it', () => {
+    assert.equal(compileContract(base()).unsettled, null);
+    assert.equal(compileContract({ ...base(), unsettled: '/api/unsettled' }).unsettled, '/api/unsettled');
+    for (const bad of ['unsettled', '//example.com/x', '/\\example.com', 'http://example.com/', '/a?b=1', '/{cwd}', '', 5, null, `/${'x'.repeat(200)}`]) {
+      refused((c) => { c.unsettled = bad; }, /^contract\.unsettled: must be a path/);
+    }
+  });
+
   it('takes no requests without inputs', () => {
     const { inputs, ...rest } = base();
     const c = compileContract(rest);

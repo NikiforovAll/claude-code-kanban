@@ -97,6 +97,7 @@ const { createAddonPorts, addWithPort } = require('./lib/addon-ports');
 const { createAddonStore, refreshNotes, addAndRefresh } = require('./lib/addons');
 const { writeJsonAtomic } = require('./lib/write-json-atomic');
 const { createAddonRelay, formatPushMarkdown, openRequests } = require('./lib/addon-relay');
+const { createAddonUnsettled } = require('./lib/addon-unsettled');
 const { createAddonRunner } = require('./lib/addon-runner');
 const { probeFraming, parseOrigin } = require('./lib/frame-policy');
 const { pickFolder } = require('./lib/folder-dialog');
@@ -4889,7 +4890,23 @@ const addonRunner = createAddonRunner({
   env: (entry) => ({ ...boardEnv(boardPort && `http://127.0.0.1:${boardPort}`), CCK_ADDON_ID: entry.id }),
 });
 process.on('exit', addonRunner.shutdown);
-const addonRelay = createAddonRelay({ dir: ADDON_RELAY_DIR, onChange: (change) => broadcast({ type: 'addon:relay', ...change }) });
+const addonUnsettled = createAddonUnsettled({
+  dir: ADDON_RELAY_DIR,
+  sourceOf: (sessionId, id) => {
+    const route = addons.relayEntry(id, sessionId)?.contract?.unsettled;
+    const entry = route && addons.find(id)?.addon;
+    return entry?.run ? { entry, path: route } : null;
+  },
+  ensure: addonRunner.ensure,
+  onChange: (change) => broadcast({ type: 'addon:unsettled', ...change }),
+});
+const addonRelay = createAddonRelay({
+  dir: ADDON_RELAY_DIR,
+  onChange: (change, { record, reset }) => {
+    broadcast({ type: 'addon:relay', ...change });
+    addonUnsettled.update(change.sessionId, change.addonId, record, { reset });
+  },
+});
 const addons = createAddonStore({
   ...stampedJsonFile(ADDONS_FILE, writeJsonAtomic),
   projectFile: stampedJsonFile(ADDON_PROJECTS_FILE, writeJsonAtomic),
@@ -4918,9 +4935,14 @@ chokidar.watch([ADDONS_FILE, ADDON_PROJECTS_FILE, ADDON_SETTINGS_FILE], { ignore
 // The folder can be gone, so its entries can still be listed and removed.
 const projectQuery = ({ query: { project } }) => (typeof project === 'string' && project ? projectOfPath(project) : undefined);
 
+const withUnsettled = (sessionId, list) => ({
+  ...list,
+  unsettled: isUUID(sessionId) ? addonUnsettled.counts(sessionId, [...list.global, ...list.project, ...list.session]) : {},
+});
+
 app.get('/api/addons', (req, res) => {
   const sessionId = typeof req.query.session === 'string' ? req.query.session : null;
-  res.json(addons.list(sessionId, projectQuery(req)));
+  res.json(withUnsettled(sessionId, addons.list(sessionId, projectQuery(req))));
 });
 
 // Who a value is from. The CLI says 'agent' when a Claude Code session runs it.
@@ -4970,7 +4992,7 @@ app.put('/api/addons/:id/settings', (req, res) => {
     const sid = typeof session === 'string' && session ? session : null;
     const list = addons.setValues(sid, req.params.id, { scope, values, ...settingOwner({ by, force }) });
     if (!list) throw previewError(404, `No add-on ${req.params.id} here`, 'no_addon');
-    res.json(list);
+    res.json(withUnsettled(sid, list));
   } catch (error) {
     paneRouteError(res, error, 'PUT /api/addons/:id/settings');
   }

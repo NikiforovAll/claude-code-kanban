@@ -135,6 +135,17 @@ describe('the add-on relay record', () => {
     assert.notEqual(relay.push(S1, addon, [yes('q1')]).push.id, push.id);
   });
 
+  it('gives each written record with its change, and says when it was a reset', () => {
+    const written = [];
+    const { dir } = open();
+    const relay = createAddonRelay({ dir, onChange: ({ rev }, { record, reset }) => written.push([rev, record.rev, reset]) });
+    relay.update(S1, addon, two);
+    relay.update(S1, addon, two);
+    relay.push(S1, addon, [yes('q1')]);
+    relay.update(S1, addon, { reset: true });
+    assert.deepEqual(written, [[1, 1, false], [2, 2, false], [3, 3, true]]);
+  });
+
   it('delivers a saved push once, keeps it after a failure, and marks nothing after a reset', async () => {
     const { relay } = open();
     const { push } = relay.push(S1, addon, [{ action: 'later' }]);
