@@ -2,7 +2,7 @@
 // Run by hand: npm run test:e2e (needs Chrome and playwright-core, see board.mjs).
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
-import { is, startBoard, wait, waitFor } from './board.mjs';
+import { is, openPage, press, sessionReady, startBoard, waitFor } from './board.mjs';
 
 const contract = {
   version: 1,
@@ -16,7 +16,7 @@ let one;
 let two;
 let calls;
 let plain;
-let errors;
+let closePage;
 
 before(async () => {
   board = await startBoard();
@@ -36,12 +36,8 @@ const strip = () =>
       on: document.querySelector('#pane-strip .pane-tab.on')?.dataset.pane,
     };
   });
-const row = (change) => board.call('POST', `/api/panes/${one}/row`, change);
-const ready = (sid) =>
-  waitFor(
-    () => page.evaluate((id) => currentSessionId === id && addonLists.has(id) && !addonRequests.has(id) && paneLayouts.has(id) && runningTerminals.has(id), sid),
-    'the session',
-  );
+const row = (change) => board.row(one, change);
+const ready = (sid) => sessionReady(page, sid);
 const go = async (sid) => {
   await page.evaluate((id) => openSessionFromOutside(id), sid);
   await ready(sid);
@@ -59,23 +55,14 @@ const frames = () => page.evaluate(() => [...paneFrames.keys()]);
 describe('a closed tab', () => {
   let all;
   beforeEach(async () => {
-    await board.call('POST', '/api/config/terminal-tab', { value: 'tab' });
+    await board.setStyle('tab');
     for (const id of ['board', calls, plain]) await row({ kind: 'open', id });
     await row({ kind: 'unsplit', id: calls });
-    const context = await board.browser.newContext({ viewport: { width: 1300, height: 800 } });
-    page = await context.newPage();
-    page.setDefaultTimeout(8000);
-    errors = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(`${board.url}/?session=${one}#t=${board.token}`);
-    await ready(one);
+    ({ page, closePage } = await openPage(board, one));
     all = ['terminal', 'board', calls, plain];
     await is(async () => (await strip()).tabs, all);
   });
-  afterEach(async () => {
-    await page.context().close();
-    assert.deepEqual(errors, []);
-  });
+  afterEach(() => closePage());
 
   it('goes to the right end, unloads its page, and a click brings it back to its place', async () => {
     await pick('board');
@@ -107,17 +94,16 @@ describe('a closed tab', () => {
 
   it('closes with Alt+W and the middle button, the numbers skip it, and the terminal stays', async () => {
     await pick(calls);
-    await page.keyboard.press('Alt+KeyW');
+    await press(page, 'Alt+KeyW');
     await is(async () => (await strip()).closed, [calls]);
-    await page.keyboard.press('Control+Alt+Digit3');
+    await press(page, 'Control+Alt+Digit3');
     await is(async () => (await strip()).on, plain);
     await pick('board');
     await page.locator('#pane-strip .pane-tab[data-pane="board"]').click({ button: 'middle' });
     await is(async () => (await strip()).closed, [calls, 'board']);
     assert.equal(await page.locator('#pane-strip [data-close="terminal"]').count(), 0);
     await pick('terminal');
-    await page.keyboard.press('Alt+KeyW');
-    await wait(300);
+    await press(page, 'Alt+KeyW');
     assert.deepEqual((await strip()).tabs, ['terminal', plain]);
   });
 
@@ -166,9 +152,9 @@ describe('a closed tab', () => {
   });
 
   it('is the board only while another tab can show, in Quake style too', async () => {
-    await board.call('POST', '/api/config/terminal-tab', { value: 'quake' });
+    await board.setStyle('quake');
     await waitFor(() => page.evaluate(() => !hasTerminalTab()), 'Quake style');
-    if (await page.evaluate(() => wantsTerminal())) await page.keyboard.press('Control+Backquote');
+    if (await page.evaluate(() => wantsTerminal())) await press(page, 'Control+Backquote');
     await pick('board');
     await close('board');
     await is(async () => (await strip()).tabs, [calls, plain]);

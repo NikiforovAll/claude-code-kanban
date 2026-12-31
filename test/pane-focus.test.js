@@ -111,10 +111,11 @@ describe('Kanbot key', () => {
     const doc = { activeElement: 'card' };
     const classes = new Set();
     const el = { classList: { contains: (c) => classes.has(c) }, contains: (x) => x === 'kanbot' };
-    page = { doc, classes, calls: [], state: { el, returnFocus: null } };
+    page = { doc, classes, calls: [], state: { el, returnFocus: null }, term: { focusNext: false, attached: false } };
     const ctx = vm.createContext({
       document: doc,
       kanbotState: page.state,
+      termState: page.term,
       terminalPaneFocused: () => doc.activeElement === 'terminal frame',
       toggleKanbot: (force) => page.calls.push(force),
     });
@@ -139,6 +140,16 @@ describe('Kanbot key', () => {
     page.press();
     assert.equal(page.state.returnFocus, 'terminal');
     assert.deepEqual(page.calls, [true, true]);
+  });
+
+  it('remembers the terminal while it starts and waits for the focus', () => {
+    page.classes.add('visible');
+    page.term.focusNext = true;
+    page.press();
+    assert.equal(page.state.returnFocus, 'terminal');
+    page.term.attached = true;
+    page.press();
+    assert.equal(page.state.returnFocus, 'card');
   });
 
   it('toggles a focused Kanbot and keeps the place to return to', () => {

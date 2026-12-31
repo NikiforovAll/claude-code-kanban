@@ -3,9 +3,8 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
-import { focusOf, startBoard, wait, waitFor } from './board.mjs';
+import { focusOf, is, openPage, press as pressKeys, STYLES, settled, showTerminal, startBoard, waitFor } from './board.mjs';
 
-const STYLES = { 'Tab style': 'tab', 'Quake style': 'quake' };
 const SETTINGS = [
   { key: 'notes', type: 'folder', label: 'Notes', help: 'The folder with your notes.' },
   {
@@ -26,7 +25,7 @@ let board;
 let page;
 let sid;
 let ids;
-let errors = [];
+let closePage;
 
 before(async () => {
   board = await startBoard();
@@ -34,12 +33,7 @@ before(async () => {
 });
 after(() => board?.stop());
 
-const press = async (...keys) => {
-  for (const key of keys) {
-    await page.keyboard.press(key);
-    await wait(120);
-  }
-};
+const press = (...keys) => pressKeys(page, ...keys);
 const visible = () => page.evaluate(() => document.getElementById('addon-settings-modal').classList.contains('visible'));
 const menu = () =>
   page.evaluate(() => {
@@ -48,7 +42,7 @@ const menu = () =>
   });
 const railFocus = (name) => page.locator(`#dock-rail [data-rail][title^="${name}"]`).focus();
 const focused = () => page.evaluate(() => document.activeElement.getAttribute('aria-label') || document.activeElement.title || document.activeElement.textContent);
-const focusIs = (want) => waitFor(async () => (await focused()) === want, `the focus on ${want}`, 3000).catch(async () => assert.equal(await focused(), want));
+const focusIs = (want) => is(focused, want);
 // Each row of the window as "scope: value", with a star on the one in use.
 const rows = (key) =>
   page.evaluate(
@@ -59,10 +53,7 @@ const rows = (key) =>
       }),
     key,
   );
-const rowsAre = async (key, want) => {
-  await waitFor(async () => JSON.stringify(await rows(key)) === JSON.stringify(want), '', 3000).catch(() => {});
-  assert.deepEqual(await rows(key), want);
-};
+const rowsAre = (key, want) => is(() => rows(key), want);
 const saved = async () => {
   const list = await board.call('GET', `/api/addons?session=${sid}`);
   return [...list.global, ...list.project, ...list.session].find((a) => a.id === ids.settings);
@@ -82,7 +73,7 @@ const openWindow = async () => {
 };
 
 async function scenario(style) {
-  await board.call('POST', '/api/config/terminal-tab', { value: style });
+  await board.setStyle(style);
   const { global, session, project } = await board.call('GET', `/api/addons?session=${sid}`);
   for (const a of [...global, ...session, ...project]) {
     if (a.settings) for (const scope of ['session', 'project', 'global']) {
@@ -95,25 +86,16 @@ async function scenario(style) {
     settings: await board.addAddon(sid, 'settings?n={notes}', 'Settings page', { key: 'settings-page', settings: SETTINGS }),
     plain: await board.addAddon('global', 'plain', 'Plain'),
   };
-  const context = await board.browser.newContext({ viewport: { width: 1500, height: 900 } });
-  page = await context.newPage();
-  errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${board.url}/?session=${sid}#t=${board.token}`);
-  await waitFor(() => page.evaluate((id) => currentSessionId === id && terminalIds.has(id), sid), 'the session');
-  if (!(await page.evaluate(() => wantsTerminal()))) await press('Control+Backquote');
-  await waitFor(() => page.evaluate(() => wantsTerminal() && termState.attached), 'the terminal');
-  await waitFor(async () => (await page.locator('#dock-rail [data-rail]').count()) === 2, 'the rail');
-  await wait(500);
+  ({ page, closePage } = await openPage(board, sid, { width: 1500, height: 900 }));
+  await showTerminal(page);
+  await is(() => page.locator('#dock-rail [data-rail]').count(), 2);
+  await settled(page);
 }
 
 for (const [name, style] of Object.entries(STYLES)) {
   describe(`the menu and the settings of an add-on, ${name}`, () => {
     beforeEach(() => scenario(style));
-    afterEach(async () => {
-      await page?.context().close();
-      assert.deepEqual(errors, []);
-    });
+    afterEach(() => closePage());
 
     it('copies the folder of an add-on that has one, from its icon and from its tab', async () => {
       await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: board.url });
@@ -208,13 +190,10 @@ for (const [name, style] of Object.entries(STYLES)) {
       await page.locator('#dock-rail [data-rail][title^="Settings"]').click({ button: 'right' });
       assert.equal((await menu())[1], 'Settings…');
       await press('Escape');
-      const { sessions } = await board.call('GET', '/api/terminals');
-      const { terminalId } = sessions.find((t) => t.id === sid);
-      const body = { sessionId: sid, title: 'Post', key: 'post', kind: 'html' };
-      await waitFor(() => board.call('POST', `/api/terminals/${terminalId}/show`, body), 'the post');
+      await board.post(sid, 'post');
       await page.locator('#dock-rail [data-rail][title^="Show"]').click({ button: 'right' });
       assert.equal(await menu(), null);
-      await board.call('DELETE', `/api/terminals/${terminalId}/show`);
+      await board.clearPosts(sid);
     });
 
     it('sets, changes and clears a value at each scope with the keyboard', async () => {
@@ -299,11 +278,12 @@ for (const [name, style] of Object.entries(STYLES)) {
       const frame = page.frameLocator('#dock-addon iframe[data-target*="/settings"]');
       await frame.locator('#values').filter({ hasText: 'view' }).waitFor();
       const answer = async (button) => {
+        await frame.locator('#answer').evaluate((el) => (el.textContent = ''));
         await frame.locator(button).focus();
         await press('Enter');
-        await waitFor(() => frame.locator('#answer').textContent(), 'the answer');
-        await wait(300);
-        return JSON.parse(await frame.locator('#answer').textContent());
+        const text = await waitFor(() => frame.locator('#answer').textContent(), 'the answer');
+        await settled(page);
+        return JSON.parse(text);
       };
       assert.deepEqual(await answer('#set'), { ok: true, values: { view: { value: 'board', from: 'session' } } });
       const layersOf = (text) => frame.locator('#layers').filter({ hasText: text }).waitFor();

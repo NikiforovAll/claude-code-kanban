@@ -1,6 +1,6 @@
 // A scratch board with the terminal on, a stand-in for claude, and add-on pages of another origin.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { probe } from './probe.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const CCK_ADDON = path.join(ROOT, 'plugin/plugins/claude-code-kanban/skills/addon/scripts/cck-addon.js');
@@ -18,7 +19,7 @@ const WINDOWS = process.platform === 'win32';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || path.join(ROOT, '../node_modules/playwright-core'));
 
-export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function waitFor(fn, what, ms = 15000) {
   const end = Date.now() + ms;
@@ -35,7 +36,7 @@ export async function waitFor(fn, what, ms = 15000) {
   }
 }
 
-function freePort() {
+export function freePort() {
   return new Promise((resolve, reject) => {
     const s = net.createServer().listen(0, '127.0.0.1', () => {
       const { port } = s.address();
@@ -121,10 +122,38 @@ async function addonPages() {
   return { server, url: `http://127.0.0.1:${server.address().port}` };
 }
 
-export const is = async (read, want) => {
-  await waitFor(async () => JSON.stringify(await read()) === JSON.stringify(want), '', 8000).catch(() => {});
-  assert.deepEqual(await read(), want);
-};
+// Waits until `read` gives `want`, and fails with the last value it gave.
+export async function is(read, want, message) {
+  let last;
+  const same = async () => {
+    last = await read();
+    return JSON.stringify(last) === JSON.stringify(want);
+  };
+  await waitFor(same, '', 8000).catch(() => {});
+  assert.deepEqual(last, want, message);
+}
+
+// Until the page has done all that the last key, click or server event started (see probe.mjs).
+export async function settled(page) {
+  const busy = await page.evaluate(() => e2e.settled(8000));
+  assert.equal(busy, '', 'the page did not settle');
+}
+
+export async function press(page, ...keys) {
+  for (const key of keys) {
+    await page.keyboard.press(key);
+    await settled(page);
+  }
+}
+
+// Runs `act` and waits until the page has got `times` more server events of this type.
+export async function afterEvent(page, type, act, times = 1) {
+  const count = () => page.evaluate((t) => e2e.events[t] ?? 0, type);
+  const before = await count();
+  await act();
+  await waitFor(async () => (await count()) >= before + times, `the event ${type}`);
+  await settled(page);
+}
 
 // Where the keys go: an add-on in the rail reports its focus, because the board's activeElement can stay behind.
 export const focusOf = (page) =>
@@ -136,24 +165,63 @@ export const focusOf = (page) =>
     return el.closest('.pane-view')?.dataset.key.split('/')[1] ?? (el.id || 'page');
   });
 
+export const sessionReady = (page, sid, { terminal = true } = {}) =>
+  waitFor(
+    () =>
+      page.evaluate(
+        ([s, t]) => currentSessionId === s && addonLists.has(s) && !addonRequests.has(s) && paneLayouts.has(s) && runningTerminals.has(s) === t && terminalIds.has(s) === t,
+        [sid, terminal],
+      ),
+    'the session',
+  );
+
+export const STYLES = { 'Tab style': 'tab', 'Quake style': 'quake' };
+
+export const terminalAttached = (page) => waitFor(() => page.evaluate(() => wantsTerminal() && termState.attached), 'the terminal');
+
+export async function showTerminal(page) {
+  if (!(await page.evaluate(() => wantsTerminal()))) await press(page, 'Control+Backquote');
+  await terminalAttached(page);
+  await settled(page);
+}
+
 // The board on a session, once its row, its add-ons and its terminal state are there. `closePage` fails on a page error.
-export async function openPage(board, sid, viewport = { width: 1300, height: 800 }) {
-  const page = await (await board.browser.newContext({ viewport })).newPage();
+// `listen` gets the page before it loads.
+export async function openPage(board, sid, { width = 1300, height = 800, terminal = true, listen } = {}) {
+  const context = await board.browser.newContext({ viewport: { width, height } });
+  await context.addInitScript(probe);
+  const page = await context.newPage();
   page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  await listen?.(page);
   await page.goto(`${board.url}/?session=${sid}#t=${board.token}`);
-  await waitFor(() => page.evaluate((s) => currentSessionId === s && addonLists.has(s) && !addonRequests.has(s) && paneLayouts.has(s) && runningTerminals.has(s), sid), 'the session');
+  await sessionReady(page, sid, { terminal });
+  await settled(page);
   const closePage = async () => {
-    await page.context().close();
+    await context.close();
     assert.deepEqual(errors, []);
   };
   return { page, closePage };
 }
 
+// The server and all it started: the terminal host, the stand-ins and the servers of the add-ons.
+export function killTree(pid) {
+  if (WINDOWS) spawnSync('taskkill', ['/f', '/t', '/pid', String(pid)], { windowsHide: true, stdio: 'ignore' });
+  else {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {}
+  }
+}
+
+// os.tmpdir() can be an 8.3 short path on Windows, and a watcher under one crashes the server.
+export const scratchDir = (prefix) => fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), prefix));
+// A process that was ended holds its folder for a moment.
+export const removeDir = (dir) => waitFor(() => fs.rmSync(dir, { recursive: true, force: true }) ?? true, `the end of ${dir}`);
+
 export async function startBoard() {
-  // os.tmpdir() can be an 8.3 short path on Windows, and a watcher under one crashes the server.
-  const dir = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'cck-rail-e2e-'));
+  const dir = scratchDir('cck-rail-e2e-');
   const config = path.join(dir, 'config');
   const cwd = path.join(dir, 'work');
   const projectDir = path.join(config, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
@@ -168,6 +236,8 @@ export async function startBoard() {
   Object.assign(env, { CLAUDE_CONFIG_DIR: config, CCK_TERMINALS_FILE: path.join(dir, 'terminals.json'), PORT: String(port) });
   const args = ['server.js', '--enable-terminal', ...(WINDOWS ? ['--terminal-shell', 'cmd'] : [])];
   const child = spawn(process.execPath, args, { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  // The runner ends each process that has its id in a .pid file here, when the test file could not do it.
+  fs.writeFileSync(path.join(dir, 'server.pid'), String(child.pid));
   let log = '';
   child.stdout.on('data', (d) => (log += d));
   child.stderr.on('data', (d) => (log += d));
@@ -178,18 +248,13 @@ export async function startBoard() {
 
   async function stop() {
     await browser?.close();
-    // /clear changes a terminal's id, so the list gives the ids to end. A live stand-in would hold the folder.
-    const running = async () => (await call('GET', '/api/terminals')).sessions;
-    for (const { id } of await running().catch(() => [])) await call('DELETE', `/api/terminals/${id}`).catch(() => {});
-    await waitFor(async () => !(await running()).length, 'the terminals to end', 5000).catch(() => {});
     pages.server.close();
-    if (child.exitCode === null) {
+    if (child.exitCode === null && child.signalCode === null) {
       const gone = new Promise((r) => child.once('exit', r));
-      child.kill();
+      killTree(child.pid);
       await gone;
     }
-    // The terminal host ends a moment after its board.
-    await waitFor(() => fs.rmSync(dir, { recursive: true, force: true }) ?? true, 'the scratch folder to go');
+    await removeDir(dir);
   }
 
   let token;
@@ -211,6 +276,8 @@ export async function startBoard() {
     await stop();
     throw e;
   }
+
+  const terminalOf = async (sid) => (await call('GET', '/api/terminals')).sessions.find((t) => t.id === sid)?.terminalId;
 
   return {
     url,
@@ -237,6 +304,31 @@ export async function startBoard() {
       await call('POST', `/api/panes/${sid}`, { target: file });
       const { panes } = await call('GET', `/api/panes/${sid}`);
       return panes.find((p) => p.target.endsWith(name)).id;
+    },
+    terminalOf,
+    setStyle: (value) => call('POST', '/api/config/terminal-tab', { value }),
+    row: (sid, change) => call('POST', `/api/panes/${sid}/row`, change),
+    async clearPosts(sid) {
+      await call('DELETE', `/api/terminals/${await terminalOf(sid)}/show`).catch(() => {});
+    },
+    // Gives the ids of the posts. The board sends each post twice: when it is made, and when it has seen the file.
+    async post(sid, ...keys) {
+      const tid = await waitFor(() => terminalOf(sid), 'the terminal id');
+      const route = `/api/terminals/${tid}/show`;
+      const made = [];
+      for (const key of keys) {
+        // The board refuses a post until it has read the new session's transcript.
+        made.push(await waitFor(() => call('POST', route, { sessionId: sid, title: key, key, kind: 'html' }), 'the post'));
+      }
+      const ids = made.map((p) => p.id);
+      const savedAt = async () => {
+        const { posts } = await call('GET', route);
+        return ids.map((id) => posts.find((p) => p.id === id).updatedAt);
+      };
+      const before = await savedAt();
+      for (const [n, p] of made.entries()) fs.writeFileSync(p.path, `<p>${keys[n]}</p>`);
+      await waitFor(async () => (await savedAt()).every((t, n) => t !== before[n]), 'the board to see the files');
+      return ids;
     },
     addAddon: async (scope, page, title, more) => (await call('POST', '/api/addons', { url: `${pages.url}/${page}`, title, scope, ...more })).addon.id,
   };

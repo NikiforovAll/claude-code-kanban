@@ -4,9 +4,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
-import { is, startBoard, wait, waitFor } from './board.mjs';
+import { afterEvent, freePort, is, openPage, sessionReady, startBoard } from './board.mjs';
 
-const SERVER = `require('node:http').createServer(async (req, res) => {
+// Its process outlives a board that is killed, so it leaves its id for the runner.
+const SERVER = `require('node:fs').writeFileSync('../calls.pid', String(process.pid));
+require('node:http').createServer(async (req, res) => {
   let body = '';
   for await (const c of req) body += c;
   res.setHeader('content-type', 'text/html');
@@ -25,7 +27,7 @@ let page;
 let one;
 let two;
 let calls;
-let errors;
+let closePage;
 let reads;
 
 before(async () => {
@@ -34,13 +36,9 @@ before(async () => {
   one = await board.startSession('One');
   two = await board.startSession('Two');
   await board.addAddon('global', 'plain', 'Plain');
-  calls = await board.addAddon('global', 'calls', 'Calls', { url: 'http://localhost:4390/', run: 'node calls.js', cwd: board.cwd, contract });
+  calls = await board.addAddon('global', 'calls', 'Calls', { url: `http://localhost:${await freePort()}/`, run: 'node calls.js', cwd: board.cwd, contract });
 });
-after(async () => {
-  // The board stops the server with it, which would hold the scratch folder.
-  if (calls) await board.call('DELETE', `/api/addons/${calls}?session=${one}`);
-  await board?.stop();
-});
+after(() => board?.stop());
 
 const send = (sid, body) => board.call('POST', `/api/addons/${calls}/relay/${sid}`, body);
 const ask = (...ids) => ({ requests: Object.fromEntries(ids.map((id) => [id, { input: 'ask', data: {} }])) });
@@ -60,7 +58,7 @@ const iconOf = (n) => {
   return [title, title, n > 0, false];
 };
 const tabOf = (n) => (n ? [`Calls (${n})`, `Calls · ${n} ${n === 1 ? 'waits' : 'wait'} for you`] : ['Calls', 'Calls']);
-const ready = (sid) => waitFor(() => page.evaluate((id) => currentSessionId === id && addonLists.has(id) && !addonRequests.has(id), sid), 'the session');
+const ready = (sid) => sessionReady(page, sid);
 const go = async (sid) => {
   await page.evaluate((id) => openSessionFromOutside(id), sid);
   await ready(sid);
@@ -68,22 +66,14 @@ const go = async (sid) => {
 
 describe('the number of an add-on', () => {
   beforeEach(async () => {
-    await board.call('POST', '/api/config/terminal-tab', { value: 'tab' });
+    await board.setStyle('tab');
     await place('rail');
     for (const sid of [one, two]) await send(sid, { reset: true });
-    const context = await board.browser.newContext({ viewport: { width: 1300, height: 800 } });
-    page = await context.newPage();
-    errors = [];
     reads = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    page.on('request', (r) => /\/api\/addons\?/.test(r.url()) && reads.push(new URL(r.url()).searchParams.get('session')));
-    await page.goto(`${board.url}/?session=${one}#t=${board.token}`);
-    await ready(one);
+    const listen = (p) => p.on('request', (r) => /\/api\/addons\?/.test(r.url()) && reads.push(new URL(r.url()).searchParams.get('session')));
+    ({ page, closePage } = await openPage(board, one, { listen }));
   });
-  afterEach(async () => {
-    await page.context().close();
-    assert.deepEqual(errors, []);
-  });
+  afterEach(() => closePage());
 
   it('is on the rail icon, follows each write, and goes at 0', async () => {
     await is(icon, iconOf(0));
@@ -107,8 +97,7 @@ describe('the number of an add-on', () => {
     await page.mouse.down();
     await page.mouse.move(from.x + 8, from.y - 10, { steps: 5 });
     await page.mouse.move(from.x + 8, from.y - 40, { steps: 5 });
-    await send(one, ask('q3'));
-    await wait(400);
+    await afterEvent(page, 'addon:unsettled', () => send(one, ask('q3')));
     await page.mouse.up();
     await is(order, ['Calls', 'Plain']);
     await is(icon, iconOf(3));

@@ -15054,7 +15054,7 @@ const spSearch = sessionSearch(() => {
 });
 
 function openSessionPicker({ query = '', ranked = null } = {}) {
-  spFromTerminal = terminalPaneFocused();
+  spFromTerminal = focusOrigin() === 'terminal';
   spReturnFocus = pickerReturnFocus();
   const input = document.getElementById('session-picker-input');
   input.value = query;
@@ -19809,7 +19809,7 @@ function promptAwaitsUser(sessionId) {
 function onTerminalShown(focus = true) {
   requestAnimationFrame(() => {
     terminalFrameSend('refresh');
-    if (focus) focusTerminalPane();
+    if (focus && !isAnyModalOpen()) focusTerminalPane();
   });
 }
 
@@ -19828,7 +19828,9 @@ function focusTerminalPane() {
 // Where the focus goes back to when an overlay that took it hides. A frame keeps the keys after it
 // hides, so the focus leaves it first.
 function focusOrigin() {
-  return terminalPaneFocused() ? 'terminal' : document.activeElement;
+  // A terminal that still starts has no focus yet, but the user has asked for it.
+  const starts = termState.focusNext && !termState.attached;
+  return starts || terminalPaneFocused() ? 'terminal' : document.activeElement;
 }
 
 // focusOrigin counts the dock as part of the terminal; this one keeps the page or the button in it.
@@ -20711,7 +20713,7 @@ function onTerminalMessage(sessionId, msg, tail = '') {
     hideTerminalPrompt();
     setTerminalStatus('');
     setTerminalAttached(true);
-    if (takeTerminalFocus(sessionId)) focusTerminalPane();
+    if (takeTerminalFocus(sessionId) && !isAnyModalOpen()) focusTerminalPane();
   } else if (msg.t === 'rekey' && typeof msg.id === 'string') {
     adoptPickedSession(sessionId, msg.id, msg.terminalId);
     if (msg.duplicate) showToast('That session is already open here, so this terminal switched to it', 'info');

@@ -1,25 +1,24 @@
 // Fill a split with one side, and show both sides again.
 // Run by hand: npm run test:e2e (needs Chrome and playwright-core, see board.mjs).
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
-import { is, startBoard, wait, waitFor } from './board.mjs';
+import { is, openPage, press, startBoard, terminalAttached, waitFor } from './board.mjs';
 
 let board;
 let page;
 let sid;
 let keys;
-let errors;
+let closePage;
 
 before(async () => {
   board = await startBoard();
   sid = await board.startSession('One');
-  await board.call('POST', '/api/config/terminal-tab', { value: 'tab' });
+  await board.setStyle('tab');
   keys = await board.addAddon(sid, 'keys', 'Keys', { place: 'pane' });
 });
 after(() => board?.stop());
 
-const row = (change) => board.call('POST', `/api/panes/${sid}/row`, change);
+const row = (change) => board.row(sid, change);
 // The sides that show, by their share of the width, the selected tab, and the width of the terminal.
 const look = () =>
   page.evaluate(() => {
@@ -46,32 +45,23 @@ const split = async (l, r, on) => {
 describe('a side that fills its split', () => {
   beforeEach(async () => {
     for (const id of ['board', keys]) await row({ kind: 'unsplit', id });
-    const context = await board.browser.newContext({ viewport: { width: 1300, height: 800 } });
-    page = await context.newPage();
-    page.setDefaultTimeout(8000);
-    errors = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(`${board.url}/?session=${sid}#t=${board.token}`);
-    await waitFor(() => page.evaluate((s) => currentSessionId === s && addonLists.has(s) && paneLayouts.has(s) && runningTerminals.has(s), sid), 'the session');
+    ({ page, closePage } = await openPage(board, sid));
     await tab('terminal').click();
-    await waitFor(() => page.evaluate(() => termState.attached), 'the terminal');
+    await terminalAttached(page);
   });
-  afterEach(async () => {
-    await page.context().close();
-    assert.deepEqual(errors, []);
-  });
+  afterEach(() => closePage());
 
   it('covers the terminal with Alt+Enter, and the terminal keeps its width', async () => {
     await split('terminal', 'board', 'board');
     const width = await termWidth();
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(look, { l: 0, r: 1, on: 'board' });
     assert.equal(await termWidth(), width);
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(look, both('board'));
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(look, { l: 0, r: 1, on: 'board' });
-    await page.keyboard.press('Alt+ArrowLeft');
+    await press(page, 'Alt+ArrowLeft');
     await is(look, both('terminal'));
     assert.equal(await termWidth(), width);
   });
@@ -86,17 +76,16 @@ describe('a side that fills its split', () => {
       });
     });
     await inFrame();
-    await page.keyboard.press('Alt+Enter');
-    await wait(400);
+    await press(page, 'Alt+Enter');
     assert.equal(await presses(), 0);
     await split('terminal', 'board', 'terminal');
     const width = await termWidth();
     await inFrame();
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(look, { l: 1, r: 0, on: 'terminal' });
     await waitFor(async () => (await termWidth()) > width * 1.8, 'the wide terminal');
     await inFrame();
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(look, both('terminal'));
     await inFrame();
     await page.keyboard.down('Alt');
@@ -105,27 +94,27 @@ describe('a side that fills its split', () => {
     await page.keyboard.up('Alt');
     await waitFor(async () => (await presses()) === 6, 'the held key');
     await is(look, { l: 1, r: 0, on: 'terminal' });
-    await page.keyboard.press('Alt+ArrowRight');
+    await press(page, 'Alt+ArrowRight');
     await is(look, both('board'));
   });
 
   it('works from an add-on that shares its keys, and only while the split is on screen', async () => {
     await split('board', keys, keys);
     await page.frameLocator('.pane-view.on iframe').locator('button').first().click();
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(look, { l: 0, r: 1, on: keys });
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(look, both(keys));
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(look, { l: 0, r: 1, on: keys });
     const { screen } = await board.call('GET', '/api/screen');
     assert.deepEqual(screen.shown, [keys]);
     await tab('terminal').click();
     await tab(keys).click();
     await is(look, { l: 0, r: 1, on: keys });
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(look, both(keys));
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(look, { l: 0, r: 1, on: keys });
     await row({ kind: 'unsplit', id: keys });
     await row({ kind: 'split', l: 'board', r: keys });
@@ -134,7 +123,7 @@ describe('a side that fills its split', () => {
 
   it('ends when an agent shows the side below', async () => {
     await split('terminal', keys, 'terminal');
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(look, { l: 1, r: 0, on: 'terminal' });
     await board.call('POST', `/api/panes/${sid}/${keys}/show`, {});
     await is(look, both('terminal'));
@@ -142,12 +131,10 @@ describe('a side that fills its split', () => {
 
   it('takes the show card with the terminal, and shows it over the page where the user opens it', async () => {
     await split('terminal', 'board', 'board');
-    const { terminalId } = await waitFor(async () => (await board.call('GET', '/api/terminals')).sessions.find((s) => s.id === sid && s.terminalId), 'the terminal id');
-    const post = await waitFor(() => board.call('POST', `/api/terminals/${terminalId}/show`, { sessionId: sid, title: 'Card', key: 'card', kind: 'html' }), 'the post');
-    fs.writeFileSync(post.path, '<p>card</p>');
+    await board.post(sid, 'card');
     const card = () => page.evaluate(() => document.getElementById('show-card').checkVisibility({ visibilityProperty: true }));
     await is(card, true);
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(card, false);
     await page.locator('#dock-rail [data-rail][title^="Show"]').click();
     await is(card, true);
@@ -163,12 +150,12 @@ describe('a side that fills its split', () => {
       const [l, box] = [r(document.getElementById('message-panel')), r(document.getElementById('pane-split'))];
       return { atRight: Math.round(box.right - l.right) <= 1, atLeft: Math.round(l.left - box.left) <= 1 };
     });
-    await page.keyboard.press('Shift+L');
+    await press(page, 'Shift+L');
     await is(log, { atRight: false, atLeft: true });
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(look, { l: 1, r: 0, on: 'board' });
     await is(log, { atRight: true, atLeft: false });
-    await page.keyboard.press('Shift+L');
+    await press(page, 'Shift+L');
   });
 
   it('keeps the widths of the divider', async () => {
@@ -180,10 +167,10 @@ describe('a side that fills its split', () => {
     await page.mouse.up();
     const before = await look();
     assert.ok(before.l < 0.5, JSON.stringify(before));
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(look, { l: 1, r: 0, on: 'board' });
     assert.equal(await page.locator('#pane-divider').isVisible(), false);
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(look, before);
   });
 });

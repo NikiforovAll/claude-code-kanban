@@ -2,7 +2,7 @@
 // Run by hand: npm run test:e2e (needs Chrome and playwright-core, see board.mjs).
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
-import { focusOf, is, openPage, startBoard, waitFor } from './board.mjs';
+import { focusOf, is, openPage, press, settled, startBoard, terminalAttached, waitFor } from './board.mjs';
 
 const LEFT = 'Control+Alt+BracketLeft';
 const RIGHT = 'Control+Alt+BracketRight';
@@ -27,7 +27,7 @@ before(async () => {
 });
 after(() => board?.stop());
 
-const row = (change) => board.call('POST', `/api/panes/${sid}/row`, change);
+const row = (change) => board.row(sid, change);
 const saved = async () => (await board.call('GET', `/api/panes/${sid}`)).row;
 const group = (...ids) => row({ kind: 'group', ids, to: 'g1', name: 'Docs', create: true });
 
@@ -49,15 +49,15 @@ const go = async (id) => {
   await is(focused, id);
 };
 const beside = async (query) => {
-  await page.keyboard.press('Control+Shift+KeyP');
+  await press(page, 'Control+Shift+KeyP');
   await is(focused, 'session-picker-input');
   await page.keyboard.type(`@${query}`);
-  await page.keyboard.press('Control+Enter');
+  await press(page, 'Control+Enter');
   await is(() => page.evaluate(() => isSessionPickerOpen()), false);
 };
 
 const open = async (style) => {
-  await board.call('POST', '/api/config/terminal-tab', { value: style });
+  await board.setStyle(style);
   const { splits, groups, closed } = await saved();
   for (const { l } of splits) await row({ kind: 'unsplit', id: l });
   if (groups.length) await row({ kind: 'ungroup', group: 'g1' });
@@ -69,7 +69,7 @@ const open = async (style) => {
 const openInTerminal = async () => {
   await open('tab');
   await go('terminal');
-  await waitFor(() => page.evaluate(() => termState.attached), 'the terminal');
+  await terminalAttached(page);
 };
 
 describe('the move keys, Tab style', () => {
@@ -78,11 +78,11 @@ describe('the move keys, Tab style', () => {
 
   it('move the terminal from inside it, and it keeps the focus', async () => {
     await is(strip, 'terminal board keys f1 f2 f3');
-    await page.keyboard.press(RIGHT);
+    await press(page, RIGHT);
     await is(strip, 'board terminal keys f1 f2 f3');
     await is(focused, 'terminal');
-    await page.keyboard.press(LEFT);
-    await page.keyboard.press(LEFT);
+    await press(page, LEFT);
+    await press(page, LEFT);
     await is(strip, 'terminal board keys f1 f2 f3');
     await is(focused, 'terminal');
   });
@@ -94,9 +94,9 @@ describe('the move keys, Tab style', () => {
     await go(keys);
     const mark = () => page.evaluate(() => document.querySelector('.pane-view.on iframe').dataset.mark);
     await page.evaluate(() => { document.querySelector('.pane-view.on iframe').dataset.mark = 'same'; });
-    await page.keyboard.press(RIGHT);
+    await press(page, RIGHT);
     await is(strip, 'terminal board (f1) keys f2|f3');
-    await page.keyboard.press(RIGHT);
+    await press(page, RIGHT);
     await is(strip, 'terminal board (f1) f2|f3 keys');
     await is(focused, keys);
     assert.equal(await mark(), 'same');
@@ -106,11 +106,11 @@ describe('the move keys, Tab style', () => {
     await group(files[1], files[2]);
     await is(strip, 'terminal board keys f1 (f2 f3)');
     await go(files[0]);
-    await page.keyboard.press(RIGHT);
+    await press(page, RIGHT);
     await is(strip, 'terminal board keys (f1 f2 f3)');
     for (let i = 0; i < 3; i++) await page.keyboard.press(RIGHT);
     await is(strip, 'terminal board keys (f2 f3) f1');
-    await waitFor(async () => !(await page.evaluate(() => rowSends.size)), 'the saves');
+    await settled(page);
     assert.deepEqual((await saved()).order.filter((id) => files.includes(id)), [files[1], files[2], files[0]]);
     for (let i = 0; i < 4; i++) await page.keyboard.press(LEFT);
     await is(strip, 'terminal board keys f1 (f2 f3)');
@@ -124,16 +124,16 @@ describe('the move keys, Tab style', () => {
     await page.locator('.pane-group-chip').click();
     await is(strip, 'terminal board keys f1 () f3');
     await page.evaluate(() => focusActivePane());
-    await page.keyboard.press(RIGHT);
+    await press(page, RIGHT);
     await is(strip, 'terminal board keys () f1 f3');
   });
 
   it('are in the > list, and only where the tab can move', async () => {
-    await page.keyboard.press('Control+Shift+KeyP');
+    await press(page, 'Control+Shift+KeyP');
     await is(focused, 'session-picker-input');
     await page.keyboard.type('>move tab');
     await is(() => page.locator('#session-picker-list .sp-name').allTextContents(), ['Move tab right']);
-    await page.keyboard.press('Enter');
+    await press(page, 'Enter');
     await is(strip, 'board terminal keys f1 f2 f3');
     await is(focused, 'terminal');
   });
@@ -178,7 +178,7 @@ describe('Ctrl+Enter in the @ list, Tab style', () => {
       addEventListener('keydown', (e) => (window.enters += e.key === 'Enter'), true);
     });
     const field = () => frame.evaluate(() => [document.querySelector('textarea')?.value, document.activeElement.matches('textarea')]);
-    await page.keyboard.press(RIGHT);
+    await press(page, RIGHT);
     await is(strip, 'terminal board f1 keys f2 f3');
     await is(focused, keys);
     assert.deepEqual(await field(), ['half a comment', true]);
@@ -202,13 +202,13 @@ describe('Ctrl+Enter in the @ list, Tab style', () => {
   it('shows both sides of a filled split', async () => {
     await beside('one');
     await is(focused, files[0]);
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(() => page.evaluate(() => splitFills.size), 1);
     await beside('two');
     await is(strip, 'terminal board keys f2|f1 f3');
     await is(() => page.evaluate(() => splitFills.size), 0);
     await is(focused, files[1]);
-    await page.keyboard.press('Alt+Enter');
+    await press(page, 'Alt+Enter');
     await is(() => page.evaluate(() => splitFills.size), 1);
     await beside('one');
     await is(() => page.evaluate(() => splitFills.size), 0);
@@ -262,21 +262,21 @@ describe('the move keys and Ctrl+Enter, Quake style', () => {
   beforeEach(() => open('quake'));
   afterEach(() => closePage());
   const terminal = async (on) => {
-    if ((await page.evaluate(() => wantsTerminal())) !== on) await page.keyboard.press('Control+Backquote');
+    if ((await page.evaluate(() => wantsTerminal())) !== on) await press(page, 'Control+Backquote');
     await is(() => page.evaluate(() => wantsTerminal()), on);
   };
 
   it('move and split only the tabs under the terminal', async () => {
     await terminal(false);
     await go(keys);
-    await page.keyboard.press(RIGHT);
+    await press(page, RIGHT);
     await is(strip, 'board f1 keys f2 f3');
     await beside('two');
     await is(strip, 'board f1 keys|f2 f3');
     await is(focused, files[1]);
     await beside('terminal');
     await is(() => page.evaluate(() => wantsTerminal()), true);
-    await page.keyboard.press(LEFT);
+    await press(page, LEFT);
     await beside('three');
     await is(() => page.evaluate(() => wantsTerminal()), false);
     await is(strip, 'board f1 keys|f2 f3');
