@@ -11,7 +11,7 @@ const fn = (name) => new RegExp(`^function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^\\
 // frame of the card or an add-on that activeElement stays on after a click into the terminal.
 function press({ at = 'body', zone = 'board', terminal = false, pane = null, drawer = false, modal = false, cards = true, closed = false }) {
   const calls = [];
-  const active = { at, closest: (sel) => ({ sidebar: '.sidebar', rail: '#show-card, #dock-rail' }[at] === sel ? {} : null), blur: () => calls.push('blur') };
+  const active = { at, closest: (sel) => ({ sidebar: '.sidebar', rail: '#show-card, #dock-rail' }[at] === sel ? {} : null) };
   const ctx = vm.createContext({
     document: { activeElement: active, querySelector: () => (cards ? {} : null) },
     terminalPane: { contains: (el) => el.at === 'terminal' },
@@ -35,6 +35,7 @@ function press({ at = 'body', zone = 'board', terminal = false, pane = null, dra
     leaveTerminalPane: () => calls.push('sidebar'),
     setFocusZone: (to) => calls.push(to),
     dropSidebarZone: () => {},
+    dropFocus: () => calls.push('blur'),
     focusPaneTarget: (to) => calls.push(to),
     focusTerminalPane: () => calls.push('terminal'),
   });

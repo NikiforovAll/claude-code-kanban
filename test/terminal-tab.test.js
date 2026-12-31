@@ -88,7 +88,7 @@ function board({ tab = true, panes = ['p1', 'p2'], order = [], running = true, a
     splitPaneFrameFocused: () => false, syncTabs() {}, syncPanes() {}, syncTerminal() {}, closePanePop() {},
     focusActivePane: () => log.push('focus pane'),
     focusTerminalPane: () => log.push('focus terminal'),
-    terminalPaneFocused: () => ctx.wantsTerminalFor('s'), shellDrawerEl: () => ({ hidden: !ctx.drawer }), shellDrawer: { frame: { el: 'drawer' } }, activePaneView: () => null, paneFocusTarget: () => null, document: { activeElement: { blur() {} } }, dropSidebarZone: () => log.push('leave sidebar'), zoomDelta: () => undefined, matchKey: () => false, IS_MAC: false, inPageField: () => false, isAnyModalOpen: () => !!ctx.modal,
+    terminalPaneFocused: () => ctx.wantsTerminalFor('s'), shellDrawerEl: () => ({ hidden: !ctx.drawer }), shellDrawer: { frame: { el: 'drawer' } }, activePaneView: () => null, paneFocusTarget: () => null, dropFocus() {}, dropSidebarZone: () => log.push('leave sidebar'), zoomDelta: () => undefined, matchKey: () => false, IS_MAC: false, inPageField: () => false, isAnyModalOpen: () => !!ctx.modal,
     PANE_ACTIVE_KEY: '', CLOSED_GROUPS_KEY: '', TAB_HISTORY_KEY: '', TERMINAL_SHOWN_KEY: '', TERMINAL_MODES_KEY: '',
   };
   vm.createContext(ctx);

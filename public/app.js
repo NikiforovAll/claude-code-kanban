@@ -7696,7 +7696,7 @@ function setFocusZone(zone, target) {
   focusZone = zone;
   if (zone === 'sidebar') {
     const active = document.activeElement;
-    if (active?.closest('#main-content, #pane-views')) active.blur();
+    if (active?.closest('#main-content, #pane-views')) dropFocus();
     if (!target) holdSidebarPeek();
     const items = getNavigableItems();
     if (items.length > 0) {
@@ -9807,7 +9807,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Tab') {
     e.preventDefault();
-    if (inPane) e.target.blur();
+    if (inPane) dropFocus(e.target);
     // The terminal replaces the board, so it takes the board's place in the Tab cycle.
     if (terminalSelected()) {
       if (focusZone === 'sidebar') focusTerminalPane();
@@ -12564,7 +12564,7 @@ function setupEventSource() {
   onHubActive = (active) => {
     hubActive = active;
     catchUp();
-    if (hubActive && wantsTerminal()) onTerminalShown(terminalSelected());
+    if (hubActive && wantsTerminal()) onTerminalShown(terminalSelected() && !heldElement());
   };
 
   // Fallback poll every 30s in case SSE silently drops; skip when not on screen
@@ -17441,7 +17441,7 @@ function syncPanes() {
   placeSessionLog(term ? null : boardSide);
   // Off screen, a framed page keeps focus and takes keys the user aims at the board.
   const focused = document.activeElement;
-  if (paneViews.contains(focused) && (term || !focused.closest('.pane-view.on'))) focused.blur();
+  if (paneViews.contains(focused) && (term || !focused.closest('.pane-view.on'))) dropFocus();
   syncPaneReview();
   syncShowCard();
   if (!layout) return;
@@ -18085,10 +18085,11 @@ async function reloadPaneView(sid, pane, view) {
   fresh.className = view.className;
   fresh.style.visibility = '';
   const hadFocus = view.contains(document.activeElement);
+  const target = (hadFocus || view.contains(lastFocus)) && paneFocusTarget(fresh);
   view.remove();
   paneFrames.set(key, fresh);
-  const target = hadFocus && paneFocusTarget(fresh);
-  if (target) focusPaneTarget(target);
+  if (target && hadFocus) focusPaneTarget(target);
+  else if (target) lastFocus = target;
   syncPaneReview();
   return true;
 }
@@ -18161,11 +18162,7 @@ function focusActivePane() {
     focusPaneTarget(target);
     return;
   }
-  if (paneViews.contains(document.activeElement)) document.activeElement.blur();
-  else if (terminalPane.contains(document.activeElement)) {
-    terminalHadFocus = false;
-    document.activeElement.blur();
-  }
+  if (paneViews.contains(document.activeElement) || terminalPane.contains(document.activeElement)) dropFocus();
   if (!view || (view.firstElementChild && !view.querySelector(':scope > .pane-url-frame, :scope > .pane-wait'))) return;
   const stop = new AbortController();
   paneFocusWait = { key: view.dataset.key, active: document.activeElement, stop };
@@ -18189,11 +18186,9 @@ let refocusingFrame = false;
 function focusFrame(frame) {
   refocusingFrame = wantsTerminal() && !terminalCovers();
   frame.focus({ preventScroll: true });
-  if (refocusingFrame) {
-    frame.blur();
-    terminalHadFocus = frame === termFrame.el;
-  }
+  if (refocusingFrame) frame.blur();
   frame.contentWindow.focus();
+  lastFocus = frame;
   refocusingFrame = false;
 }
 
@@ -19092,6 +19087,7 @@ function focusSideOf(el) {
 window.addEventListener('blur', () => {
   closePaneMenu();
   setTimeout(() => {
+    if (document.activeElement.tagName === 'IFRAME') noteFocus();
     syncPaneFrameFocus();
     watchPaneFrameFocus();
   });
@@ -19126,7 +19122,7 @@ function watchPaneFrameFocus() {
       clearInterval(paneFrameFocusPoll);
       return;
     }
-    terminalHadFocus = terminalPaneFocused();
+    noteFocus();
     syncPaneFrameFocus();
   }, 250);
 }
@@ -19519,8 +19515,7 @@ function hideTerminal() {
 
 // The rail and an add-on count as the terminal while it is selected, so what takes the focus from them gives it back
 // to the terminal. The show card does not.
-function terminalPaneFocused() {
-  const active = document.activeElement;
+function terminalPaneFocused(active = document.activeElement) {
   if (active.closest('#show-card')) return false;
   return terminalPane.contains(active) || (!!active.closest('#dock-addon, #dock-rail') && terminalSelected());
 }
@@ -19655,14 +19650,14 @@ function leavePanel() {
     return;
   }
   dropPanelFocus();
-  document.activeElement.blur();
+  dropFocus();
   if (activePaneView()) focusActivePane();
   else if (document.querySelector('.task-card, .column-add')) setFocusZone('board');
 }
 
 function focusContent(from) {
   const target = contentTarget();
-  if (from === 'sidebar') document.activeElement.blur();
+  if (from === 'sidebar') dropFocus();
   if (!target) {
     if (terminalClosed() && !isAnyModalOpen()) toggleTerminal();
     else if (!isAnyModalOpen() && document.querySelector('.task-card, .column-add')) setFocusZone('board');
@@ -19731,7 +19726,7 @@ function syncTerminal() {
   const on = wantsTerminal();
   // A focused frame keeps the keys after its pane hides, and then the board never sees them.
   const hides = railWanted() ? '#terminal-pane' : '#terminal-pane, #show-card, #dock-addon, #dock-rail';
-  if (!on && document.activeElement.closest(hides)) document.activeElement.blur();
+  if (!on && document.activeElement.closest(hides)) dropFocus();
   const arrived = viewMode === 'session' ? currentSessionId : null;
   if (shellDrawer.frame?.session && shellDrawer.frame.session !== arrived) hideShellDrawer();
   if (btn) {
@@ -19754,10 +19749,7 @@ function syncTerminal() {
   pushTerminalClaims();
   if (!on) {
     // A hidden xterm textarea drops focus, but a display:none iframe keeps it and would take keys unseen.
-    if (termState.shown && terminalPaneFocused()) {
-      terminalHadFocus = false;
-      document.activeElement.blur();
-    }
+    if (termState.shown && terminalPaneFocused()) dropFocus();
     termState.shown = false;
     termState.focusNext = false;
     termState.openedByUser = null;
@@ -19840,14 +19832,13 @@ function exactFocusOrigin() {
 }
 
 function returnFocusTo(origin) {
-  document.activeElement.blur();
+  dropFocus();
   if (origin === 'terminal') focusTerminalPane();
   else if (origin?.isConnected) focusPaneTarget(origin);
 }
 
 function leaveTerminalPane() {
-  terminalHadFocus = false;
-  document.activeElement.blur();
+  dropFocus();
   setFocusZone('sidebar');
 }
 
@@ -20007,8 +19998,8 @@ function onTerminalFrameMessage(t, m) {
   else if (t === 'paths') answerTerminalPaths(m, sessionFolders(termState.sessionId), postToTerminalFrame);
   // Chrome does not always fire focusin on the iframe element when its content takes focus.
   else if (t === 'focused') {
-    terminalHadFocus = terminalPaneFocused();
-    if (terminalHadFocus) {
+    if (terminalPaneFocused()) {
+      lastFocus = termFrame.el;
       focusSideOf(terminalPane);
       watchPaneFrameFocus();
     }
@@ -20030,6 +20021,7 @@ function onTerminalFrameMessage(t, m) {
 // the document listeners the target they saw when xterm lived here: the shortcut runs, the SDK
 // forwards a hub key, and the text-field guard keeps the board's own keys out.
 function replayKey(m, target) {
+  if (target.tagName === 'IFRAME') lastFocus = target;
   target.dispatchEvent(
     new KeyboardEvent('keydown', {
       key: m.key,
@@ -20502,26 +20494,55 @@ window.addEventListener('beforeunload', (e) => {
   if (termState.closeGuard && !hub.inHub) e.preventDefault();
 });
 
-// A config-dir switch in the hub reloads this page, and coming back should put the cursor where it was.
-// The hub's palette takes focus first and clears activeElement here, so the last focus inside this
-// page is tracked instead; focus leaving the frame keeps it.
-let terminalHadFocus = false;
+// A config-dir switch in the hub reloads this page, and coming back should put the cursor where it was. So should a
+// return from another app or from the hub's palette. activeElement cannot tell: Chrome clears it when the hub focuses
+// something else, and for a frame that had the focus it is often only derived from where the focus is now.
+// So the last focus inside this page is tracked instead. Focus that leaves the page keeps it; focus that the board
+// takes away goes through dropFocus.
+let lastFocus = document.body;
+let focusOutTimer = 0;
 let passTerminalZoneOn = false;
-document.addEventListener('focusin', () => {
-  terminalHadFocus = terminalPaneFocused();
-});
+
+function noteFocus() {
+  lastFocus = document.activeElement;
+}
+
+function dropFocus(el = document.activeElement) {
+  lastFocus = document.body;
+  el.blur();
+}
+
+document.addEventListener('focusin', noteFocus);
 document.addEventListener('focusout', (e) => {
   if (e.relatedTarget) return;
-  setTimeout(() => {
-    if (document.hasFocus()) terminalHadFocus = terminalPaneFocused();
+  clearTimeout(focusOutTimer);
+  focusOutTimer = setTimeout(() => {
+    if (document.hasFocus()) noteFocus();
   });
 });
-// The hub hands focus back by focusing this frame after a palette closes, and focus does not
-// pass on into the nested terminal frame by itself. The hub makes this frame inert while the
-// palette is open, which can blur the terminal frame, so activeElement no longer says it had focus.
-// Without inert (the app launcher), activeElement stays the frame element while the frame has no focus.
-// Chrome fires this before focusin when a click or a focus() call in this page takes focus from the
-// frame, so it waits a task and gives way to whatever took focus.
+// After a quick switch to another app and back, the timer would run with the focus here again and nothing focused.
+window.addEventListener('blur', () => clearTimeout(focusOutTimer));
+// A button outside a dialog is not in here: Enter would press it again.
+const REFOCUSED = `iframe, .pane-doc-body, .dock-addon-head, .show-body, .modal-overlay.visible *, ${TEXT_FIELD_SELECTOR}`;
+
+// What gets the focus back when the hub shows this page again, if it is not the terminal.
+function heldElement() {
+  if (!lastFocus.matches(REFOCUSED) || lastFocus === termFrame.el) return null;
+  return lastFocus.checkVisibility({ visibilityProperty: true }) ? lastFocus : null;
+}
+
+// The hub hands the focus back by focusing this frame, and it does not pass on to what had it before.
+// Without inert (the app launcher), activeElement can stay the frame element while the frame has no focus.
+function restoreFocus() {
+  const active = document.activeElement;
+  if (!document.hasFocus() || (active !== document.body && active.tagName !== 'IFRAME')) return;
+  if (lastFocus === document.body) lastFocus = active;
+  if (isAnyModalOpen() && !lastFocus.closest('.modal-overlay.visible')) return;
+  const el = heldElement();
+  if (el) focusPaneTarget(el);
+  else if (termState.shown && terminalPaneFocused(lastFocus)) focusTerminalPane();
+}
+
 let boardPointerDown = false;
 document.addEventListener(
   'pointerdown',
@@ -20534,25 +20555,21 @@ document.addEventListener(
 for (const type of ['pointerup', 'pointercancel']) {
   document.addEventListener(type, () => (boardPointerDown = false), true);
 }
+// Chrome fires this before focusin when a click or a focus() call in this page takes focus from the
+// frame, so it waits a task and gives way to whatever took focus.
 window.addEventListener('focus', () => {
-  if (boardPointerDown || refocusingFrame) return;
-  setTimeout(() => {
-    const active = document.activeElement;
-    if (active.matches('.pane-view.on > .pane-frame')) focusPaneTarget(active);
-    if (terminalHadFocus && termState.shown && (active === document.body || active === termFrame.el)) {
-      focusTerminalPane();
-    }
-  });
+  if (!refocusingFrame) setTimeout(boardPointerDown ? noteFocus : restoreFocus);
 });
 // A board with no session open passes the zone on, so a stop at an empty config dir keeps it. So does a
 // board whose session has no terminal for an inherited terminal zone, until the user picks a zone here.
 window.addEventListener('pagehide', () => {
-  if (termState.attached && termState.shown && terminalHadFocus) tabStore.setItem(FOCUS_ZONE_KEY, 'terminal');
+  if (termState.attached && termState.shown && terminalPaneFocused(lastFocus))
+    tabStore.setItem(FOCUS_ZONE_KEY, 'terminal');
   else if (passTerminalZoneOn) return;
   else if (currentSessionId || focusZone === 'sidebar') tabStore.setItem(FOCUS_ZONE_KEY, focusZone);
 });
 
-// While the hub shows another app this frame cannot take focus, so terminalHadFocus lets the
+// While the hub shows another app this frame cannot take focus, so lastFocus lets the
 // window focus handler finish the restore when the hub focuses this frame.
 function restoreTerminalFocus(zone, sessionId) {
   if (zone !== 'terminal') return;
@@ -20561,7 +20578,7 @@ function restoreTerminalFocus(zone, sessionId) {
     return;
   }
   termState.focusNext = true;
-  terminalHadFocus = true;
+  lastFocus = terminalPane;
 }
 
 // The terminal stands in for the board, so it takes the board zone however focus arrives
@@ -21270,6 +21287,7 @@ window.addEventListener('message', (e) => {
     return;
   }
   if (t === 'focused') {
+    lastFocus = el;
     focusSideOf(el.closest('.pane-view'));
     return;
   }
@@ -22373,6 +22391,7 @@ window.addEventListener('message', (e) => {
   if (e.data.type === `${SHOW_MSG}scroll`) showState.frameY = Number(e.data.y) || 0;
   else if (e.data.type === `${SHOW_MSG}focus`) {
     showState.frameFocused = e.data.on === true;
+    if (showState.frameFocused) lastFocus = frame;
     syncShowFocus();
   } else if (e.data.type === `${SHOW_MSG}height`) {
     showState.frameH = Number(e.data.h) || 0;
@@ -22931,7 +22950,7 @@ function isDockFocused() {
 }
 
 function setDockFrameFocused(frame, on) {
-  if (on) dockFocusFrame = frame;
+  if (on) dockFocusFrame = lastFocus = frame;
   else if (dockFocusFrame === frame) dockFocusFrame = null;
   syncDockFocus();
 }

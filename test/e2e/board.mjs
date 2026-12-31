@@ -110,16 +110,50 @@ on('open', () => addon.openSettings('view'));
 on('wrong', () => addon.openSettings('nothing'));
 </script>`;
 
+// Stands in for the hub: it shows one of two frames and gives it the focus as `switchTab` in the hub's app.js does, and
+// makes the board inert for its palette. Its host is the board's, as in the hub, so Chrome runs both in one process.
+const HUB_PAGE = `<style>iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0 } .hidden { visibility: hidden }</style>
+<iframe id="board"></iframe><iframe id="other" class="hidden" src="/other"></iframe><input id="palette" style="position: absolute">
+<script>
+const frames = [...document.querySelectorAll('iframe')];
+frames[0].src = new URLSearchParams(location.search).get('board') + location.hash;
+function show(id) {
+  for (const f of frames) f.classList.toggle('hidden', f.id !== id);
+  document.getElementById(id).focus();
+}
+function openPalette() {
+  for (const f of frames) f.inert = true;
+  palette.focus();
+}
+function closePalette() {
+  for (const f of frames) f.inert = false;
+  frames[0].focus();
+}
+</script>`;
+
+async function serve(answer) {
+  const server = http.createServer(answer);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { server, port: server.address().port };
+}
+
+async function hubPage() {
+  const { server, port } = await serve((req, res) => {
+    res.setHeader('content-type', 'text/html');
+    res.end(`<!doctype html>${req.url.startsWith('/other') ? '<h1>other</h1>' : HUB_PAGE}`);
+  });
+  return { server, url: `http://localhost:${port}` };
+}
+
 async function addonPages() {
   const helper = fs.readFileSync(CCK_ADDON);
-  const server = http.createServer((req, res) => {
+  const { server, port } = await serve((req, res) => {
     const js = req.url.startsWith('/cck-addon.js');
     res.setHeader('content-type', js ? 'text/javascript' : 'text/html');
     const keys = '<script src="/cck-addon.js"></script><script>CckAddon.keys()</script>';
     res.end(js ? helper : `<!doctype html><title>p</title><h1>${req.url.slice(1)}</h1><button>b</button>${req.url.startsWith('/keys') ? keys : req.url.startsWith('/settings') ? SETTINGS_PAGE : ''}`);
   });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  return { server, url: `http://127.0.0.1:${server.address().port}` };
+  return { server, url: `http://127.0.0.1:${port}` };
 }
 
 // Waits until `read` gives `want`, and fails with the last value it gave.
@@ -185,7 +219,8 @@ export async function showTerminal(page) {
   await settled(page);
 }
 
-// The board on a session, once its row, its add-ons and its terminal state are there. `closePage` fails on a page error.
+// The board on a session, once its row, its add-ons and its terminal state are there. `app` is the board's frame when
+// the board is in the stand-in for the hub, else the page. `closePage` fails on a page error.
 // `listen` gets the page before it loads.
 export async function openPage(board, sid, { width = 1300, height = 800, terminal = true, listen } = {}) {
   const context = await board.browser.newContext({ viewport: { width, height } });
@@ -195,14 +230,16 @@ export async function openPage(board, sid, { width = 1300, height = 800, termina
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await listen?.(page);
-  await page.goto(`${board.url}/?session=${sid}#t=${board.token}`);
-  await sessionReady(page, sid, { terminal });
-  await settled(page);
+  const url = `${board.url}/?session=${sid}`;
+  await page.goto(`${board.hubUrl ? `${board.hubUrl}/?board=${encodeURIComponent(url)}` : url}#t=${board.token}`);
+  const app = board.hubUrl ? await waitFor(() => page.frames().find((f) => f.url().startsWith(url)), 'the board') : page;
+  await sessionReady(app, sid, { terminal });
+  await settled(app);
   const closePage = async () => {
     await context.close();
     assert.deepEqual(errors, []);
   };
-  return { page, closePage };
+  return { page, app, closePage };
 }
 
 // The server and all it started: the terminal host, the stand-ins and the servers of the add-ons.
@@ -220,7 +257,8 @@ export const scratchDir = (prefix) => fs.mkdtempSync(path.join(fs.realpathSync.n
 // A process that was ended holds its folder for a moment.
 export const removeDir = (dir) => waitFor(() => fs.rmSync(dir, { recursive: true, force: true }) ?? true, `the end of ${dir}`);
 
-export async function startBoard() {
+// With `inHub` the board lets the stand-in for the hub at `hubUrl` frame it.
+export async function startBoard({ inHub = false } = {}) {
   const dir = scratchDir('cck-rail-e2e-');
   const config = path.join(dir, 'config');
   const cwd = path.join(dir, 'work');
@@ -234,6 +272,9 @@ export async function startBoard() {
   const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path');
   env[pathKey] = `${bin}${path.delimiter}${env[pathKey]}`;
   Object.assign(env, { CLAUDE_CONFIG_DIR: config, CCK_TERMINALS_FILE: path.join(dir, 'terminals.json'), PORT: String(port) });
+  const pages = await addonPages();
+  const hub = inHub && (await hubPage());
+  if (hub) env.HUB_URL = hub.url;
   const args = ['server.js', '--enable-terminal', ...(WINDOWS ? ['--terminal-shell', 'cmd'] : [])];
   const child = spawn(process.execPath, args, { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
   // The runner ends each process that has its id in a .pid file here, when the test file could not do it.
@@ -241,7 +282,6 @@ export async function startBoard() {
   let log = '';
   child.stdout.on('data', (d) => (log += d));
   child.stderr.on('data', (d) => (log += d));
-  const pages = await addonPages();
   const url = `http://localhost:${port}`;
   const tokenFile = path.join(config, '.cck', 'terminal-tokens', `${port}.json`);
   let browser;
@@ -249,6 +289,7 @@ export async function startBoard() {
   async function stop() {
     await browser?.close();
     pages.server.close();
+    if (hub) hub.server.close();
     if (child.exitCode === null && child.signalCode === null) {
       const gone = new Promise((r) => child.once('exit', r));
       killTree(child.pid);
@@ -281,6 +322,7 @@ export async function startBoard() {
 
   return {
     url,
+    hubUrl: hub?.url,
     browser,
     call,
     stop,
@@ -305,6 +347,7 @@ export async function startBoard() {
       const { panes } = await call('GET', `/api/panes/${sid}`);
       return panes.find((p) => p.target.endsWith(name)).id;
     },
+    changeDocument: (text, name = 'notes.md') => fs.writeFileSync(path.join(cwd, name), `# Notes\n\n${text}\n`),
     terminalOf,
     setStyle: (value) => call('POST', '/api/config/terminal-tab', { value }),
     row: (sid, change) => call('POST', `/api/panes/${sid}/row`, change),
