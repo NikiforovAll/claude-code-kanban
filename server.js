@@ -92,6 +92,7 @@ const { createPaneStore, isOwnOrigin } = require('./lib/panes');
 const { createPageQuery, pickScreen, pickClosed, pickDockView } = require('./lib/screen');
 const { setTask } = require('./lib/md-tasks');
 const { pickerRows } = require('./lib/addon-catalog');
+const { addonTagline } = require('./lib/addon-manifest');
 const { targetOf, addressOf, sampleUrl } = require('./lib/addon-address');
 const { createAddonPorts, addWithPort } = require('./lib/addon-ports');
 const { createAddonStore, refreshNotes, addAndRefresh } = require('./lib/addons');
@@ -5123,7 +5124,7 @@ app.get(ADDON_PICKER, (req, res) => {
   addons.reload();
   const session = typeof req.query.session === 'string' ? req.query.session : null;
   const project = (session && sessionProject(session)) || null;
-  res.json({ addons: pickerRows(addons.entries(), { sessionId: session, project, projectOf: sessionProject }, addons.missingAt), project });
+  res.json({ addons: pickerRows(addons.entries(), { sessionId: session, project, projectOf: sessionProject, taglineOf: addonTagline }, addons.missingAt), project });
 });
 
 app.post(`${ADDON_PICKER}/:id/copy`, (req, res) => {

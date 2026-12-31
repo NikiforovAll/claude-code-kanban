@@ -42,6 +42,13 @@ describe('pickerRows', () => {
     assert.deepEqual([item.here, item.add, item.projects, item.sessions], ['a1', null, ['C:\\App', 'C:\\Other'], ['s2']]);
   });
 
+  it('gives the line that describes an add-on, when there is one', () => {
+    const entries = [entry('a1', 's1', { key: 'files' }), entry('a2', 's1', { key: 'daily' })];
+    const taglineOf = ({ key }) => (key === 'files' ? 'Browse the files' : null);
+    const rows = pickerRows(entries, { sessionId: 's1', taglineOf });
+    assert.deepEqual(rows.map((r) => ['tagline' in r, r.tagline]), [[true, 'Browse the files'], [false, undefined]]);
+  });
+
   it('names the scopes where a required setting has no value', () => {
     const missingAt = (scope) => (scope?.project ? [] : [ROOT]);
     const needs = (o) => pickerRows([entry('a1', 's2')], o, missingAt)[0].needs.map((s) => [s.label, s.missing]);

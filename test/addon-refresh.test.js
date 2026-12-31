@@ -332,3 +332,21 @@ describe('refresh on a board', () => {
     assert.equal(entries(configDir).includes('evil.js'), false);
   });
 });
+
+describe('addonTagline', () => {
+  const { addonTagline } = require('../lib/addon-manifest');
+
+  it('reads the line from the folder, and gives null when the folder has none for this add-on', () => {
+    const { dir, manifest } = addonFolder({ ...V1, listing: { tagline: 'Review the work' } });
+    const addon = { key: 'review', cwd: dir };
+    assert.equal(addonTagline(addon), 'Review the work');
+    assert.equal(addonTagline({ ...addon, key: 'other' }), null);
+    assert.equal(addonTagline({ cwd: dir }), null);
+    manifest({ ...V1, listing: { tagline: 5 } });
+    assert.equal(addonTagline(addon), null);
+    manifest('{');
+    assert.equal(addonTagline(addon), null);
+    fs.rmSync(dir, { recursive: true });
+    assert.equal(addonTagline(addon), null);
+  });
+});
