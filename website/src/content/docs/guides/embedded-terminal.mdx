@@ -156,7 +156,7 @@ Press <kbd>Ctrl+Shift+&#96;</kbd>, or press <kbd>Shift</kbd> and click the termi
 
 ## Restore terminals on start
 
-Terminals run in the server, so a page reload keeps them. A server restart ends them, and the server resumes them on its next start. To turn this off, set `"restore": false` in `CCK_TERMINAL`. Inside Claude Code Hub, set it in the `terminal` block of `~/.claude-hub/config.json`:
+Terminals run in the server, so a page reload keeps them. A server restart ends them, except for terminals in a [terminal backend](#terminal-backend), and the server resumes them on its next start. To turn this off, set `"restore": false` in `CCK_TERMINAL`. Inside Claude Code Hub, set it in the `terminal` block of `~/.claude-hub/config.json`:
 
 ```json
 "terminal": { "restore": false }
@@ -165,6 +165,10 @@ Terminals run in the server, so a page reload keeps them. A server restart ends 
 The server keeps the list of open terminals in `<config-dir>/.cck/terminals.json`. As soon as it listens, it runs `claude --resume` for each one, two seconds apart, without waiting for a page to open. A session shows as running, and a click attaches to it. The server skips a session that runs in another terminal or has no transcript. A terminal you end leaves the list. A terminal whose Claude Code exited, so only the shell runs, also leaves it; when you resume that session again in the same terminal, it comes back. Shell terminals are not restored, nor is a resume picker until you pick a session in it. A resumed session waits at its prompt and does not continue a turn that the restart cut off.
 
 Each server writes the whole list, so two servers on one config dir overwrite each other's terminals. Give a second server its own file with `CCK_TERMINALS_FILE=<path>`.
+
+### Terminal backend
+
+Inside Claude Code Hub, the **Terminal backend** setting can run terminals in a Rex server, so they go on while the hub restarts. It is experimental. See [Keep agents running through a hub restart](https://nikiforovall.blog/claude-code-hub/guides/terminal/#keep-agents-running-through-a-hub-restart).
 
 ## Choose the shell
 

@@ -12446,6 +12446,7 @@ function setupEventSource() {
       if (data.type === 'terminals-update' && Array.isArray(data.ids)) {
         setRunningTerminals(data.ids, data.awaitingTrust, data.programStatus);
         hintSilentStatus(data.statusSilent);
+        showBackendNotice(data.backendNotice);
         refetchUnknownProjects(data.ids);
       }
 
@@ -13969,6 +13970,7 @@ const sentTerminalOptions = {};
 const TERMINAL_OPTION_BODY = {
   terminalHost: (v) => ({ conptyDll: v === 'bundled' }),
   terminalShell: (v) => ({ shell: v }),
+  terminalBackend: (v) => ({ backend: v === 'builtin' ? null : v }),
 };
 
 function applyHubSettings(s) {
@@ -13976,7 +13978,11 @@ function applyHubSettings(s) {
   sessionsList.classList.toggle('zen-centered', s.zenCentered === true);
   if (s.zenPattern) sessionsList.dataset.zenPattern = s.zenPattern;
   else delete sessionsList.dataset.zenPattern;
-  terminalOptions = { terminalHost: s.terminalHost, terminalShell: s.terminalShell };
+  terminalOptions = {
+    terminalHost: s.terminalHost,
+    terminalShell: s.terminalShell,
+    terminalBackend: s.terminalBackend,
+  };
   syncTerminalOptions();
   const showCardStatus = s.cardStatus !== false;
   const softLimit = s.contextSoftLimit === 'off' ? 0 : Number(s.contextSoftLimit) || DEFAULT_CONTEXT_SOFT_LIMIT;
@@ -24229,6 +24235,7 @@ async function loadTerminals() {
   schedulePublish();
   markOpenSessionRead();
   hintSilentStatus(list.filter((t) => t.statusSilent).map((t) => t.id));
+  showBackendNotice(data.backendNotice);
   rememberTerminalIds(list);
   syncShowCard();
   syncTerminalTab();
@@ -24290,6 +24297,14 @@ function hintSilentStatus(ids) {
     { label: "Don't show again", onClick: () => store.setItem(SILENT_STATUS_HINT_KEY, 'off') },
     'Set Terminal host (Windows) to Bundled in the Kanban settings, then start a new terminal.',
   );
+}
+
+let shownBackendNotice = null;
+function showBackendNotice(notice) {
+  const text = notice || null;
+  if (text === shownBackendNotice) return;
+  shownBackendNotice = text;
+  if (text) showToast('Started in the built-in terminal instead', 'info', null, text);
 }
 
 function showSessionTerminal(sessionId) {

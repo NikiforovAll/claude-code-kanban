@@ -120,6 +120,17 @@
         { "value": "zsh", "label": "zsh" }
       ],
       "default": "default"
+    },
+    {
+      "key": "terminalBackend",
+      "type": "choice",
+      "label": "Terminal backend (experimental)",
+      "help": "Rex: new terminals run in a Rex server, which Kanban starts. Agents go on in a hub restart; a hub stop ends them. Needs Rex, and koffi on Windows; else the built-in one runs and you see why.",
+      "options": [
+        { "value": "builtin", "label": "Built-in" },
+        { "value": "rex", "label": "Rex" }
+      ],
+      "default": "builtin"
     }
   ],
   "dirSettings": [
@@ -165,7 +176,7 @@
   },
   "provides": {
     "projects": { "path": "/api/projects" },
-    "terminal": { "liveWork": "/api/terminals" }
+    "terminal": { "liveWork": "/api/terminals", "end": "/api/terminals/end-all" }
   },
   "launcher": { "items": "/api/hub/launcher-items" },
   "loading": {

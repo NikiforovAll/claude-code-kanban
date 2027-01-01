@@ -1,0 +1,379 @@
+const { describe, it, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const { existsSync, readFileSync } = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { fakePty } = require('./helpers/fake-pty');
+const { scratchConfigDir } = require('./helpers/server');
+const { wait, until } = require('./helpers/wait');
+const { createKeeper } = require('../lib/terminal-backends');
+const { createTerminalService, readTerminalConfig } = require('../lib/terminal');
+
+const TOKEN = 'a'.repeat(64);
+const A = 'aaaaaaaa-0000-4000-8000-000000000001';
+const B = 'aaaaaaaa-0000-4000-8000-000000000002';
+const SHELL = process.platform === 'win32' ? 'cmd.exe' : 'sh';
+const PUBLIC = 'http://127.0.0.1:3541';
+const LIMITS = { attach: 80, prepare: 80, create: 80, end: 80, retry: 60, slow: 50, coolDown: 200 };
+
+const never = () => new Promise(() => {});
+
+// The server of a backend: its terminals outlive the service under test.
+function fakeBackend() {
+  const world = { terminals: new Map(), made: [], faults: {}, loads: 0, nextPid: 500 };
+  const procOf = (t) => {
+    const exits = [];
+    const proc = {
+      pid: t.pid, ref: { n: t.pid }, cols: 90, rows: 25, answersQueries: true,
+      onData: (fn) => { t.emit = fn; }, onExit: (fn) => exits.push(fn), write: (d) => t.written.push(d), resize() {}, pause() {}, resume() {},
+      setTheme: (theme) => { t.theme = theme; }, detach: () => { exits.length = 0; },
+      end: async () => {
+        if (world.faults.end) return world.faults.end();
+        t.finish({ exitCode: 0 });
+      },
+      kill: () => proc.end().catch(() => {}),
+    };
+    t.finish = (event) => {
+      world.terminals.delete(t.terminalId);
+      for (const fn of exits) fn(event);
+    };
+    return proc;
+  };
+  world.module = () => {
+    world.loads++;
+    return {
+      label: 'Fake',
+      create: (o) => ({
+        prepare: async () => { world.strip = o.strip; await world.faults.prepare?.(); },
+        create: async (launch) => {
+          await world.faults.create?.();
+          const t = { ...launch, pid: world.nextPid++, written: [] };
+          world.terminals.set(launch.terminalId, t);
+          world.made.push(t);
+          return procOf(t);
+        },
+        attach: async (wanted) => {
+          await world.faults.attach?.();
+          world.isKnown = o.isKnown;
+          return new Map([...wanted].filter(([id]) => world.terminals.has(id)).map(([id]) => [id, procOf(world.terminals.get(id))]));
+        },
+        close() {},
+      }),
+    };
+  };
+  return world;
+}
+
+describe('kept terminals', () => {
+  let file;
+  let world;
+  let store;
+  beforeEach(() => {
+    file = path.join(scratchConfigDir(), 'kept.json');
+    world = fakeBackend();
+    store = { data: null };
+  });
+
+  function board({ backend = 'fake', live = [], config = {} } = {}) {
+    const pty = fakePty();
+    const disk = store;
+    const t = createTerminalService({
+      config: { enabled: true, restore: true, shell: SHELL, maxSessions: 30, scrollback: 100, backend, keptFile: file, publicUrl: PUBLIC, ...config },
+      net: { EXPOSED: false }, pty, token: TOKEN, load: () => disk.data, save: (data) => { disk.data = data; },
+      restoreGapMs: 10, saveDelayMs: 5, exitPollMs: 10, claudeDir: os.tmpdir(), which: (n) => n, isLiveElsewhere: () => false,
+      resolveCwd: (id) => (store.data?.sessions.includes(id) || live.some((l) => l.sessionId === id) ? os.tmpdir() : null), isAllowedFolder: () => true, liveSessions: () => live, isPidAlive: () => true, serverUrl: () => 'http://127.0.0.1:50000', log() {},
+      createKeeper: (o) => createKeeper({ ...o, backends: { fake: world.module }, limits: LIMITS }),
+    });
+    return { t, pty, live };
+  }
+  const records = () => (existsSync(file) ? Object.values(JSON.parse(readFileSync(file, 'utf8')).terminals) : []);
+  const ids = (b) => b.t.list().map((s) => s.id);
+  const claude = (id, pid) => ({ sessionId: id, pid, startedAt: Date.now() });
+
+  it('runs a new terminal in the backend, with the same shell and args and the public address', async () => {
+    const b = board();
+    assert.equal((await b.t.startNew({ id: A, cwd: os.tmpdir() })).id, A);
+    const plain = board({ backend: null });
+    store.data = null;
+    await plain.t.startNew({ id: A, cwd: os.tmpdir() });
+    const [kept] = world.made;
+    const [own] = plain.pty.spawned;
+    assert.equal(b.pty.spawned.length, 0);
+    assert.deepEqual([kept.file, kept.args], [own.file, own.args]);
+    assert.equal(kept.env.CCK_URL, PUBLIC);
+    assert.equal(own.env.CCK_URL, 'http://127.0.0.1:50000');
+    assert.equal(b.t.list()[0].survivesRestart, true);
+    assert.equal(plain.t.list()[0].survivesRestart, false);
+    assert.deepEqual(records().map((r) => r.id), [A]);
+  });
+
+  it('keeps the config dir of a board out of the backend server', async () => {
+    const b = board();
+    await b.t.startNew({ id: A, cwd: os.tmpdir() });
+    assert.ok(world.strip.includes('CLAUDE_CONFIG_DIR'));
+  });
+
+  it('loads no backend while the setting is off', async () => {
+    const b = board({ backend: null });
+    await b.t.restore();
+    await b.t.startNew({ id: A, cwd: os.tmpdir() });
+    assert.equal(world.loads, 0);
+    assert.equal(existsSync(file), false);
+  });
+
+  it('takes back a running session after a restart, and starts nothing for it', async () => {
+    const live = [];
+    const first = board({ live });
+    await first.t.startNew({ id: A, cwd: os.tmpdir(), name: 'one' });
+    live.push(claude(A, 42));
+    await until(() => records()[0]?.claudePid === 42 && store.data?.sessions.length === 1);
+    const { terminalId } = first.t.list()[0];
+    first.t.shutdown();
+    assert.deepEqual(first.pty.treeKills, []);
+
+    const next = board({ live });
+    await next.t.restore();
+    await wait(50);
+    assert.deepEqual(ids(next), [A]);
+    assert.equal(next.t.list()[0].terminalId, terminalId);
+    assert.equal(next.t.list()[0].name, 'one');
+    assert.equal(next.pty.spawned.length + world.made.length, 1);
+  });
+
+  it('follows a /clear that happened while the board was down', async () => {
+    const live = [];
+    const first = board({ live });
+    await first.t.startNew({ id: A, cwd: os.tmpdir() });
+    live.push(claude(A, 42));
+    await until(() => records()[0]?.claudePid === 42);
+    first.t.shutdown();
+    live[0].sessionId = B;
+    const next = board({ live });
+    await next.t.restore();
+    await until(() => ids(next)[0] === B);
+    await until(() => records()[0].id === B && store.data.sessions.join() === B);
+    assert.equal(world.made.length, 1);
+  });
+
+  it('closes an empty shell and resumes its session once', async () => {
+    const live = [];
+    const first = board({ live });
+    await first.t.startNew({ id: A, cwd: os.tmpdir() });
+    live.push(claude(A, 42));
+    await until(() => records()[0]?.claudePid === 42 && store.data);
+    first.t.shutdown();
+    live.length = 0;
+    const next = board({ live });
+    await next.t.restore();
+    await until(() => world.made.length === 2 && world.terminals.size === 1);
+    await wait(50);
+    assert.deepEqual(ids(next), [A]);
+    assert.equal(next.t.list()[0].mode, 'resume');
+    assert.equal(world.made.length, 2);
+  });
+
+  it('resumes a session whose server stopped under it, and lets a plain shell go', async () => {
+    const live = [];
+    const b = board({ live });
+    await b.t.startNew({ id: A, cwd: os.tmpdir() });
+    live.push(claude(A, 42));
+    await until(() => records()[0]?.claudePid === 42);
+    live.length = 0;
+    world.made[0].finish({ exitCode: 0, gone: true });
+    await until(() => world.made.length === 2);
+    assert.deepEqual(ids(b), [A]);
+    await wait(50);
+    assert.equal(world.made.length, 2);
+  });
+
+  it('resumes sessions from the saved list when nothing is left of the kept ones', async () => {
+    const first = board();
+    await first.t.startNew({ id: A, cwd: os.tmpdir() });
+    await until(() => store.data);
+    first.t.shutdown();
+    world.terminals.clear();
+    const next = board({ backend: null });
+    await next.t.restore();
+    await until(() => next.pty.spawned.length === 1);
+    assert.deepEqual(ids(next), [A]);
+    assert.equal(existsSync(file), false);
+  });
+
+  it('shows and ends kept terminals after the setting is turned off', async () => {
+    const first = board();
+    await first.t.startNew({ id: A, cwd: os.tmpdir() });
+    first.t.shutdown();
+    const next = board({ backend: null });
+    await next.t.restore();
+    assert.deepEqual(ids(next), [A]);
+    await next.t.startNew({ id: B, cwd: os.tmpdir() });
+    assert.equal(next.pty.spawned.length, 1);
+    assert.equal(next.t.end(A, TOKEN), null);
+    await until(() => world.terminals.size === 0 && !existsSync(file));
+  });
+
+  it('ends every kept terminal before a stop, and leaves the saved list for the next start', async () => {
+    const b = board();
+    await b.t.startNew({ id: A, cwd: os.tmpdir() });
+    await b.t.startNew({ id: B, cwd: os.tmpdir() });
+    await b.t.endKept();
+    assert.deepEqual(records(), []);
+    assert.equal(world.terminals.size, 0);
+    assert.equal(existsSync(file), false);
+    await wait(20);
+    assert.deepEqual(store.data.sessions.sort(), [A, B]);
+  });
+
+  it('names the sessions that may still run when the backend does not answer a stop, and ends them later', async () => {
+    const b = board();
+    await b.t.startNew({ id: A, cwd: os.tmpdir() });
+    world.faults.end = never;
+    const t0 = Date.now();
+    await b.t.endKept();
+    assert.deepEqual(records().map((r) => r.id), [A]);
+    assert.ok(Date.now() - t0 < 500);
+    assert.equal(records()[0].ending, true);
+    b.t.shutdown();
+    world.faults.end = null;
+    const next = board();
+    await next.t.restore();
+    await until(() => world.made.length === 2 && world.terminals.size === 1);
+  });
+
+  it('does not count a terminal as surviving while its first prompt waits', async () => {
+    const b = board();
+    await b.t.startNew({ id: A, cwd: os.tmpdir(), prompt: 'hi' });
+    assert.equal(b.t.list()[0].survivesRestart, false);
+  });
+
+  it('starts one terminal for two starts of one id', async () => {
+    const b = board();
+    const r = await Promise.all([b.t.startNew({ id: A, cwd: os.tmpdir() }), b.t.startNew({ id: A, cwd: os.tmpdir() })]);
+    assert.equal(r.filter((x) => x.error).length, 1);
+    assert.equal(world.made.length, 1);
+  });
+
+  for (const [name, faults] of Object.entries({
+    'is not installed': { prepare: () => { throw new Error('not installed'); } },
+    'hangs while it starts': { prepare: never },
+    'refuses a terminal': { create: () => { throw new Error('refused'); } },
+    'hangs during a create': { create: never },
+  })) {
+    it(`falls back to node-pty with a notice when the backend ${name}`, async () => {
+      const b = board();
+      world.faults = faults;
+      const t0 = Date.now();
+      assert.equal((await b.t.startNew({ id: A, cwd: os.tmpdir() })).id, A);
+      assert.ok(Date.now() - t0 < 500);
+      assert.equal(b.pty.spawned.length, 1);
+      assert.match(b.t.backendNotice(), /^Fake is not used for new terminals: ./);
+      assert.equal(b.t.list()[0].survivesRestart, false);
+    });
+  }
+
+  it('falls back when the backend does not load, or the public address is not stable', async () => {
+    world.module = () => { throw new Error('deleted'); };
+    const b = board();
+    await b.t.startNew({ id: A, cwd: os.tmpdir() });
+    const c = board({ config: { publicUrl: null } });
+    await c.t.startNew({ id: A, cwd: os.tmpdir() });
+    assert.equal(b.pty.spawned.length + c.pty.spawned.length, 2);
+    assert.match(c.t.backendNotice(), /port/);
+  });
+
+  it('does not wait for a hung backend at the start, and takes the terminals back once it answers', async () => {
+    const first = board();
+    await first.t.startNew({ id: A, cwd: os.tmpdir() });
+    first.t.shutdown();
+    store.data = null;
+    world.faults.attach = never;
+    const next = board();
+    const t0 = Date.now();
+    await next.t.restore();
+    assert.ok(Date.now() - t0 < 500);
+    assert.deepEqual(ids(next), []);
+    assert.equal(records().length, 1);
+    world.faults.attach = () => { throw new Error('still down'); };
+    await next.t.restore();
+    world.faults.attach = null;
+    await until(() => ids(next)[0] === A);
+  });
+
+  it('keeps the record of a session that starts again while its last terminal still ends', async () => {
+    const keeper = createKeeper({
+      file, stableUrl: true, strip: [], which: () => null, log() {}, onNotice() {}, adopt: () => true, onGone() {},
+      backends: { fake: world.module }, limits: LIMITS,
+    });
+    keeper.setBackend('fake');
+    const launch = { terminalId: 't1', file: SHELL, args: [], cwd: os.tmpdir(), env: {}, cols: 80, rows: 24 };
+    const last = await keeper.open(launch, { id: A });
+    world.faults.end = () => wait(30).then(() => world.made[0].finish({ exitCode: 0 }));
+    last.kill();
+    const next = await keeper.open(launch, { id: A });
+    await wait(40);
+    assert.equal(keeper.isKept('t1', next), true);
+    assert.deepEqual(records().map((r) => [r.id, r.pid, !!r.ending]), [[A, next.pid, false]]);
+    keeper.close();
+  });
+
+  it('leaves a terminal alone that still opens when it looks for the others again', async () => {
+    const b = board();
+    world.faults.create = () => wait(40);
+    const started = b.t.startNew({ id: A, cwd: os.tmpdir() });
+    await until(() => records().length === 1);
+    await b.t.restore();
+    assert.equal(records().length, 1);
+    await started;
+    assert.equal(world.made.length, 1);
+    assert.equal(records()[0].id, A);
+  });
+
+  it('ends a terminal that still opens at a stop', async () => {
+    const b = board();
+    world.faults.create = () => wait(40);
+    const started = b.t.startNew({ id: A, cwd: os.tmpdir() });
+    await until(() => records().length === 1);
+    await b.t.endKept();
+    assert.equal((await started).status, 503);
+    assert.deepEqual([world.made.length, world.terminals.size, existsSync(file)], [1, 0, false]);
+  });
+
+  it('ends terminals that a stop right after the start has not taken back yet', async () => {
+    const first = board();
+    await first.t.startNew({ id: A, cwd: os.tmpdir() });
+    first.t.shutdown();
+    await board().t.endKept();
+    assert.deepEqual([world.terminals.size, existsSync(file)], [0, false]);
+  });
+
+  it('holds parallel starts to the limit', async () => {
+    const b = board({ config: { maxSessions: 1 } });
+    const r = await Promise.all([A, B].map((id) => b.t.startNew({ id, cwd: os.tmpdir() })));
+    assert.deepEqual(r.map((x) => x.status), [undefined, 429]);
+  });
+
+  it('survives a damaged records file', async () => {
+    require('node:fs').writeFileSync(file, '{"terminals": [null, 3');
+    const b = board();
+    await b.t.restore();
+    assert.equal((await b.t.startNew({ id: A, cwd: os.tmpdir() })).id, A);
+  });
+});
+
+describe('terminal backend config', () => {
+  const env = { HUB_KEPT_TERMINALS: 'C:/kept.json', HUB_APP_URL: PUBLIC, HUB_APP_SETTINGS: '{"terminalBackend":"x"}' };
+  it('reads the setting and the file from the hub', () => {
+    const c = readTerminalConfig({ argv: [], env });
+    assert.deepEqual([c.backend, c.keptFile, c.publicUrl], ['x', 'C:/kept.json', PUBLIC]);
+    assert.equal(readTerminalConfig({ argv: [], env: { ...env, HUB_APP_SETTINGS: '{"terminalBackend":"builtin"}' } }).backend, null);
+  });
+  it('takes the server of the hub before CCK_TERMINAL_SERVER', () => {
+    const server = (e) => readTerminalConfig({ argv: [], env: { ...env, ...e } }).backendServer;
+    assert.equal(server({}), null);
+    assert.equal(server({ CCK_TERMINAL_SERVER: 'b' }), 'b');
+    assert.equal(server({ CCK_TERMINAL: '{"server":"a"}', CCK_TERMINAL_SERVER: 'b' }), 'a');
+  });
+  it('is off with CCK_TERMINAL_BACKEND=off', () => {
+    assert.equal(readTerminalConfig({ argv: [], env: { ...env, CCK_TERMINAL_BACKEND: 'off' } }).keptFile, null);
+  });
+});

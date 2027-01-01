@@ -5,6 +5,7 @@ const { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } = require
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { fakePty } = require('./helpers/fake-pty');
 const { QUERY_REPLY } = require('../lib/program-status');
 const { createTerminalService, shellArgs, claudeCommand, readTerminalConfig, resolveShell, effectiveShell, claudeArgsFor, expandFolder, parseNewSpec, findPickProcess, ptyEnv } = require('../lib/terminal');
 
@@ -25,7 +26,7 @@ function startServer(extraArgs) {
   // under one (fs-event.c), which kills the server the first time it writes to .cck.
   const dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'cck-term-')));
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), ...extraArgs], {
-    env: { ...process.env, PORT: '0', CLAUDE_CONFIG_DIR: dir, CCK_ADDON_PORTS_FILE: path.join(dir, 'addon-ports.json'), CCK_TERMINAL_TOKEN: TOKEN, CLAUDE_HUB: '', HUB_APP_SETTINGS: '' },
+    env: { ...process.env, PORT: '0', CLAUDE_CONFIG_DIR: dir, CCK_ADDON_PORTS_FILE: path.join(dir, 'addon-ports.json'), CCK_TERMINAL_TOKEN: TOKEN, CLAUDE_HUB: '', HUB_APP_SETTINGS: '', HUB_APP_URL: '', HUB_KEPT_TERMINALS: '' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const port = new Promise((resolve, reject) => {
@@ -925,33 +926,6 @@ describe('terminal endpoint', { skip: !ptyAvailable }, () => {
     assert.equal(del.status, 204);
   });
 });
-
-function fakePty({ holdExit = false } = {}) {
-  const spawned = [];
-  const treeKills = [];
-  const boosts = [];
-  return {
-    spawned,
-    treeKills,
-    killTrees(pids) { treeKills.push(pids); },
-    boosts,
-    priority: {
-      raise(pid) { boosts.push(['raise', pid]); return os.constants.priority.PRIORITY_NORMAL; },
-      restore(pid, before) { boosts.push(['restore', pid, before]); },
-    },
-    spawn(file, args, opts) {
-      let onExit = () => {};
-      const p = {
-        pid: 100000 + spawned.length, file, args, opts, env: opts?.env, written: [], emit: () => {},
-        onData(cb) { p.emit = cb; }, onExit(cb) { onExit = cb; }, write(d) { p.written.push(d); }, resize() {}, pause() {}, resume() {},
-        exit() { onExit({ exitCode: 0 }); },
-        kill() { if (!holdExit) setImmediate(() => onExit({ exitCode: 0 })); },
-      };
-      spawned.push(p);
-      return p;
-    },
-  };
-}
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 

@@ -261,8 +261,35 @@
       doc.documentElement.style.setProperty('--bg', options?.theme?.background || '');
     }
 
+    // The server side answers the program's color queries then, from these colors.
+    function sendTheme() {
+      if (!state.answersQueries || !state.attached) return;
+      const { foreground, background, cursor } = state.term.options.theme;
+      send({ t: 'theme', theme: { foreground, background, cursor } });
+    }
+
+    // A second answer from here would reach the program as typed text.
+    function leaveQueries({ parser }) {
+      if (!state.answersQueries || state.leavesQueries) return;
+      state.leavesQueries = true;
+      const answered = () => state.answersQueries;
+      for (const id of [
+        { final: 'c' },
+        { prefix: '>', final: 'c' },
+        { final: 'n' },
+        { prefix: '?', final: 'n' },
+        { intermediates: '$', final: 'p' },
+        { prefix: '?', intermediates: '$', final: 'p' },
+      ]) {
+        parser.registerCsiHandler(id, answered);
+      }
+      parser.registerDcsHandler({ intermediates: '$', final: 'q' }, answered);
+      for (const code of [4, 12]) parser.registerOscHandler(code, (data) => answered() && data.endsWith('?'));
+    }
+
     function applyTheme(options) {
       Object.assign(state.term.options, options);
+      sendTheme();
       setBg(options);
       repaint();
     }
@@ -414,6 +441,7 @@
       ]) {
         term.parser.registerOscHandler(code, (data) => {
           if (data !== '?') return false;
+          if (state.answersQueries) return true;
           const rgb = oscColor(term.options.theme[key]);
           if (rgb) send({ t: 'in', d: `\x1b]${code};${rgb}\x1b\\` });
           return true;
@@ -532,9 +560,12 @@
         if (msg.t === 'ready') {
           state.attached = true;
           state.holdRedraw = !!msg.holdRedraw;
+          state.answersQueries = !!msg.answersQueries;
+          leaveQueries(term);
           // A retry keeps the last screen until the replay arrives.
           if (!reset) clearScreen();
           send({ t: 'resize', cols: term.cols, rows: term.rows });
+          sendTheme();
         } else if (msg.t === 'exit') state.attached = false;
         up('ws', { socketId, msg, ...(msg.t === 'exit' && { tail: tailOf(term.buffer.active, 6) }) });
       };

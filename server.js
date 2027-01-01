@@ -232,7 +232,7 @@ function writeServerInfo(port) {
 // One file per port: two boards on one config dir each keep a token, so the CLI can
 // reach the board CCK_URL names even when the other one owns server.json.
 // The sweep also drops terminal-token.json, the single file that older versions wrote.
-let terminalTokenFile = null;
+const terminalTokenFiles = new Set();
 function writeTerminalToken(port) {
   if (terminal.unavailableReason()) return;
   let stale = [path.join(CCK_DIR, 'terminal-token.json')];
@@ -241,8 +241,9 @@ function writeTerminalToken(port) {
     const pid = ownerPid(file);
     if (pid !== null && !isPidAlive(pid)) try { unlinkSync(file); } catch (_) { /* already gone */ }
   }
-  terminalTokenFile = path.join(TERMINAL_TOKENS_DIR, `${port}.json`);
-  writeJsonAtomicOrLog(terminalTokenFile,{ pid: process.pid, token: terminal.token }, 0o600);
+  const file = path.join(TERMINAL_TOKENS_DIR, `${port}.json`);
+  terminalTokenFiles.add(file);
+  writeJsonAtomicOrLog(file, { pid: process.pid, token: terminal.token }, 0o600);
 }
 
 function ownerPid(file) {
@@ -255,8 +256,8 @@ function ownerPid(file) {
 // the way out. Only when the file is still ours: a newer server on the same config
 // dir has already claimed it. The terminal token file goes the same way.
 function removeServerInfo() {
-  for (const file of [SERVER_INFO_FILE, terminalTokenFile]) {
-    if (file && ownerPid(file) === process.pid) try { unlinkSync(file); } catch (_) { /* already gone */ }
+  for (const file of [SERVER_INFO_FILE, ...terminalTokenFiles]) {
+    if (ownerPid(file) === process.pid) try { unlinkSync(file); } catch (_) { /* already gone */ }
   }
 }
 
@@ -271,6 +272,9 @@ function reclaimServerInfo(port) {
 process.on('exit', removeServerInfo);
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(sig, () => {
+    // Ctrl+C in the hub's terminal reaches this process too. The hub first asks it to end the kept terminals,
+    // then stops it with SIGTERM.
+    if (sig !== 'SIGTERM' && terminalConfig.keptFile && existsSync(terminalConfig.keptFile)) return;
     removeServerInfo();
     process.exit(0);
   });
@@ -3371,8 +3375,9 @@ function saveTerminals() {
   terminalsFile.save({ ...savedTerminals, showSessions });
 }
 
+const terminalConfig = readTerminalConfig({ getArgValue });
 const terminal = createTerminalClient({
-  config: readTerminalConfig({ getArgValue }),
+  config: terminalConfig,
   net,
   claudeDir: CLAUDE_DIR,
   isDefaultDir: isDefaultClaudeDir(CLAUDE_DIR),
@@ -3388,7 +3393,7 @@ const terminal = createTerminalClient({
   resolveCwd: resolveSessionFolder,
   shellRun: (id) => panes.shellPane(id)?.run || null,
   isAllowedFolder,
-  onChange: () => broadcast({ type: 'terminals-update', ids: terminal.ids(), awaitingTrust: terminal.awaitingTrust(), programStatus: terminal.programStatus(), statusSilent: terminal.statusSilent() }),
+  onChange: () => broadcast({ type: 'terminals-update', ids: terminal.ids(), awaitingTrust: terminal.awaitingTrust(), programStatus: terminal.programStatus(), statusSilent: terminal.statusSilent(), backendNotice: terminal.backendNotice() }),
   onExit: (id) => {
     if (dispatched.get(id)) broadcast({ type: 'dispatch-update' });
   },
@@ -3440,13 +3445,18 @@ app.post('/api/terminal/folder', (req, res) => {
   res.json({ path: dir });
 });
 
-// A change to the hub's terminalHost or terminalShell setting reaches only the board page, which relays it here.
+// A change to the hub's terminalHost, terminalShell or terminalBackend setting reaches only the board page, which relays it here.
 app.post('/api/terminal/options', async (req, res) => {
   if (!terminal.authorized(req.get('x-terminal-token'))) return res.status(401).json({ error: 'invalid terminal token' });
-  const { conptyDll, shell } = req.body || {};
+  const { conptyDll, shell, backend } = req.body || {};
+  if (backend != null && typeof backend !== 'string') return res.status(400).json({ error: 'backend must be a string or null' });
   if (conptyDll !== undefined && typeof conptyDll !== 'boolean') return res.status(400).json({ error: 'conptyDll must be a boolean' });
   if (shell !== undefined) {
     const refused = await terminal.setShell(shell).catch((e) => ({ status: 503, error: e.message }));
+    if (refused) return res.status(refused.status).json({ error: refused.error });
+  }
+  if (backend !== undefined) {
+    const refused = await terminal.setBackend(backend).catch((e) => ({ status: 503, error: e.message }));
     if (refused) return res.status(refused.status).json({ error: refused.error });
   }
   if (conptyDll !== undefined) terminal.setConptyDll(conptyDll);
@@ -3563,6 +3573,7 @@ app.get('/api/terminals', terminalRoute(async (req, res) => {
   // The session whose cards a terminal shows; asked for, because it can read the disk.
   if (req.query.show) sessions = sessions.map((t) => ({ ...t, showSession: show.sessionOf(t.terminalId) }));
   res.json({
+    backendNotice: terminal.backendNotice(),
     sessions: sessions.map((t) => {
       if (t.id === kanbot.ptyId) return { ...t, kanbot: true };
       if (t.mode === 'shell' && panes.shellPane(t.id)) return { ...t, pane: true };
@@ -3570,6 +3581,13 @@ app.get('/api/terminals', terminalRoute(async (req, res) => {
       return marker ? { ...t, dispatched: { parent: marker.parent || null } } : t;
     }),
   });
+}));
+
+// The hub calls it before it stops this board: a kill does not reach a terminal kept outside of it.
+app.post('/api/terminals/end-all', terminalRoute(async (req, res) => {
+  if (!terminal.authorized(req.get('x-terminal-token'))) return res.status(401).json({ error: 'invalid terminal token' });
+  await terminal.endKept();
+  res.status(204).end();
 }));
 
 const terminalProcStats = createProcStats();
@@ -5750,6 +5768,8 @@ async function prewarmCaches() {
     // mod cannot assume it -- publish the live one where it can read it.
     writeServerInfo(actualPort);
     writeTerminalToken(actualPort);
+    // A kept terminal's CCK_URL is the board's address at the hub, which the next board has too.
+    if (terminalConfig.publicUrl) writeTerminalToken(new URL(terminalConfig.publicUrl).port);
     console.log(`Claude Task Kanban running at http://localhost:${actualPort}`);
     setInterval(() => reclaimServerInfo(actualPort), 30000).unref();
     migrateLegacyApprovalsConfig();

@@ -36,6 +36,8 @@ When the dir is not `~/.claude`, the installer runs the `claude` CLI with `CLAUD
 | `CCK_TERMINAL` | | JSON config for the embedded terminal. See [Terminal config](#terminal-config). |
 | `CCK_TERMINAL_SHELL` | `--terminal-shell <value>` | Shell for the embedded terminal. |
 | `CCK_TERMINALS_FILE` | | File that keeps the terminals to resume, in place of `<config-dir>/.cck/terminals.json`. Every server on a config dir rewrites that file, so a second server, such as a test board, sets this to its own path. The server does not clean it up. |
+| `CCK_TERMINAL_SERVER` | | Under the hub only: the server of the terminal backend (experimental), as the hub's `--terminal-server`. A pipe or socket address, or a full folder path for a server of its own. Kanban then never uses your normal server. |
+| `CCK_TERMINAL_BACKEND` | | `off` turns the terminal backend off, also when the setting is on. For a board that does not start. |
 | `CCK_ADDON_PORTS_FILE` | | File that keeps the ports of the add-ons and their servers, in place of `~/.claude-code-kanban/addon-ports.json`. All boards of the user share that file, so a test board sets its own path. When only `CCK_TERMINALS_FILE` is set, the file is `addon-ports.json` in the same folder. |
 | `CCK_TERMINAL_TOKEN` | | Fixed token for the terminal WebSocket. When unset, the server makes a random token on each start. |
 | `CCK_PRIORITY_BOOST` | | Windows only. With the terminal on, the server, each terminal's console host, and the process you type into in an attached terminal run at above-normal priority, so typing stays responsive while other work loads the CPU. Tools those processes start still run at normal priority. Set `0` to turn it off. The hub reads it too. |
@@ -236,7 +238,7 @@ The server, the plugin and the installer keep their state in `<config-dir>/.cck/
 | `terminals.json` | Server | Terminals to resume on the next start. See [Restore terminals on start](/claude-code-kanban/guides/embedded-terminal/#restore-terminals-on-start). |
 | `session-cache.json` | Server | Session list cache, so the first list after a restart is fast. Safe to delete. |
 | `server.json` | Server | `{port, pid}` of the running server. The CLI and the plugin use it to find the port. |
-| `terminal-tokens/<port>.json` | Server | Terminal token of the board on `<port>` (file mode 600), used by `dispatch start`. Written only when the terminal is available. One file per board, so two boards on one config dir each keep their own. |
+| `terminal-tokens/<port>.json` | Server | Terminal token of the board on `<port>` (file mode 600), used by `dispatch start`. Written only when the terminal is available. One file per board, so two boards on one config dir each keep their own. With a terminal backend, a second file has the board's port at the hub. |
 | `kanbot/` | Server, Kanbot | Kanbot's working folder: its prompt file, written at each start, and its memory in `.claude/agent-memory/` |
 | `config.json` | You, Server | Optional [UI approvals config](#ui-approvals-config), [board events config](#board-events-config), [Kanbot config](#kanbot-config), [top bar config](#top-bar-config), [terminal style config](#terminal-style-config) and [first tab config](#first-tab-config). The server writes only the `topBar`, `terminalTab` and `firstTab` blocks. |
 | `plugin/` | Installer | Copy of the Claude Code plugin |
