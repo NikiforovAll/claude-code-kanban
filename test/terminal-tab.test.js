@@ -40,7 +40,7 @@ describe('terminal style config', () => {
 });
 
 const CONSTS = ['pairOf', 'splitFills', 'partnerIn', 'paneTabIds', 'getPanePairs', 'getPaneGroups', 'withClosed', 'addonsOf', 'allAddons', 'addonsLoaded', 'paneViewKey', 'lastSeenTab', 'focusedTabOf', 'lastPaneId', 'terminalSelected', 'terminalCovers', 'isIdleTerminal', 'paneStripItems', 'isOpenItem', 'openStripItems', 'unsplitTab', 'inSplit', 'terminalHidesRow', 'selectedTabId', 'canSplit', 'bracketStep', 'terminalModeOn', 'TAB_HISTORY_CAP'];
-const FNS = ['tabList', 'savedTabRow', 'openClosedTab', 'canCloseTab', 'takeTabOff', 'closeTab', 'setClosedNews', 'noteClosedNews', 'closedTabItems', 'tabRow', 'tabPanes', 'withRowChange', 'changeTabRow', 'holdTab', 'leaveGoneTab', 'applyPaneLayout', 'applyAddons', 'addonItems', 'fillAddonUrl', 'closeFocusedPane', 'closePane', 'focusedPaneId', 'activePane', 'paneById', 'paneLayout', 'setGroupClosed', 'openGroupOf', 'openGrownGroups', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'noteTab', 'leaveTerminalSplit', 'showTerminalSplit', 'setTerminalTab', 'noteRunningTerminals', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'selectBeside', 'leaveTab', 'handlePaneShowEvent', 'handleTerminalShowEvent', 'offerTab', 'revealPane', 'togglePaneGroup', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'terminalKey', 'contentTarget', 'focusContent', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'paneDropAction', 'wantsTerminal', 'wantsTerminalFor', 'setTerminalMode'];
+const FNS = ['setFirstTab', 'tabList', 'savedTabRow', 'openClosedTab', 'canCloseTab', 'takeTabOff', 'closeTab', 'setClosedNews', 'noteClosedNews', 'closedTabItems', 'tabRow', 'tabPanes', 'withRowChange', 'changeTabRow', 'holdTab', 'leaveGoneTab', 'applyPaneLayout', 'applyAddons', 'addonItems', 'fillAddonUrl', 'closeFocusedPane', 'closePane', 'focusedPaneId', 'activePane', 'paneById', 'paneLayout', 'setGroupClosed', 'openGroupOf', 'openGrownGroups', 'paneStripStops', 'getActivePaneId', 'activeTabId', 'setActiveTab', 'noteTab', 'leaveTerminalSplit', 'showTerminalSplit', 'setTerminalTab', 'noteRunningTerminals', 'setActivePaneId', 'getPaneSplit', 'shownPaneSplit', 'freePaneTabs', 'neighborPair', 'togglePaneSplit', 'unpairPanes', 'focusPaneSide', 'dropPaneOnSide', 'selectBeside', 'leaveTab', 'handlePaneShowEvent', 'handleTerminalShowEvent', 'offerTab', 'revealPane', 'togglePaneGroup', 'selectTab', 'selectStripItem', 'selectTerminal', 'hideTerminal', 'toggleTerminal', 'terminalKey', 'contentTarget', 'focusContent', 'tabBeforeTerminal', 'cyclePaneStrip', 'selectPaneByNumber', 'paneStop', 'paneNumberOf', 'hubModDown', 'terminalShortcut', 'paneDropAction', 'wantsTerminal', 'wantsTerminalFor', 'setTerminalMode'];
 
 // A page with one session, 's', and a stand-in for the server, which keeps the row in `served`. `mode` is whether the
 // terminal is on screen, and `f: 'r'` in a split says that its right side was selected last.
@@ -57,7 +57,7 @@ function board({ tab = true, panes = ['p1', 'p2'], order = [], running = true, a
   const ctx = {
     log, served, area, viewMode: 'session', currentSessionId: 's',
     paneActive: active ? { s: active } : {}, tabHistory: seen.length ? { s: seen } : {}, closedGroups: closed.length ? { s: closed } : {},
-    terminalShown: mode ? { s: true } : {}, rowChanges: new Map(), rowSends: new Map(),
+    terminalShown: mode ? { s: true } : {}, rowChanges: new Map(), rowSends: new Map(), firstTab: null,
     store: area, tabStore: area, readStoredList: () => [], termState: {}, paneStopCount: 9,
     runningTerminals: new Set(running ? ['s'] : []),
     hub: { forwards: () => forwards },
@@ -75,7 +75,7 @@ function board({ tab = true, panes = ['p1', 'p2'], order = [], running = true, a
       if (ctx.refuse) return ctx.refuse;
       const ids = served.panes.map((p) => p.id);
       if (method === 'DELETE') served.panes = served.panes.filter((p) => !_path.endsWith(p.id));
-      else served.row = changeRow(served.row, { ids: defaultTabs([...ctx.addonIds(), ...ids]), hidden: ctx.hasTerminalTab() ? [] : ['terminal'] }, plain(body));
+      else served.row = changeRow(served.row, { ids: defaultTabs([...ctx.addonIds(), ...ids], ctx.servedFirst), hidden: ctx.hasTerminalTab() ? [] : ['terminal'] }, plain(body));
       served.rev++;
       return { layout: structuredClone(served) };
     },
@@ -333,6 +333,17 @@ describe('the place of the Board and Terminal tabs', () => {
     assert.deepEqual(await move(b, 'a1', 'terminal', false), ['a1', 'terminal', 'board', 'a2', 'p1', 'p2']);
     assert.deepEqual(await move(b, 'p2', 'a2', false), ['a1', 'terminal', 'board', 'p2', 'a2', 'p1']);
     assert.deepEqual(b.log, ['move']);
+  });
+
+  it('starts from the First tab setting, which changes no selection', async () => {
+    const b = board({ mode: true });
+    const was = b.now();
+    b.servedFirst = 'board';
+    b.setFirstTab('board');
+    assert.deepEqual([b.items(), b.now()], [['board', 'terminal', 'p1', 'p2'], was]);
+    assert.deepEqual(await move(b, 'p2', 'terminal', false), ['board', 'p2', 'terminal', 'p1']);
+    b.setFirstTab('terminal');
+    assert.deepEqual(b.items(), ['board', 'p2', 'terminal', 'p1']);
   });
 
   it('goes back when the server refuses the move, and says so', async () => {

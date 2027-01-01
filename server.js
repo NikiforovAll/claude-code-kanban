@@ -78,6 +78,7 @@ const { stampedJsonFile } = require('./lib/stamped-json-file');
 const { topBarHidden, saveTopBar } = require('./lib/top-bar');
 const { createPageZoomStore } = require('./lib/page-zoom');
 const { terminalTabEnabled, saveTerminalTab } = require('./lib/terminal-tab');
+const { firstTabOf, saveFirstTab } = require('./lib/first-tab');
 const { ownerLinks, moveRecipients } = require('./lib/owner-routing');
 const { parseReviewSource, parseActionBody, formatActionMarkdown } = require('./lib/preview-action');
 const { createDispatchedStore, scanTranscripts, pruneSessionDirs, pruneContextStatus, pruneTaskMaps, retentionMs } = require('./lib/retention');
@@ -3273,6 +3274,7 @@ app.get('/api/config', (_req, res) => {
     kanbot: kanbotEnabled(),
     topBar: { hidden: topBarHidden(cfg) },
     terminalTab: { enabled: terminalTabEnabled(cfg) },
+    firstTab: firstTabOf(cfg),
     pageZoom: pageZoom.all(),
   });
 });
@@ -3305,6 +3307,18 @@ app.post('/api/config/terminal-tab', (req, res) => {
   const saved = saveTerminalTab(openCckConfig(), value === 'tab');
   broadcast({ type: 'terminal-tab:changed', ...saved });
   res.json(saved);
+});
+
+app.get('/api/config/first-tab', (_req, res) => {
+  res.json({ value: firstTabOf(openCckConfig().load()) });
+});
+
+app.post('/api/config/first-tab', (req, res) => {
+  const value = req.body?.value;
+  if (value !== 'terminal' && value !== 'board') return res.status(400).json({ error: 'value must be terminal or board' });
+  saveFirstTab(openCckConfig(), value);
+  broadcast({ type: 'first-tab:changed', firstTab: value });
+  res.json({ value });
 });
 
 // #endregion
@@ -4666,14 +4680,16 @@ const sessionAddons = (sessionId) => {
 const addonTabs = (sessionId) => sessionAddons(sessionId).filter((a) => a.place === 'pane');
 const sessionTabs = (sessionId) => [...panes.get(sessionId).panes, ...addonTabs(sessionId)];
 
-const hasTerminalTab = () => !terminal.unavailableReason() && terminalTabEnabled(openCckConfig().load());
+const hasTerminalTab = (cfg = openCckConfig().load()) => !terminal.unavailableReason() && terminalTabEnabled(cfg);
 // An add-on on the rail is hidden too, so it keeps its place in the row for when it is a tab again.
 function otherTabs(sessionId) {
+  const cfg = openCckConfig().load();
   const all = sessionAddons(sessionId);
   const onRail = all.filter((a) => a.place !== 'pane').map((a) => a.id);
   return {
     addonIds: all.map((a) => a.id),
-    hidden: hasTerminalTab() ? onRail : ['terminal', ...onRail],
+    firstTab: firstTabOf(cfg),
+    hidden: hasTerminalTab(cfg) ? onRail : ['terminal', ...onRail],
     idle: !terminal.isRunning(sessionId),
   };
 }
@@ -5358,7 +5374,7 @@ app.get('/api/events', (req, res) => {
   });
 
   // Send initial ping
-  res.write('data: {"type":"connected"}\n\n');
+  res.write(`data: ${JSON.stringify({ type: 'connected', firstTab: firstTabOf(openCckConfig().load()) })}\n\n`);
 });
 
 // Broadcast update to all SSE clients

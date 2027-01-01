@@ -103,7 +103,7 @@ All under `<config-dir>/.cck/`:
 
 | Path | Writer | Purpose |
 |---|---|---|
-| `config.json` | you | cck settings; the `approvals` section holds the opt-out and tuning, `boardEvents` the doorbell's off switch, and `topBar` and `terminalTab` the board header's and the terminal style's state, the two sections cck writes |
+| `config.json` | you | cck settings; the `approvals` section holds the opt-out and tuning, `boardEvents` the doorbell's off switch, and `topBar`, `terminalTab` and `firstTab` the board header's state, the terminal style and the first tab, the three sections cck writes |
 | `agent-activity/<sid>/_waiting.json` | mod | the pending ask (kind, id, tool, input, the settings rule that asked); `{"status":"cleared"}` once it is over |
 | `agent-activity/<sid>/_decision-<id>.json` | board server | your answer; read by the mod |
 

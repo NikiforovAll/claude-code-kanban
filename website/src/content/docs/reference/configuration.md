@@ -163,6 +163,24 @@ The **Toggle terminal style (Quake / tab)** command changes the [terminal style]
 
 The command keeps the other blocks of the file, as **Toggle top bar** does.
 
+## First tab config
+
+The **First tab** setting in Claude Code Hub sets [the tab that comes first](/claude-code-kanban/guides/panes/#terminal-tab) in each session. It is saved in a `firstTab` block of the same file:
+
+```json
+{
+  "firstTab": {
+    "board": true
+  }
+}
+```
+
+| Field | Default | What it does |
+|---|---|---|
+| `board` | `false` | Only an explicit `true` puts the board first. Any other value puts the terminal first. |
+
+A session where you moved a tab keeps its own order.
+
 ## Network and security
 
 The server binds to `127.0.0.1` and also listens on `::1` on the same port. It has no authentication. Anyone who can reach the port can read your sessions.
@@ -220,7 +238,7 @@ The server, the plugin and the installer keep their state in `<config-dir>/.cck/
 | `server.json` | Server | `{port, pid}` of the running server. The CLI and the plugin use it to find the port. |
 | `terminal-tokens/<port>.json` | Server | Terminal token of the board on `<port>` (file mode 600), used by `dispatch start`. Written only when the terminal is available. One file per board, so two boards on one config dir each keep their own. |
 | `kanbot/` | Server, Kanbot | Kanbot's working folder: its prompt file, written at each start, and its memory in `.claude/agent-memory/` |
-| `config.json` | You, Server | Optional [UI approvals config](#ui-approvals-config), [board events config](#board-events-config), [Kanbot config](#kanbot-config), [top bar config](#top-bar-config) and [terminal style config](#terminal-style-config). The server writes only the `topBar` and `terminalTab` blocks. |
+| `config.json` | You, Server | Optional [UI approvals config](#ui-approvals-config), [board events config](#board-events-config), [Kanbot config](#kanbot-config), [top bar config](#top-bar-config), [terminal style config](#terminal-style-config) and [first tab config](#first-tab-config). The server writes only the `topBar`, `terminalTab` and `firstTab` blocks. |
 | `plugin/` | Installer | Copy of the Claude Code plugin |
 
 The server removes `server.json` and its `terminal-tokens/<port>.json` when it exits, if they still belong to it. At start it also removes token files left by servers that are no longer running.

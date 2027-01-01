@@ -18,7 +18,8 @@ const joinsNoGroup = (id) => isFixedTab(id) || isAddonId(id);
 // A pane is removed instead, and the terminal has no close button.
 const comesBack = (id) => id === 'board' || isAddonId(id);
 
-const defaultTabs = (ids) => ['terminal', 'board', ...ids];
+// `first` is the First tab setting. Any other value than 'board' gives the terminal.
+const defaultTabs = (ids, first) => [...(first === 'board' ? ['board', 'terminal'] : ['terminal', 'board']), ...ids];
 
 const splitSideOf = (split, id) => (split.l === id ? 'l' : split.r === id ? 'r' : null);
 const otherSide = (side) => (side === 'l' ? 'r' : 'l');

@@ -26,7 +26,7 @@ The Scratchpads app runs one scratch browser viewer per pad, and the pane frames
 
 ## Work with tabs
 
-- Press <kbd>[</kbd> or <kbd>]</kbd> to go to the previous or next tab, or <kbd>Ctrl+Alt+1</kbd> to <kbd>Ctrl+Alt+9</kbd> to go to tab 1 to 9. The board is tab 1, and a [tab group](#tab-groups) counts as one tab. The number keys also work from the terminal. A number without a tab is left to the terminal.
+- Press <kbd>[</kbd> or <kbd>]</kbd> to go to the previous or next tab, or <kbd>Ctrl+Alt+1</kbd> to <kbd>Ctrl+Alt+9</kbd> to go to tab 1 to 9. The numbers follow the order of the tabs, and a [tab group](#tab-groups) counts as one tab. The number keys also work from the terminal. A number without a tab is left to the terminal.
 - Drag a tab onto another tab to move it. A line on that tab shows the side it lands on. The server stores the order of all tabs for this session, so every browser shows it. Claude can move a tab too, with [`pane move`](/claude-code-kanban/reference/cli/#pane-move).
 - To close a pane, click × on its tab, middle-click the tab, or press <kbd>Alt+W</kbd>. The tab you used before it opens, and it can be the terminal.
 - The board and the tab of an add-on close in the same way, and wait as a dim icon at the right end of the tabs. See [Closed tabs](#closed-tabs).
@@ -78,7 +78,7 @@ To change the style, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, type `
 
 With the Tab style:
 
-- **Terminal** starts as the first tab, so <kbd>Ctrl+Alt+1</kbd> goes to the terminal, <kbd>Ctrl+Alt+2</kbd> to the board and the next numbers to the panes. Drag the tab to change its place in this session, and the numbers follow.
+- **Terminal** starts as the first tab, so <kbd>Ctrl+Alt+1</kbd> goes to the terminal, <kbd>Ctrl+Alt+2</kbd> to the board and the next numbers to the panes. Drag the tab to change its place in this session, and the numbers follow. To have the board first in every session of the config dir inside Claude Code Hub, open the hub settings, select **Kanban** and set **First tab** to **Board**. A session where you moved a tab keeps its own order.
 - You can show the terminal beside the board or a pane, see [Split view](#split-view).
 - <kbd>Ctrl+`</kbd> goes to the terminal, and from the terminal back to the tab you came from. From the sidebar or the top bar, with the terminal on screen, it moves only the focus. From the show card or an add-on in the dock, it goes to the terminal, and the tab stays. When that tab is beside the terminal, only the focus moves.
 - <kbd>[</kbd> and <kbd>]</kbd> stop at the terminal while it runs. In the terminal they type the character.

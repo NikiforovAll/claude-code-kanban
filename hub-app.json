@@ -142,6 +142,19 @@
       ],
       "path": "/api/config/terminal-tab",
       "after": "topBar"
+    },
+    {
+      "key": "firstTab",
+      "type": "choice",
+      "label": "First tab",
+      "help": "The tab that comes first in a session, for this config dir only. A session where you moved a tab keeps its own order.",
+      "options": [
+        { "value": "terminal", "label": "Terminal" },
+        { "value": "board", "label": "Board" }
+      ],
+      "default": "terminal",
+      "path": "/api/config/first-tab",
+      "after": "terminalTab"
     }
   ],
   "keys": { "keeps": ["ctrl+alt+[", "ctrl+alt+]", "ctrl+alt+1", "ctrl+alt+2", "ctrl+alt+3", "ctrl+alt+4", "ctrl+alt+5", "ctrl+alt+6", "ctrl+alt+7", "ctrl+alt+8", "ctrl+alt+9", "ctrl+alt+n", "ctrl+alt+r", "ctrl+alt+s", "ctrl+alt+shift+p", "ctrl+alt+shift+s", "ctrl+alt+t", "ctrl+alt+shift+t", "ctrl+shift+d", "ctrl+shift+k", "ctrl+shift+l", "ctrl+shift+m", "ctrl+shift+p", "ctrl+shift+z"] },

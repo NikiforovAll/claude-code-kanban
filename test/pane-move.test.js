@@ -58,6 +58,22 @@ describe('pane move', { concurrency: true }, () => {
     assert.deepEqual(await b.tabs(), ['p3', 'p1', 'board', 'p2', 'terminal']);
   });
 
+  it('starts from the First tab setting with no page open, until a tab moves', async (t) => {
+    const b = await startBoard(t);
+    const set = (value) => b.api('POST', '/api/config/first-tab', { value });
+    const hasTerminal = (await b.tabs()).includes('terminal');
+    const shown = (...ids) => ids.filter((id) => hasTerminal || id !== 'terminal');
+    assert.deepEqual(await b.tabs(), shown('terminal', 'board', 'p1', 'p2', 'p3'));
+    await set('board');
+    assert.deepEqual((await b.row()).tabs, shown('board', 'terminal', 'p1', 'p2', 'p3'));
+    await b.move('p3', '--after', 'board');
+    const moved = shown('board', 'p3', 'terminal', 'p1', 'p2');
+    assert.deepEqual(await b.tabs(), moved);
+    await set('terminal');
+    assert.deepEqual(await b.tabs(), moved);
+    assert.deepEqual((await b.api('GET', `/api/panes/${S1}`)).row.order, ['board', 'p3', 'terminal', 'p1', 'p2']);
+  });
+
   it('refuses the terminal where the board shows no Terminal tab, and keeps its place', async (t) => {
     const b = await startBoard(t);
     if (!(await b.tabs()).includes('terminal')) return t.skip('no terminal here');

@@ -12511,6 +12511,10 @@ function setupEventSource() {
         setTerminalTab(data.enabled);
       }
 
+      if (data.type === 'connected' || data.type === 'first-tab:changed') {
+        setFirstTab(data.firstTab);
+      }
+
       if (data.type === 'group:changed') {
         onGroupChanged(data);
       }
@@ -16904,9 +16908,21 @@ function tabList(sid) {
 const rowChanges = new Map();
 const rowSends = new Map();
 
+// The First tab setting of the config dir, null until the server has sent it.
+let firstTab = null;
+
+function setFirstTab(value) {
+  if (!value || value === firstTab) return;
+  firstTab = value;
+  syncTabs();
+}
+
 function savedTabRow(sid, list) {
   const tabs = {
-    ids: defaultTabs(list.map((p) => p.id)),
+    ids: defaultTabs(
+      list.map((p) => p.id),
+      firstTab,
+    ),
     hidden: hasTerminalTab() ? [] : ['terminal'],
     // Read only while the board is closed.
     get idle() {
@@ -25289,6 +25305,8 @@ getJson('/api/config')
     // Before the first session opens, so a hidden bar never shows on load.
     setTopBarHidden(!!appConfig.topBar?.hidden);
     setTerminalTab(!!appConfig.terminalTab?.enabled);
+    // An answer that is older than the server's event loses.
+    setFirstTab(firstTab ?? appConfig.firstTab);
     syncTerminalOptions();
     renderHomeKeys();
     if (appConfig.kanbot && footerState.version) renderSidebarFooter(footerState.rl);

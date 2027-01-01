@@ -19,6 +19,25 @@ describe('the tab row', () => {
     assert.deepEqual(strip(undefined, tabs(['p1'], ['a1'], ['terminal'])), ['board', 'a1', 'p1']);
   });
 
+  it('starts with the tab of the First tab setting, and an unknown value gives the terminal', () => {
+    const first = (value, saved, hidden = []) => strip(saved, { ids: defaultTabs(['a1', 'p1'], value), hidden });
+    assert.deepEqual(first('board'), ['board', 'terminal', 'a1', 'p1']);
+    assert.deepEqual(first('board', undefined, ['terminal']), ['board', 'a1', 'p1']);
+    for (const value of ['terminal', undefined, null, 'p1', 'Board']) assert.deepEqual(first(value), ['terminal', 'board', 'a1', 'p1']);
+    assert.deepEqual(first('board', row({ groups: [group('g', ['p1'])] })), ['board', 'terminal', 'a1', 'p1@g']);
+  });
+
+  it('keeps a saved order with either First tab setting, and a new add-on goes after the two', () => {
+    const saved = row({ order: ['terminal', 'p1', 'board', 'p2'] });
+    for (const value of ['terminal', 'board']) {
+      const t = { ids: defaultTabs(['a1', 'p1', 'p2'], value) };
+      assert.deepEqual(strip(saved, t), ['terminal', 'p1', 'board', 'a1', 'p2']);
+    }
+    const t = { ids: defaultTabs(['a1', 'p1'], 'board') };
+    assert.deepEqual(changeRow(undefined, t, { kind: 'split', l: 'a1', r: 'p1' }).order, []);
+    assert.deepEqual(changeRow(undefined, t, move('p1', 'terminal', false)).order, ['board', 'p1', 'terminal', 'a1']);
+  });
+
   it('leaves out tabs that are gone, and puts a new pane last and a new add-on after board and terminal', () => {
     const saved = row({ order: ['p1', 'board', 'a1', 'p9', 'terminal', 'p2'] });
     assert.deepEqual(strip(saved, tabs(['p1', 'p2', 'p3'], ['a1', 'a2'])), ['p1', 'board', 'a1', 'terminal', 'a2', 'p2', 'p3']);
