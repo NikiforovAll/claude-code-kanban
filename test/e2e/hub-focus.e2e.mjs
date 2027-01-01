@@ -4,7 +4,7 @@
 // The board alone has no hub SDK, so the test calls `onHubActive`, which the hub's message would call.
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
-import { is, openPage, settled, startBoard, terminalAttached } from './board.mjs';
+import { boardFrame, is, openPage, sessionReady, settled, startBoard, terminalAttached } from './board.mjs';
 
 let board;
 let sid;
@@ -33,13 +33,14 @@ afterEach(() => closePage?.());
 // The one document that gets the keys, and the element in it when it is the board.
 const focused = async () => {
   for (const frame of page.frames()) {
-    const at = await frame
+    const found = await frame
       .evaluate(() => {
         const el = document.activeElement;
-        return document.hasFocus() && el.tagName !== 'IFRAME' && (el === document.body ? 'body' : el.id || el.classList[0]);
+        if (!document.hasFocus() || el.tagName === 'IFRAME') return null;
+        return { at: el === document.body ? 'body' : el.id || el.classList[0], path: location.pathname };
       })
       .catch(() => null);
-    if (at) return frame === app ? at : new URL(frame.url()).pathname;
+    if (found) return frame === app ? found.at : found.path;
   }
   return null;
 };
@@ -195,5 +196,64 @@ describe('the focus after the hub shows the board again', () => {
     assert.equal(await focused(), '/other');
     await back();
     await has('/keys');
+  });
+});
+
+describe('the focus after a reload of the board', () => {
+  const reload = async () => {
+    await page.reload();
+    app = await boardFrame(board, page, sid);
+    await sessionReady(app, sid);
+    await settled(app);
+  };
+
+  it('goes to the open HTML tab', async () => {
+    const html = await board.addDocument(sid, 'page.html', '<!doctype html><title>Page</title><body style="height:4000px"><p>A page</p>');
+    await tab(html);
+    await clickPage('.pane-view.on > .pane-frame', 'p');
+    await has('srcdoc');
+    await reload();
+    await has('srcdoc');
+  });
+
+  it('goes to the open document', async () => {
+    await openDocument();
+    await has('pane-doc-body');
+    await reload();
+    await has('pane-doc-body');
+  });
+
+  it('goes to the open add-on', async () => {
+    await openAddon();
+    await has('/keys');
+    await reload();
+    await has('/keys');
+  });
+
+  it('goes to the open add-on when another app was on screen while the board loaded', async () => {
+    await openAddon();
+    await page.reload();
+    await page.evaluate(() => show('other'));
+    app = await boardFrame(board, page, sid);
+    await sessionReady(app, sid);
+    await settled(app);
+    assert.equal(await focused(), '/other');
+    await back();
+    await has('/keys');
+  });
+
+  it('stays in the sidebar', async () => {
+    await openAddon();
+    await app.locator('#search-input').click();
+    await app.evaluate(() => setFocusZone('sidebar'));
+    await reload();
+    assert.equal(await app.evaluate(() => focusZone), 'sidebar');
+    assert.notEqual(await focused(), '/keys');
+  });
+
+  it('goes to the terminal', async () => {
+    await openTerminal();
+    await reload();
+    await has('/terminal.html');
   });
 });

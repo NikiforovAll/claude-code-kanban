@@ -117,6 +117,7 @@ const HUB_PAGE = `<style>iframe { position: absolute; inset: 0; width: 100%; hei
 <script>
 const frames = [...document.querySelectorAll('iframe')];
 frames[0].src = new URLSearchParams(location.search).get('board') + location.hash;
+frames[0].focus();
 function show(id) {
   for (const f of frames) f.classList.toggle('hidden', f.id !== id);
   document.getElementById(id).focus();
@@ -219,6 +220,9 @@ export async function showTerminal(page) {
   await settled(page);
 }
 
+export const boardFrame = (board, page, sid) =>
+  waitFor(() => page.frames().find((f) => f.url().startsWith(`${board.url}/?session=${sid}`)), 'the board');
+
 // The board on a session, once its row, its add-ons and its terminal state are there. `app` is the board's frame when
 // the board is in the stand-in for the hub, else the page. `closePage` fails on a page error.
 // `listen` gets the page before it loads.
@@ -232,7 +236,7 @@ export async function openPage(board, sid, { width = 1300, height = 800, termina
   await listen?.(page);
   const url = `${board.url}/?session=${sid}`;
   await page.goto(`${board.hubUrl ? `${board.hubUrl}/?board=${encodeURIComponent(url)}` : url}#t=${board.token}`);
-  const app = board.hubUrl ? await waitFor(() => page.frames().find((f) => f.url().startsWith(url)), 'the board') : page;
+  const app = board.hubUrl ? await boardFrame(board, page, sid) : page;
   await sessionReady(app, sid, { terminal });
   await settled(app);
   const closePage = async () => {

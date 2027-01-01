@@ -17447,6 +17447,7 @@ function syncPanes() {
       ? 'Split with the last tab'
       : 'Split with the tab before it (|)';
   renderPaneTabs(sid);
+  if (paneFocusWait?.key === null && activePaneView()) focusActivePane();
 }
 
 // With the board in a split, the session log docks in the board's side instead of the window.
@@ -18155,11 +18156,22 @@ function focusActivePane() {
   }
   if (paneViews.contains(document.activeElement) || terminalPane.contains(document.activeElement)) dropFocus();
   if (!view || (view.firstElementChild && !view.querySelector(':scope > .pane-url-frame, :scope > .pane-wait'))) return;
+  waitForPaneFocus(view.dataset.key);
+}
+
+// With no `key`, the wait is for the view itself, which a reload mounts only after the session's tabs are there.
+function waitForPaneFocus(key) {
   const stop = new AbortController();
-  paneFocusWait = { key: view.dataset.key, active: document.activeElement, stop };
+  paneFocusWait = { key, active: document.activeElement, stop };
   for (const type of ['keydown', 'pointerdown', 'focusin']) {
     document.addEventListener(type, dropPaneFocusWait, { capture: true, signal: stop.signal });
   }
+}
+
+function focusPaneOnLoad() {
+  if (!focusedPaneId() || terminalCovers() || document.activeElement !== document.body) return;
+  if (activePaneView()) focusActivePane();
+  else waitForPaneFocus(null);
 }
 
 // A click into another frame, such as the terminal, fires none of those events here, so the focus is checked too.
@@ -18167,8 +18179,14 @@ function grantPaneFocus(view) {
   if (!paneFocusWait || paneFocusWait.key !== view.dataset.key) return;
   const active = document.activeElement;
   const moved = active !== paneFocusWait.active && active !== document.body;
-  if (moved || !document.hasFocus() || isAnyModalOpen() || activePaneView() !== view) dropPaneFocusWait();
-  else focusActivePane();
+  const target = paneFocusTarget(view);
+  if (moved || isAnyModalOpen() || activePaneView() !== view) dropPaneFocusWait();
+  else if (document.hasFocus()) focusActivePane();
+  else if (target) {
+    // The window's focus handler gives it the focus when the user comes back.
+    lastFocus = target;
+    dropPaneFocusWait();
+  }
 }
 
 // Chrome keeps an element that the page focused as `activeElement`, also after a click into another frame.
@@ -25258,6 +25276,7 @@ getJson('/api/config')
       }
     }
     if (focusZoneBeforeReload === 'sidebar') setFocusZone('sidebar');
+    else focusPaneOnLoad();
     if (urlState.messages && currentSessionId) {
       toggleMessagePanel();
       // Re-render after panel layout settles so scroll dimensions are correct

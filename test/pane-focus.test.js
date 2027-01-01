@@ -23,12 +23,13 @@ function setup() {
     focusPaneTarget: (t) => page.focused.push(t),
   });
   vm.runInContext(
-    `let paneFocusWait = null;
-    ${['paneFocusTarget', 'dropPaneFocusWait', 'focusActivePane', 'grantPaneFocus'].map(fn).join('\n')}`,
+    `let paneFocusWait = null, lastFocus = null;
+    ${['paneFocusTarget', 'dropPaneFocusWait', 'focusActivePane', 'waitForPaneFocus', 'grantPaneFocus'].map(fn).join('\n')}`,
     ctx,
   );
   page.focusActivePane = ctx.focusActivePane;
   page.grantPaneFocus = ctx.grantPaneFocus;
+  page.lastFocus = () => vm.runInContext('lastFocus', ctx);
   return page;
 }
 
@@ -83,7 +84,6 @@ describe('focus of a pane that cannot take it yet', () => {
 
   const moves = {
     'the focus is in another frame': () => (page.doc.activeElement = { name: 'terminal frame' }),
-    'the window lost the focus': () => (page.windowFocus = false),
     'a dialog is open': () => (page.modal = true),
     'another pane is on screen': () => (page.view = urlView('other')),
   };
@@ -95,6 +95,15 @@ describe('focus of a pane that cannot take it yet', () => {
       assert.deepEqual(page.focused, []);
     });
   }
+
+  it('goes to what gets the focus when the user comes back to the window', () => {
+    page.windowFocus = false;
+    page.grantPaneFocus(page.view);
+    assert.equal(page.lastFocus(), null);
+    answer();
+    assert.deepEqual(page.focused, []);
+    assert.equal(page.lastFocus(), 'pad frame');
+  });
 
   it('does not start on a page that loads without a request', () => {
     const fresh = setup();
