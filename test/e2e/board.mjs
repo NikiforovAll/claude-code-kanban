@@ -182,11 +182,16 @@ export async function press(page, ...keys) {
 }
 
 // Runs `act` and waits until the page has got `times` more server events of this type.
-export async function afterEvent(page, type, act, times = 1) {
+export async function untilEvent(page, type, act, times = 1) {
   const count = () => page.evaluate((t) => e2e.events[t] ?? 0, type);
   const before = await count();
   await act();
   await waitFor(async () => (await count()) >= before + times, `the event ${type}`);
+}
+
+// The same, and until the page has done all that the events started.
+export async function afterEvent(page, type, act, times) {
+  await untilEvent(page, type, act, times);
   await settled(page);
 }
 
@@ -223,26 +228,32 @@ export async function showTerminal(page) {
 export const boardFrame = (board, page, sid) =>
   waitFor(() => page.frames().find((f) => f.url().startsWith(`${board.url}/?session=${sid}`)), 'the board');
 
-// The board on a session, once its row, its add-ons and its terminal state are there. `app` is the board's frame when
-// the board is in the stand-in for the hub, else the page. `closePage` fails on a page error.
-// `listen` gets the page before it loads.
-export async function openPage(board, sid, { width = 1300, height = 800, terminal = true, listen } = {}) {
+// An empty page with the probe. `closePage` fails on a page error.
+export async function newPage(board, { width = 1300, height = 800 } = {}) {
   const context = await board.browser.newContext({ viewport: { width, height } });
   await context.addInitScript(probe);
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  const closePage = async () => {
+    await context.close();
+    assert.deepEqual(errors, []);
+  };
+  return { page, closePage };
+}
+
+// The board on a session, once its row, its add-ons and its terminal state are there. `app` is the board's frame when
+// the board is in the stand-in for the hub, else the page. `closePage` fails on a page error.
+// `listen` gets the page before it loads.
+export async function openPage(board, sid, { width, height, terminal = true, listen } = {}) {
+  const { page, closePage } = await newPage(board, { width, height });
   await listen?.(page);
   const url = `${board.url}/?session=${sid}`;
   await page.goto(`${board.hubUrl ? `${board.hubUrl}/?board=${encodeURIComponent(url)}` : url}#t=${board.token}`);
   const app = board.hubUrl ? await boardFrame(board, page, sid) : page;
   await sessionReady(app, sid, { terminal });
   await settled(app);
-  const closePage = async () => {
-    await context.close();
-    assert.deepEqual(errors, []);
-  };
   return { page, app, closePage };
 }
 

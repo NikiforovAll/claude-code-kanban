@@ -11602,10 +11602,17 @@ function openFolder(dir, direct) {
   ]);
 }
 
+// Counts the opens that come from outside the sidebar; of two in flight, the last one wins.
+let openSeq = 0;
+
 async function handleSessionOpenEvent(data) {
   const { id } = data;
   if (!id) return;
+  const seq = ++openSeq;
+  await booted;
+  if (seq !== openSeq) return;
   const target = await ensureSessionLoaded(id);
+  if (seq !== openSeq) return;
   if (!target) {
     showToast(`Session not found: ${id.slice(0, 8)}`);
     return;
@@ -11638,7 +11645,9 @@ async function handleSessionLaunchedEvent(t) {
 
 async function openSessionFromOutside(id, addon) {
   if (addon) {
+    const seq = ++openSeq;
     const list = await getJson(`${apiPath`/api/addons`}?session=${encodeURIComponent(id)}`);
+    if (seq !== openSeq) return;
     const entry = list && addonIn(list, addon);
     if (entry?.place === 'pane') return openAddonTab(id, addon, list);
     pendingDockAddon = { sid: id, id: addon };
@@ -24719,7 +24728,10 @@ async function startNewSession() {
   openPlaceholder(id);
 }
 
-function openPlaceholder(id) {
+async function openPlaceholder(id) {
+  const seq = ++openSeq;
+  await booted;
+  if (seq !== openSeq) return;
   sessions = mergePlaceholders(sessions.filter((s) => !s.placeholder));
   fetchTasks(id).then(() => sessionsList.querySelector('.session-item.active')?.scrollIntoView({ block: 'nearest' }));
 }
@@ -25298,7 +25310,8 @@ if (urlState.search) {
   document.getElementById('boot-verb').textContent = pickRandom(verbs);
 }
 
-getJson('/api/config')
+// The boot ends with a session of its own or the home view, so an open from outside waits for it.
+const booted = getJson('/api/config')
   .then((c) => {
     if (c) appConfig = c;
     pageZooms = new Map(Object.entries(appConfig.pageZoom ?? {}));
@@ -25341,7 +25354,8 @@ getJson('/api/config')
   .finally(() => {
     document.body.classList.remove('booting');
     sessionsList.removeAttribute('aria-busy');
-  });
+  })
+  .catch((e) => console.error('[boot]', e));
 
 window.addEventListener('popstate', () => {
   const s = getUrlState();
