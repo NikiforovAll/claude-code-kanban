@@ -8,6 +8,7 @@ const { once } = require('node:events');
 const { urlPort } = require('../lib/addon-address');
 const { createAddonPorts } = require('../lib/addon-ports');
 const { createAddonRunner } = require('../lib/addon-runner');
+const { isPidAlive } = require('../lib/live-sessions');
 const { listeners, startTime, parseNetstat, parseSs } = require('../lib/port-owner');
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cck-addon-runner-'));
@@ -221,7 +222,7 @@ describe('the server on the port of an add-on', () => {
     const board = (dir = 'a', boardPid = process.pid) => {
       fs.mkdirSync(path.join(root, dir), { recursive: true });
       const records = createAddonPorts({ configDir: path.join(root, dir), file: path.join(root, 'ports.json') });
-      const runner = createAddonRunner({ logDir: path.join(root, dir, 'logs'), records, owner, boardPid });
+      const runner = createAddonRunner({ logDir: path.join(root, dir, 'logs'), records, owner, boardPid, exitMs: 1000 });
       t.after(() => runner.shutdown());
       return { ...runner, records, recorded: () => until(() => records.servers().some((r) => r.pid && r.boardPid === boardPid)) };
     };
@@ -312,6 +313,42 @@ describe('the server on the port of an add-on', () => {
     assert.equal(await one.stop(entry), null);
     assert.deepEqual([await one.status(entry), one.records.servers()], ['stopped', []]);
   });
+
+  const slowExit = "const s = require('net').createServer().listen(+process.env.PORT, '127.0.0.1'); process.on('SIGTERM', () => { s.close(); setTimeout(() => process.exit(), 600); });";
+  const noExit = `${listen}; process.on('SIGTERM', () => {});`;
+  const stops = [
+    { name: 'closes its port before it exits, after the shell has ended', server: slowExit, shell: 'ended' },
+    { name: 'ignores SIGTERM, after the shell has ended', server: noExit, shell: 'ended' },
+    { name: 'ignores SIGTERM and is the child', server: noExit },
+    { name: 'ignores SIGTERM while its shell does not', server: noExit, shell: 'running' },
+  ];
+  for (const { name, server, shell } of stops) {
+    it(`is stopped once stop() is done, for a server that ${name}`, { timeout: 15_000 }, async (t) => {
+      const { board } = computer(t);
+      const port = await freePort();
+      const dir = tmpDir();
+      const file = (f) => path.join(dir, f);
+      fs.writeFileSync(file('server.js'), server);
+      fs.writeFileSync(
+        file('start.js'),
+        `require('fs').writeFileSync('shell.pid', String(process.pid));
+        require('child_process').spawn(process.execPath, ['server.js'], { detached: ${shell === 'ended'}, stdio: 'ignore' }).unref();
+        setInterval(() => require('fs').existsSync('end') && process.exit(), 50);`,
+      );
+      const entry = { id: 'a1', title: 'Review', url: `http://127.0.0.1:${port}/`, port, run: shell ? 'node start.js' : 'node server.js', cwd: dir };
+      const one = board();
+      assert.deepEqual(await one.ensure(entry), { state: 'up' });
+      await one.recorded();
+      const [{ pid }] = one.records.servers();
+      t.after(() => isPidAlive(pid) && process.kill(pid, 'SIGKILL'));
+      if (shell === 'ended') {
+        fs.writeFileSync(file('end'), '');
+        await until(() => !isPidAlive(Number(fs.readFileSync(file('shell.pid'), 'utf8'))));
+      }
+      assert.equal(await one.stop(entry), null);
+      assert.deepEqual([await one.status(entry), isPidAlive(pid), one.records.servers()], ['stopped', false, []]);
+    });
+  }
 
   // What a board that was killed leaves: its server, and the record with the pid of a board that is gone.
   async function leftover(t, records, port, more) {
