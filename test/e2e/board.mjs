@@ -340,9 +340,9 @@ export async function startBoard({ inHub = false } = {}) {
       fs.writeFileSync(path.join(projectDir, `${id}.jsonl`), transcriptLine(id, cwd));
       return id;
     },
-    async addDocument(sid, name = 'notes.md') {
+    async addDocument(sid, name = 'notes.md', text = '# Notes\n\ntext\n') {
       const file = path.join(cwd, name);
-      fs.writeFileSync(file, '# Notes\n\ntext\n');
+      fs.writeFileSync(file, text);
       await call('POST', `/api/panes/${sid}`, { target: file });
       const { panes } = await call('GET', `/api/panes/${sid}`);
       return panes.find((p) => p.target.endsWith(name)).id;

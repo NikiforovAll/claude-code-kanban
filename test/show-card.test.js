@@ -510,70 +510,47 @@ describe('scrollKeys', () => {
   const { comboOf } = require('./vendor/claude-hub-sdk.js');
   function setup() {
     const scrolled = [];
+    const later = [];
     let onKey;
-    class Target {}
-    Target.prototype.addEventListener = function (type, fn) {
-      if (type === 'keydown' && this === window) onKey ??= fn;
-    };
-    class Element extends Target {
-      constructor(field = false) {
-        super();
-        this.field = field;
-      }
-      matches() {
-        return this.field;
-      }
-      closest() {
-        return this.field ? this : null;
-      }
-    }
-    const window = new Target();
-    const document = new Target();
+    const window = { addEventListener: (_type, fn) => (onKey = fn) };
+    const element = (field = false) => ({ closest: () => (field ? {} : null), matches: () => false });
+    const body = element();
     const page = { scrollHeight: 5000, clientHeight: 400, scrollBy: (o) => scrolled.push(o.top) };
-    Object.assign(document, { body: new Element(), documentElement: new Element(), scrollingElement: page, currentScript: null });
-    appFunction('scrollKeys', { window, document, Element, EventTarget: Target, getComputedStyle: () => ({ overflowY: 'visible' }) })(comboOf, 'input', appFunction('scrollStep'), appFunction('scrollBoxOf', { getComputedStyle: () => ({ overflowY: 'visible' }) }));
-    const key = (k, over = {}) => {
-      let prevented = false;
-      onKey({ ...press(k), target: document.body, preventDefault: () => (prevented = true), ...over });
-      return prevented;
+    const document = { body, documentElement: element(), scrollingElement: page };
+    const getComputedStyle = () => ({ overflowY: 'visible' });
+    appFunction('scrollKeys', { window, document, getComputedStyle, setTimeout: (fn) => later.push(fn) })(
+      comboOf, 'input', appFunction('scrollStep'), appFunction('scrollBoxOf', { getComputedStyle }));
+    const key = (k, over = {}, pageHandler = () => {}) => {
+      const e = { ...press(k), target: body, defaultPrevented: false, preventDefault: () => (e.defaultPrevented = true), ...over };
+      onKey(e);
+      pageHandler(e);
+      for (const fn of later.splice(0)) fn();
     };
-    return { scrolled, key, window, document, Element };
+    return { scrolled, key, element };
   }
 
   it('scrolls the page with j, k, d, u, g and G, on any keyboard layout', () => {
     const { scrolled, key } = setup();
-    for (const k of ['j', 'k', 'd', 'u', 'g']) assert.equal(key(k), true);
+    for (const k of ['j', 'k', 'd', 'u', 'g']) key(k);
     key('G', { shiftKey: true });
     key('о', { code: 'KeyJ' });
     assert.deepEqual(scrolled, [60, -60, 200, -200, -5000, 5000, 60]);
   });
 
-  it('leaves other keys, modifiers, text fields and handled keys alone', () => {
-    const { scrolled, key, Element } = setup();
-    assert.equal(key('m'), false);
-    assert.equal(key('d', { ctrlKey: true }), false);
-    assert.equal(key('j', { target: new Element(true) }), false);
-    key('j', { defaultPrevented: true });
+  it('leaves other keys, modifiers and text fields alone', () => {
+    const { scrolled, key, element } = setup();
+    key('m');
+    key('d', { ctrlKey: true });
+    key('j', { target: element(true) });
     assert.deepEqual(scrolled, []);
   });
 
-  it('is off in a page with its own key listener, not for one on a text field or from the board', () => {
-    const { scrolled, key, document, Element } = setup();
-    new Element(true).addEventListener('keydown', () => {});
-    document.currentScript = { hasAttribute: (n) => n === 'data-cck' };
-    document.addEventListener('keydown', () => {});
-    document.currentScript = null;
-    key('j');
-    assert.equal(scrolled.length, 1);
-    document.addEventListener('keyup', () => {});
-    assert.equal(key('j'), false);
-    assert.equal(scrolled.length, 1);
-  });
-
-  it('is off in a page that sets onkeydown', () => {
-    const { key, document } = setup();
-    document.onkeydown = () => {};
-    assert.equal(key('j'), false);
+  it('works in a page with its own keys, and leaves it the ones it handles', () => {
+    const { scrolled, key } = setup();
+    const own = (e) => e.key === 'k' && e.preventDefault();
+    key('j', {}, own);
+    key('k', {}, own);
+    assert.deepEqual(scrolled, [60]);
   });
 
   it('uses no key the board claims', () => {

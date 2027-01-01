@@ -10533,7 +10533,7 @@ function keepsArrow(e) {
   return false;
 }
 
-const REVIEW_BRIDGE_TAG = `<script data-cck>(${reviewBridge})(${reviewTextBefore}, ${reviewHeadingBefore}, ${reviewRangeAt}, ${onFoundSelection}, ${ClaudeHub.comboOf}, ${JSON.stringify(TEXT_FIELD_SELECTOR)}, ${keepsArrow});</script>`;
+const REVIEW_BRIDGE_TAG = `<script>(${reviewBridge})(${reviewTextBefore}, ${reviewHeadingBefore}, ${reviewRangeAt}, ${onFoundSelection}, ${ClaudeHub.comboOf}, ${JSON.stringify(TEXT_FIELD_SELECTOR)}, ${keepsArrow});</script>`;
 
 // The Vimium extension takes j, k, d, u and g before the page does, and scrolls the element of the
 // last trusted DOMActivate, which is a tab or a button after a click there. A click event from a
@@ -10580,38 +10580,29 @@ function scrollBoxOf(el, stop) {
 }
 
 // Runs inside the preview as source text, so it must not close over anything outside its own body.
-// It goes first in the head to see every key listener the page adds: a page with its own keys gets
-// none of these, because it may act on a key without preventing the default. On window, so the
-// bridge's listener on document takes the board's keys first.
+// It scrolls after every other listener has seen the key, and not when one prevented the default, so
+// the board's keys and a page with its own j or k come first.
 function scrollKeys(comboOf, fieldSelector, scrollStep, scrollBoxOf) {
-  const add = EventTarget.prototype.addEventListener;
-  let pageKeys = false;
-  EventTarget.prototype.addEventListener = function (type, ...rest) {
-    if (/^key(down|press|up)$/.test(type) && !document.currentScript?.hasAttribute('data-cck')) {
-      pageKeys ||= !(this instanceof Element && this.matches(fieldSelector));
-    }
-    return add.call(this ?? window, type, ...rest);
-  };
-  const hasKeyProps = () =>
-    [window, document, document.documentElement, document.body].some(
-      (t) => t?.onkeydown || t?.onkeypress || t?.onkeyup,
-    );
   const boxFrom = (el) => scrollBoxOf(el, 'html, body');
   const pageScrolls = (page) =>
     page.scrollHeight > page.clientHeight &&
     ![document.documentElement, document.body].some((n) => /hidden|clip/.test(getComputedStyle(n).overflowY));
-  add.call(window, 'keydown', (e) => {
-    if (e.defaultPrevented || e.isComposing || pageKeys) return;
-    const step = scrollStep(comboOf(e));
-    if (!step || e.target.closest?.(fieldSelector) || hasKeyProps()) return;
+  const scroll = (target, step) => {
     const page = document.scrollingElement;
     const box =
-      boxFrom(e.target) ||
+      boxFrom(target) ||
       (!pageScrolls(page) && boxFrom(document.elementFromPoint(innerWidth / 2, innerHeight / 2))) ||
       page;
-    e.preventDefault();
     box.scrollBy({ top: step(box), behavior: 'instant' });
-  });
+  };
+  const onKey = (e) => {
+    const { target } = e;
+    const step = !e.isComposing && scrollStep(comboOf(e));
+    if (!step || target.closest?.(fieldSelector)) return;
+    setTimeout(() => e.defaultPrevented || scroll(target, step));
+  };
+  // Capture, because a page can stop a key that it does not use.
+  window.addEventListener('keydown', onKey, true);
 }
 
 const SCROLL_KEYS_TAG = `<script>(${scrollKeys})(${ClaudeHub.comboOf}, ${JSON.stringify(TEXT_FIELD_SELECTOR)}, ${scrollStep}, ${scrollBoxOf});</script>`;
