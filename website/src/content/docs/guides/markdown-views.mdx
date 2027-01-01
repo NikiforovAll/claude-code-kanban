@@ -8,6 +8,10 @@ import Lightbox from '../../../kit/Lightbox.astro';
 
 The board renders markdown the same way everywhere: in the session log, in message details, in file previews and panes, and on [show cards](/claude-code-kanban/guides/show-cards/). This page covers the views that go past plain markdown.
 
+## Links to headings
+
+In a markdown tab or the Preview dialog, a link such as `[Review](#review)` scrolls to that heading in the same text. When no heading has the name, a short message says so. The names are the same as on GitHub: lower case, no punctuation, hyphens for spaces, and `-1`, `-2` for repeated headings.
+
 ## Call stacks
 
 A code block with the `callstack` tag renders as a tree of calls. Claude writes one when it explains how code runs, and the [show skill](/claude-code-kanban/guides/show-cards/#the-show-skill) teaches it the notation.

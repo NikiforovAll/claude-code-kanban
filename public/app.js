@@ -11233,6 +11233,40 @@ function isUrlRef(s) {
   return /^[a-z][a-z0-9+.-]*:/i.test(s) || s.startsWith('//');
 }
 
+// Names count as on GitHub. Looked up at the click, because an id would have to be unique on the whole board.
+function headingNamed(root, name) {
+  const used = new Map();
+  for (const heading of root.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+    const base = heading.textContent
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{M}\p{N}\p{Pc} -]/gu, '')
+      .replaceAll(' ', '-');
+    let own = base;
+    for (let n = used.get(base) ?? 0; used.has(own); own = `${base}-${n}`) used.set(base, ++n);
+    used.set(own, 0);
+    if (own && own === name) return heading;
+  }
+  return null;
+}
+
+// Without this the browser puts the # in the board's address, which loads the session again, and a middle click or
+// Ctrl+click opens a second board.
+function onHeadingLink(e) {
+  if (e.button > 1) return;
+  const href = e.target.closest?.('a[href]')?.getAttribute('href');
+  const text = href?.startsWith('#') && e.target.closest('.rendered-md');
+  if (!text) return;
+  e.preventDefault();
+  let name = href.slice(1);
+  try {
+    name = decodeURIComponent(name);
+  } catch {}
+  const heading = headingNamed(text, name);
+  if (heading) heading.scrollIntoView({ behavior: 'instant', block: 'start', container: 'nearest' });
+  else showToast(`No heading "${name}" here`);
+}
+
 function bindPreviewRelativeLinks(bodyEl, baseOf = () => currentPreviewPath) {
   if (bodyEl.dataset.relLinkBound) return;
   bodyEl.addEventListener('click', (e) => {
@@ -11246,6 +11280,7 @@ function bindPreviewRelativeLinks(bodyEl, baseOf = () => currentPreviewPath) {
     const place = linkPlace(e.ctrlKey || e.metaKey, e.shiftKey);
     openPreviewByPath(cleanHref, baseOf(a), openFileInEditor, undefined, place);
   });
+  for (const type of ['click', 'auxclick']) bodyEl.addEventListener(type, onHeadingLink);
   bodyEl.dataset.relLinkBound = '1';
 }
 
