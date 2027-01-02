@@ -80,6 +80,9 @@ let currentSessionId = null;
 // Kept in the store because a config-dir switch in the hub reloads this page.
 const SWAP_KEY = 'swap-sessions';
 const SWAP_HISTORY_MAX = 20;
+let sessionStrip = null;
+let stripOpening = null;
+let swapRows = new Map();
 let swapHistory = readStoredList(SWAP_KEY).filter(Boolean);
 let currentTasks = [];
 let viewMode = 'session';
@@ -904,6 +907,7 @@ async function fetchTasks(sessionId) {
   }
   if (currentSessionId && currentSessionId !== sessionId) deferredPinPlacement.delete(currentSessionId);
   pushSwapHistory(sessionId);
+  rememberSwapRows();
   const switched = sessionId !== currentSessionId;
   if (switched) leaveZenScopeFor(sessionId);
   currentSessionId = sessionId;
@@ -4606,6 +4610,7 @@ function zenPanelIsEditing() {
 
 function renderSessions() {
   syncTerminalTab();
+  if (sessionStrip) updateStripStates();
   // Rebuilding the list under the pointer cancels an in-flight drop and would swallow a
   // half-typed group name, and the SSE path can fire at any moment — defer instead.
   schedulePublish();
@@ -8227,6 +8232,11 @@ const SHORTCUT_TABS = [
           { keys: ['Ctrl', 'Alt', 'N'], combo: true, hubMod: true, label: 'New session', cmd: 'session.new' },
           { keys: ['Ctrl', 'Alt', 'R'], combo: true, hubMod: true, label: 'Resume session (claude -r)' },
           { keys: ['Ctrl', 'Alt', 'S'], combo: true, hubMod: true, label: 'Swap to previous session' },
+          {
+            keys: ['Ctrl', 'Tab'],
+            combo: true,
+            label: 'Swap to previous session; hold Ctrl to pick from the recent ones (installed app only)',
+          },
           { keys: ['Ctrl', 'Alt', 'Shift', 'S'], combo: true, hubMod: true, label: 'Next session that needs you' },
           { keys: ['Ctrl', 'Alt', 'T'], combo: true, hubMod: true, label: 'Shell drawer in the session folder' },
           { keys: ['Ctrl', 'Alt', 'Shift', 'T'], combo: true, hubMod: true, label: 'Shell drawer, no session' },
@@ -10473,11 +10483,22 @@ function reviewBridge(textBefore, headingBefore, rangeAt, onFound, comboOf, fiel
   };
   let claims = new Set();
   let forward = new Set();
+  // From Ctrl+Tab until the release of Ctrl, every key is for the board's strip of sessions.
+  let held = false;
+  const release = (how) => {
+    if (held) send({ type: 'key', release: how });
+    held = false;
+  };
+  addEventListener('keyup', (e) => e.key === 'Control' && release('key'), true);
+  addEventListener('blur', () => release('blur'));
   document.addEventListener('keydown', (e) => {
-    if (e.defaultPrevented || e.target.closest?.(fieldSelector) || keepsArrow(e)) return;
+    if (!e.ctrlKey && e.key !== 'Escape') release('lost');
+    const tab = e.key === 'Tab' && keySigs(e).some((s) => claims.has(s));
+    if (!held && !tab && (e.defaultPrevented || e.target.closest?.(fieldSelector) || keepsArrow(e))) return;
     const sigs = keySigs(e);
     const offerKey = pending && sigs.includes('|k:c');
-    if (!offerKey && !forward.has(comboOf(e)) && !sigs.some((s) => claims.has(s))) return;
+    if (!held && !offerKey && !forward.has(comboOf(e)) && !sigs.some((s) => claims.has(s))) return;
+    held = tab || (held && e.key !== 'Escape');
     e.preventDefault();
     send({ type: 'key', key: e.key, code: e.code, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, meta: e.metaKey });
   });
@@ -17865,6 +17886,7 @@ function paneUrlFrame(pane, className) {
     postToShowFrames(() => ({ type: `${SHOW_MSG}tokens`, tokens: showTokens() }), [frame]);
     frame.hostKeysSig = null;
     frame.hostPlainKeys = null;
+    frame.hostReleases = false;
     pushTerminalClaims();
   });
   return frame;
@@ -19665,6 +19687,7 @@ function terminalShortcut(e, probe = false) {
   ) {
     return () => adjustTerminalFontSize(Math.sign(zoom));
   }
+  if (e.code === 'Tab' && e.ctrlKey && !e.altKey && !e.metaKey) return () => startSessionStrip(e.shiftKey ? -1 : 1);
   if (ctrlAlt && e.code === 'KeyS') return swapToPreviousSession;
   const paneNumber = paneNumberOf(e);
   if (paneNumber) {
@@ -19740,6 +19763,170 @@ async function swapToPreviousSession() {
   if (!target) return;
   if (terminalPaneFocused() || isShowCardFocused()) termState.focusNext = true;
   await revealSession(target);
+}
+
+const STRIP_MAX = 7;
+const STRIP_SHOW_MS = 150;
+const STRIP_NAME_END = 10;
+
+// A session that leaves the list (the Active filter drops a stopped one) still has a tile, from the row it
+// had when it was opened.
+function rememberSwapRows() {
+  swapRows = new Map(swapHistory.map((id) => [id, sessions.find((s) => s.id === id) ?? swapRows.get(id)]));
+}
+
+function stripRow(id) {
+  const listed = sessions.find((s) => s.id === id);
+  if (listed || !swapRows.get(id)) return listed;
+  return { ...swapRows.get(id), hasRecentLog: false, ...ibCountList.find((s) => s.id === id) };
+}
+
+function stripIds(current) {
+  const recent = sessions
+    .filter((s) => !dismissedSessionIds.has(s.id))
+    .sort((a, b) => Date.parse(b.modifiedAt) - Date.parse(a.modifiedAt));
+  const ids = new Set([current, currentSessionId, ...swapHistory, ...recent.map((s) => s.id)]);
+  return [...ids].filter((id) => id && stripRow(id)).slice(0, STRIP_MAX);
+}
+
+function startSessionStrip(step) {
+  // The board switches once the session's tasks are there, and a fast second press must not go to the same one again.
+  const current = stripOpening?.id ?? currentSessionId;
+  const ids = stripIds(current);
+  if (ids.length < 2) return;
+  const first = ids[0] === current ? 1 : 0;
+  sessionStrip = {
+    ids,
+    current,
+    at: step > 0 ? first : ids.length - 1,
+    toTerminal: terminalPaneFocused() || isShowCardFocused(),
+    timer: setTimeout(showSessionStrip, STRIP_SHOW_MS),
+  };
+  window.addEventListener('keydown', stripKeydown, true);
+  window.addEventListener('keyup', stripKeyup, true);
+  window.addEventListener('blur', stripBlur);
+}
+
+function endSessionStrip(open) {
+  if (!sessionStrip) return;
+  const { ids, at, current, toTerminal, timer, shown } = sessionStrip;
+  sessionStrip = null;
+  clearTimeout(timer);
+  window.removeEventListener('keydown', stripKeydown, true);
+  window.removeEventListener('keyup', stripKeyup, true);
+  window.removeEventListener('blur', stripBlur);
+  if (shown) document.getElementById('session-strip').hidden = true;
+  if (!open || ids[at] === current) return;
+  if (toTerminal) termState.focusNext = true;
+  const opening = { id: ids[at] };
+  stripOpening = opening;
+  revealSession(opening.id).finally(() => {
+    if (stripOpening === opening) stripOpening = null;
+  });
+}
+
+function stripKeydown(e) {
+  // The release of Ctrl was lost, so the press is an ordinary one.
+  if (!e.ctrlKey && e.key !== 'Escape') {
+    endSessionStrip(false);
+    return;
+  }
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (e.key === 'Escape') endSessionStrip(false);
+  else if (e.code === 'Tab') {
+    const { ids, at } = sessionStrip;
+    sessionStrip.at = (at + (e.shiftKey ? -1 : 1) + ids.length) % ids.length;
+    showSessionStrip();
+  }
+}
+
+function stripKeyup(e) {
+  if (e.key === 'Control') endSessionStrip(true);
+}
+
+// A session that is still opening can move the focus into its terminal during the next hold. The release of Ctrl
+// then happens in that frame, so the frame has to know of the hold.
+function stripBlur() {
+  setTimeout(() => {
+    if (!sessionStrip) return;
+    if (document.hasFocus() && document.activeElement === termFrame.el) {
+      sessionStrip.toTerminal = true;
+      terminalFrameSend('hold');
+    } else endSessionStrip(false);
+  });
+}
+
+// A frame that handed Ctrl+Tab back tells what came after: 'key', the release of Ctrl, 'blur', its focus went away, or
+// 'lost', a key without Ctrl, so the frame missed the release.
+function stripReleased(how) {
+  if (how === 'key') endSessionStrip(true);
+  else if (how === 'lost' || !document.hasFocus()) endSessionStrip(false);
+}
+
+function stripStateHtml(s) {
+  const state = sessionState(s);
+  if (state === 'waiting') return '<div class="st-state waiting">▲ needs you</div>';
+  if (state === 'working') return '<div class="st-state working">● working</div>';
+  return `<div class="st-state">${escapeHtml(formatDate(s.modifiedAt))}</div>`;
+}
+
+// The names of sessions on one subject often differ only at the end, so a long name is cut in the middle.
+function fitStripName(el) {
+  const chars = [...el.textContent];
+  const fits = () => el.scrollHeight <= el.clientHeight;
+  if (fits()) return;
+  const tail = chars.slice(-STRIP_NAME_END - 1).join('');
+  const end = tail.match(/[\s-]([^\s-].*)$/)?.[1] ?? tail.slice(1);
+  let [low, high] = [0, chars.length - end.length];
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    el.textContent = `${chars.slice(0, mid).join('').trimEnd()}…${end}`;
+    if (fits()) low = mid;
+    else high = mid - 1;
+  }
+  el.textContent = `${chars.slice(0, low).join('').trimEnd()}…${end}`;
+}
+
+function showSessionStrip() {
+  const el = document.getElementById('session-strip');
+  clearTimeout(sessionStrip.timer);
+  if (!sessionStrip.shown) {
+    sessionStrip.shown = true;
+    el.firstElementChild.innerHTML = sessionStrip.ids
+      .map((id) => {
+        const s = stripRow(id);
+        const name = sessionDisplayName(s);
+        const project = s.project ? pathBasename(s.project) : '';
+        return `<div class="st-tile" role="option"><div class="st-name" title="${escapeHtml(name)}">${escapeHtml(name)}</div><div class="st-project">${escapeHtml(project)}</div>${stripStateHtml(s)}</div>`;
+      })
+      .join('');
+    el.hidden = false;
+    el.querySelectorAll('.st-name').forEach(fitStripName);
+  }
+  [...el.firstElementChild.children].forEach((tile, i) => {
+    tile.classList.toggle('on', i === sessionStrip.at);
+    tile.setAttribute('aria-selected', i === sessionStrip.at);
+  });
+}
+
+function updateStripStates() {
+  if (!sessionStrip.shown) return;
+  const tiles = document.getElementById('session-strip').firstElementChild.children;
+  sessionStrip.ids.forEach((id, i) => {
+    const s = stripRow(id);
+    if (s) tiles[i].lastElementChild.outerHTML = stripStateHtml(s);
+  });
+}
+
+// On mousedown, because macOS makes no click of a press with Ctrl held.
+// biome-ignore lint/correctness/noUnusedVariables: used in HTML
+function pressSessionStrip(e) {
+  e.preventDefault();
+  if (e.button !== 0) return;
+  const tile = e.target.closest('.st-tile');
+  if (tile) sessionStrip.at = [...tile.parentElement.children].indexOf(tile);
+  endSessionStrip(!!tile);
 }
 
 // Where the keys go: 'drawer', 'panel' (the card or an add-on), 'content' (the terminal or a pane), 'sidebar' or null.
@@ -20142,6 +20329,10 @@ function onTerminalFrameMessage(t, m) {
 // the document listeners the target they saw when xterm lived here: the shortcut runs, the SDK
 // forwards a hub key, and the text-field guard keeps the board's own keys out.
 function replayKey(m, target) {
+  if (m.release) {
+    stripReleased(m.release);
+    return;
+  }
   if (target.tagName === 'IFRAME') lastFocus = target;
   target.dispatchEvent(
     new KeyboardEvent('keydown', {
@@ -20164,6 +20355,7 @@ function replayKey(m, target) {
 const TERMINAL_PROBE_KEYS = [
   ...[...'abcdefghijklmnopqrstuvwxyz'].map((k) => [`Key${k.toUpperCase()}`, k, k.toUpperCase()]),
   ...[...')!@#$%^&*('].map((s, n) => [`Digit${n}`, String(n), s]),
+  ['Tab', 'Tab', 'Tab'],
   ['Backquote', '`', '~'],
   ['BracketLeft', '[', '{'],
   ['BracketRight', ']', '}'],
@@ -20222,7 +20414,9 @@ function sendHostKeys(frames, bridged) {
   const modified = (k) => k.ctrlKey || k.altKey || k.metaKey;
   for (const f of frames) {
     const plain = f.hostPlainKeys || [];
-    const keys = bridged.keys.filter((k) => modified(k) || isMenuKey(k) || plain.includes(k.key));
+    // Without the release of Ctrl the strip of sessions would stay open.
+    const taken = (k) => modified(k) && (f.hostReleases || k.code !== 'Tab');
+    const keys = bridged.keys.filter((k) => taken(k) || isMenuKey(k) || plain.includes(k.key));
     const sig = JSON.stringify(keys);
     const origin = URL.parse(f.src)?.origin;
     if (!origin || origin === 'null' || f.hostKeysSig === sig) continue;
@@ -20411,14 +20605,13 @@ window.addEventListener('message', (e) => {
       if (waits) focusDockItem(dockFocusWait);
     }
     const plain = Array.isArray(e.data.plainKeys) ? e.data.plainKeys.filter((k) => typeof k === 'string') : [];
-    if (plain.length) {
-      frame.hostPlainKeys = plain;
-      pushTerminalClaims();
-    }
+    if (plain.length) frame.hostPlainKeys = plain;
+    if (e.data.releases === true) frame.hostReleases = true;
+    if (plain.length || frame.hostReleases) pushTerminalClaims();
     return;
   }
   // A page has focus when it gets a keydown, even one that never posts its focus.
-  if (dock) setDockFrameFocused(dock, true);
+  if (dock && !e.data.release) setDockFrameFocused(dock, true);
   replayKey(e.data, frame);
 });
 

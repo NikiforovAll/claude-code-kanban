@@ -25,6 +25,7 @@
     }
   },
   "files": {
+    "maxSize": 2097152,
     "includes": [
       "public/app.js",
       "public/project-match.js",

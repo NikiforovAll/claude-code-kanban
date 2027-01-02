@@ -92,7 +92,7 @@ setInterval(() => {}, 1e6);
   return bin;
 }
 
-// /keys shares its keys with the board, /plain does not. /settings has buttons that set a value and open the Settings window,
+// /keys shares its keys with the board, /plain does not. /old has the helper from before it told of a release. /settings has buttons that set a value and open the Settings window,
 // and shows the values, the saved value of each scope and the last answer.
 const SETTINGS_PAGE = `<pre id="values"></pre><pre id="layers"></pre><pre id="answer"></pre>
 <button id="set">Set</button><button id="clear">Clear</button><button id="open">Open</button><button id="wrong">Wrong</button>
@@ -147,12 +147,13 @@ async function hubPage() {
 }
 
 async function addonPages() {
-  const helper = fs.readFileSync(CCK_ADDON);
+  const helper = fs.readFileSync(CCK_ADDON, 'utf8');
+  const oldHelper = helper.replace(', releases: true', '');
   const { server, port } = await serve((req, res) => {
     const js = req.url.startsWith('/cck-addon.js');
     res.setHeader('content-type', js ? 'text/javascript' : 'text/html');
-    const keys = '<script src="/cck-addon.js"></script><script>CckAddon.keys()</script>';
-    res.end(js ? helper : `<!doctype html><title>p</title><h1>${req.url.slice(1)}</h1><button>b</button>${req.url.startsWith('/keys') ? keys : req.url.startsWith('/settings') ? SETTINGS_PAGE : ''}`);
+    const keys = (query = '') => `<script src="/cck-addon.js${query}"></script><script>CckAddon.keys()</script>`;
+    res.end(js ? (req.url.endsWith('?old') ? oldHelper : helper) : `<!doctype html><title>p</title><h1>${req.url.slice(1)}</h1><button>b</button>${req.url.startsWith('/keys') ? keys() : req.url.startsWith('/old') ? keys('?old') : req.url.startsWith('/settings') ? SETTINGS_PAGE : ''}`);
   });
   return { server, url: `http://127.0.0.1:${port}` };
 }

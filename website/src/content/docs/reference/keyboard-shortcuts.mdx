@@ -136,6 +136,7 @@ These keys work in the message detail window. See [Session log and details](/cla
 | <kbd>Ctrl+Alt+N</kbd> | Start a new session |
 | <kbd>Ctrl+Alt+R</kbd> | Resume a session with the `claude --resume` picker |
 | <kbd>Ctrl+Alt+S</kbd> | Swap to the previous session |
+| <kbd>Ctrl+Tab</kbd> | Swap to the previous session, or hold <kbd>Ctrl</kbd> to pick from the recent ones (installed app only) |
 | <kbd>Shift+C</kbd> | Copy the session id |
 | <kbd>Ctrl+Shift+C</kbd> | Copy `SendMessage(<name>)`, where the name is the address other sessions use with SendMessage (running sessions only) |
 
@@ -144,6 +145,24 @@ If no session is selected, the copy keys show a "No session selected" message.
 On macOS the three <kbd>Ctrl+Alt</kbd> keys are <kbd>⌃⌥N</kbd>, <kbd>⌃⌥R</kbd> and <kbd>⌃⌥S</kbd>.
 
 <kbd>Ctrl+Alt+N</kbd> and <kbd>Ctrl+Alt+R</kbd> work only when the terminal is available. <kbd>Ctrl+Alt+S</kbd> switches between the last two sessions you opened. If the terminal has focus, it keeps focus after the swap. Inside Claude Code Hub, Claude Code Kanban keeps these three keys and does not send them to the hub.
+
+### Recent sessions with Ctrl+Tab
+
+Press <kbd>Ctrl+Tab</kbd> and release it at once to go to the session you used before. Press it again to return.
+
+Keep <kbd>Ctrl</kbd> down to see your seven most recent sessions in a row, each with its name, project and state. The current one is first. Sessions that stopped are there too.
+
+| While you hold <kbd>Ctrl</kbd> | Action |
+| --- | --- |
+| <kbd>Tab</kbd> | Mark the next session |
+| <kbd>Shift+Tab</kbd> | Mark the previous session |
+| Release <kbd>Ctrl</kbd> | Open the marked session |
+| Click a session | Open it |
+| <kbd>Esc</kbd> | Close the list and stay where you are |
+
+On macOS the key is <kbd>⌃Tab</kbd>.
+
+<kbd>Ctrl+Tab</kbd> works only in the installed app. A normal browser tab keeps it for itself and changes browser tabs; use <kbd>Ctrl+Alt+S</kbd> there. It works from the terminal, a pane or an add-on, and the program in the terminal does not get the key. A web page from another site, or an add-on with an older `cck-addon.js`, keeps the key while it has the focus.
 
 ## Terminal
 

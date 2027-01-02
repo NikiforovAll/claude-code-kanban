@@ -1083,6 +1083,10 @@
     </div>
   </div>
 
+  <div id="session-strip" class="session-strip" hidden onmousedown="pressSessionStrip(event)" oncontextmenu="event.preventDefault()">
+    <div class="st-panel" role="listbox" aria-label="Recent sessions"></div>
+  </div>
+
   <div id="session-picker-modal" class="modal-overlay top-aligned" onclick="closeSessionPicker()">
     <div class="modal session-picker" data-mode="sessions" onclick="event.stopPropagation()">
       <div class="sp-head">

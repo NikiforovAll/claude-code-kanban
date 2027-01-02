@@ -98,25 +98,37 @@ globalThis.CckAddon = {
       const mods = ['ctrlKey', 'altKey', 'shiftKey', 'metaKey'].filter((m) => e[m]).join('+');
       return [e.code && !e.getModifierState?.('AltGraph') && `${mods}|c:${e.code}`, e.key && e.key !== 'Unidentified' && `${mods}|k:${e.key.toLowerCase()}`];
     };
+    // From Ctrl+Tab until the release of Ctrl, every key is for the board's strip of sessions.
+    let held = false;
+    const release = (how) => {
+      if (held) parent.postMessage({ type: 'hub:hostKey', release: how }, board);
+      held = false;
+    };
     const isPlain = (e) => !e.ctrlKey && !e.altKey && !e.metaKey;
 
     addEventListener('message', (e) => {
       if (e.source !== parent || e.data?.type !== 'hub:hostKeys') return;
       board = e.origin;
       claimed = new Set(e.data.keys.map((k) => sigs(k).find(Boolean)));
-      parent.postMessage({ type: 'hub:hostReady', plainKeys: plain }, board);
+      parent.postMessage({ type: 'hub:hostReady', plainKeys: plain, releases: true }, board);
     });
     addEventListener(
       'keydown',
       (e) => {
-        if (!board || !sigs(e).some((s) => claimed.has(s))) return;
-        if (isPlain(e) && e.target.matches?.(TYPING)) return;
+        if (!e.ctrlKey && e.key !== 'Escape') release('lost');
+        if (!held) {
+          if (!board || !sigs(e).some((s) => claimed.has(s))) return;
+          if (isPlain(e) && e.target.matches?.(TYPING)) return;
+        }
+        held = (e.key === 'Tab' && e.ctrlKey) || (held && e.key !== 'Escape');
         e.preventDefault();
         const { key, code, ctrlKey: ctrl, altKey: alt, shiftKey: shift, metaKey: meta } = e;
         parent.postMessage({ type: 'hub:hostKey', key, code, ctrl, alt, shift, meta }, board);
       },
       true,
     );
+    addEventListener('keyup', (e) => e.key === 'Control' && release('key'), true);
+    addEventListener('blur', () => release('blur'));
     for (const on of [true, false]) {
       addEventListener(on ? 'focus' : 'blur', () => parent.postMessage({ type: 'cck-show:focus', on }, '*'));
     }

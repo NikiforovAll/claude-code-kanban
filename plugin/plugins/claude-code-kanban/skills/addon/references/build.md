@@ -68,6 +68,8 @@ The page then hands back the keys the board wants, and only those.
 
 For the page's own keys, use letters, digits, arrows, Enter, Space, Tab and Escape. Leave combinations with Ctrl, Alt or Meta to the board and the hub: a press they claim never reaches the page's handlers. When the page needs a combination, check that it is free: the `keys` of the `hub:hostKeys` message are the exact list for this user, so log them in the page. What each key does: [Kanban](https://nikiforovall.blog/claude-code-kanban/reference/keyboard-shortcuts/), [hub](https://nikiforovall.blog/claude-code-hub/reference/shortcuts/).
 
+`CckAddon.keys()` also hands back Ctrl+Tab, the board's strip of recent sessions, and tells the board when Ctrl is released. It says so with `releases: true` in its `hub:hostReady` message. The board claims Ctrl+Tab only from a page that sends it, so with an older copy of `cck-addon.js` the key does nothing on the board while the page has the focus: copy the helper again. In a page with its own key relay, do not send `releases: true` unless it also posts `{type: 'hub:hostKey', release}`, where `release` is `'key'` (Ctrl went up), `'blur'` (the page lost the focus) or `'lost'` (a key came without Ctrl).
+
 ## 5. Push updates
 
 When the content follows files, the server watches them (`fs.watch`) and pushes each change to the page over server-sent events (`text/event-stream`), and the page updates in place. A push costs nothing while nothing changes; the board unloads a rail page hidden for a minute, but a hidden tab keeps running.

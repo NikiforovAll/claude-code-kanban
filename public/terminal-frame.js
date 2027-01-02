@@ -313,8 +313,17 @@
     // On some macOS layouts Option with a claimed key types a character that code needs.
     const typesKept = (e) => e.altKey && !e.ctrlKey && !e.metaKey && !!state.keepTyped?.includes(e.key);
 
+    // From Ctrl+Tab until the release of Ctrl, every key is for the board's strip of sessions.
+    let held = false;
+    function release(how) {
+      if (held) up('key', { release: how });
+      held = false;
+    }
+
     function forwardClaimed(e) {
-      if (typesKept(e) || !handsBack(state.claims, state.forward, comboOf, e)) return false;
+      if (!e.ctrlKey && e.key !== 'Escape') release('lost');
+      if (!held && (typesKept(e) || !handsBack(state.claims, state.forward, comboOf, e))) return false;
+      held = e.key === 'Tab' || (held && e.key !== 'Escape');
       e.preventDefault();
       up('key', {
         key: e.key,
@@ -420,6 +429,7 @@
       doc.addEventListener('keydown', (e) => {
         if (e.target !== term.textarea) forwardClaimed(e);
       });
+      doc.addEventListener('keyup', (e) => e.key === 'Control' && release('key'), true);
       term.textarea.addEventListener('focus', () => up('focused'));
       // xterm reports focus only when its textarea gains or loses it, not when an app turns focus reporting
       // (DECSET 1004) on. After a reload xterm is focused before the replayed output sets the mode, so the
@@ -475,7 +485,10 @@
       // focus back, this document loses it, so that blur is not one, also when the board gives the
       // focus straight back.
       let windowBlurs = 0;
-      win.addEventListener('blur', () => windowBlurs++);
+      win.addEventListener('blur', () => {
+        windowBlurs++;
+        release('blur');
+      });
       let pointerDown = false;
       doc.addEventListener('mousedown', () => (pointerDown = true), true);
       doc.addEventListener('mouseup', () => (pointerDown = false), true);
@@ -611,6 +624,9 @@
           return onPathsReply(m);
         case 'focus':
           return state.term.focus();
+        case 'hold':
+          held = true;
+          return;
         case 'refresh':
           fit();
           return repaint();
