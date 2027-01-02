@@ -2,7 +2,7 @@
 // Run by hand: npm run test:e2e (needs Chrome and playwright-core, see board.mjs).
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
-import { is, openPage, sessionReady, settled, showTerminal, startBoard, waitFor } from './board.mjs';
+import { clickTab, is, openPage, sessionReady, settled, showTerminal, startBoard, waitFor } from './board.mjs';
 
 const HTML = '<!doctype html><title>Page</title><body><p>A page</p><input>';
 
@@ -68,10 +68,6 @@ const quick = async () => {
   await page.keyboard.down('Control');
   await page.keyboard.press('Tab');
   await release();
-};
-const clickTab = async (id) => {
-  await page.locator(`#pane-strip .pane-tab[data-pane="${id}"]`).click();
-  await settled(page);
 };
 // Playwright keeps the page focused, so the test plays the loss of the window's focus.
 const leaveWindow = async (frame) => {
@@ -245,6 +241,7 @@ describe('the focus in a frame', () => {
     await page.locator('#terminal-host').click({ position: { x: 60, y: 60 } });
     await is(async () => /terminal\.html/.test((await focusedPath()) ?? ''), true);
   };
+  const terminalFrame = () => page.frames().find((f) => f.url().includes('/terminal.html'));
   const inFrame = (selector) => page.frameLocator('.pane-view.on iframe').locator(selector);
 
   it('works in the terminal, which gets no Tab and no Esc and keeps the focus', async () => {
@@ -275,7 +272,7 @@ describe('the focus in a frame', () => {
   it('closes when the terminal loses the focus', async () => {
     await focusTerminal();
     await hold();
-    await leaveWindow(page.frames().find((f) => f.url().includes('/terminal.html')));
+    await leaveWindow(terminalFrame());
     await closed();
     await release();
     assert.equal(await current(), 'One');
@@ -298,6 +295,7 @@ describe('the focus in a frame', () => {
     it(`gives the terminal its keys when the hold comes after the release of Ctrl${first && `, with ${first} first`}`, async () => {
       await focusTerminal();
       const before = board.keysLog().length;
+      await terminalFrame().evaluate(() => window.dispatchEvent(new Event('blur')));
       await page.evaluate(() => {
         startSessionStrip(1);
         terminalFrameSend('hold');
@@ -312,9 +310,18 @@ describe('the focus in a frame', () => {
     });
   }
 
+  it('opens the marked session when Ctrl goes up in the terminal before the hold gets there', async () => {
+    await focusTerminal();
+    await page.evaluate(() => startSessionStrip(1));
+    await page.keyboard.press('Control');
+    await page.evaluate(() => terminalFrameSend('hold'));
+    await is(current, 'Two');
+    await closed();
+  });
+
   for (const first of ['', 'Shift', 'Escape']) {
     it(`gives an HTML pane its keys when the release of Ctrl is lost${first && `, with ${first} first`}`, async () => {
-      await clickTab(doc);
+      await clickTab(page, doc);
       await inFrame('input').click();
       await inFrame('input').evaluate((el) =>
         el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', ctrlKey: true, bubbles: true, cancelable: true })),
@@ -329,25 +336,25 @@ describe('the focus in a frame', () => {
   }
 
   it('works in an add-on', async () => {
-    await clickTab(keys);
+    await clickTab(page, keys);
     await inFrame('h1').click();
     await goesBack(/\/keys$/);
   });
 
   it('works in an HTML pane', async () => {
-    await clickTab(doc);
+    await clickTab(page, doc);
     await inFrame('p').click();
     await goesBack(/^about:srcdoc/);
   });
 
   it('works in a text field of an HTML pane', async () => {
-    await clickTab(doc);
+    await clickTab(page, doc);
     await inFrame('input').click();
     await goesBack(/^about:srcdoc/);
   });
 
   it('leaves the key to an add-on whose helper cannot tell of the release', async () => {
-    await clickTab(old);
+    await clickTab(page, old);
     await inFrame('h1').click();
     await page.keyboard.down('Control');
     await page.keyboard.press('Tab');

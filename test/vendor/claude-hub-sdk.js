@@ -1,4 +1,4 @@
-// claude-hub-sdk 1.15.0 (sha256 956fa00d3449). Copied by npm run sdk:sync in claude-code-hub. Do not edit.
+// claude-hub-sdk 1.17.0 (sha256 d2386a932a43). Copied by npm run sdk:sync in claude-code-hub. Do not edit.
 // Claude Code Hub SDK: the one rule that names a key press, shared by the hub page, client.js and
 // stub.js. The hub serves it to its page as /sdk/keys.js; mount() and sdk:sync put it in front of
 // client.js and stub.js, so an app still loads one file.
@@ -526,7 +526,7 @@ if (typeof module === 'object' && module.exports) module.exports = ClaudeHubMoti
       } catch (_) {}
     }
 
-    function connect({ standalone = {}, plainHostKeys = [] } = {}) {
+    function connect({ standalone = {}, plainHostKeys = [], replaysRelease = false } = {}) {
       if (hub) return hub;
       const topics = new Map();
       const activeFns = new Set();
@@ -687,6 +687,9 @@ if (typeof module === 'object' && module.exports) module.exports = ClaudeHubMoti
           case 'hub:animations':
             if (welcome) adoptMotion(m.animations, origin);
             return;
+          case 'hub:actions':
+            if (welcome) welcome.actions = strings(m.actions);
+            return;
           case 'hub:keys':
             if (!welcome) return;
             welcome.keys = comboMap(m.keys);
@@ -710,7 +713,7 @@ if (typeof module === 'object' && module.exports) module.exports = ClaudeHubMoti
         if (m?.type !== 'hub:hostKeys' || !Array.isArray(m.keys)) return;
         if (!hostKeys)
           win.parent.postMessage(
-            { type: 'hub:hostReady', ...(plainHostKeys.length && { plainKeys: plainHostKeys }) },
+            { type: 'hub:hostReady', releases: true, ...(plainHostKeys.length && { plainKeys: plainHostKeys }) },
             e.origin,
           );
         hostOrigin = e.origin;
@@ -727,15 +730,49 @@ if (typeof module === 'object' && module.exports) module.exports = ClaudeHubMoti
         meta: e.metaKey,
       });
 
+      const toHost = (e) => {
+        e.preventDefault();
+        win.parent.postMessage(keyMessage('hub:hostKey', e), hostOrigin);
+      };
+
+      // From a claimed Ctrl+Tab until the release of Ctrl, every key is for the host's strip of sessions.
+      function startHold() {
+        win.addEventListener('keydown', onHeldKeydown, true);
+        win.addEventListener('keyup', onHeldKeyup, true);
+        win.addEventListener('blur', onHeldBlur);
+      }
+
+      function endHold(release) {
+        win.removeEventListener('keydown', onHeldKeydown, true);
+        win.removeEventListener('keyup', onHeldKeyup, true);
+        win.removeEventListener('blur', onHeldBlur);
+        if (release) win.parent.postMessage({ type: 'hub:hostKey', release }, hostOrigin);
+      }
+
+      function onHeldKeydown(e) {
+        if (!e.ctrlKey && e.key !== 'Escape') return endHold('lost');
+        e.stopImmediatePropagation();
+        toHost(e);
+        if (e.key === 'Escape') endHold();
+      }
+
+      function onHeldKeyup(e) {
+        if (e.key === 'Control') endHold('key');
+      }
+
+      const onHeldBlur = () => endHold('blur');
+
       function onKeydown(e) {
         if (forwards(e)) {
           e.preventDefault();
           return post(keyMessage('hub:keydown', e));
         }
         if (!hostKeys || e.defaultPrevented || !keySigs(e).some((s) => hostKeys.has(s))) return;
-        if (e.target?.closest?.(FIELDS)) return;
-        e.preventDefault();
-        win.parent.postMessage(keyMessage('hub:hostKey', e), hostOrigin);
+        const strip = e.key === 'Tab' && e.ctrlKey;
+        // A key that the app replays from a frame inside it is untrusted. Without its release the strip would stay open.
+        if (strip ? e.isTrusted === false && !replaysRelease : e.target?.closest?.(FIELDS)) return;
+        toHost(e);
+        if (strip) startHold();
       }
 
       function run(action, params, opts, resolve) {

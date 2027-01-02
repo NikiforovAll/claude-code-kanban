@@ -19878,14 +19878,17 @@ function fitStripName(el) {
   if (fits()) return;
   const tail = chars.slice(-STRIP_NAME_END - 1).join('');
   const end = tail.match(/[\s-]([^\s-].*)$/)?.[1] ?? tail.slice(1);
+  const cut = (n) => {
+    el.textContent = `${chars.slice(0, n).join('').trimEnd()}…${end}`;
+  };
   let [low, high] = [0, chars.length - end.length];
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
-    el.textContent = `${chars.slice(0, mid).join('').trimEnd()}…${end}`;
+    cut(mid);
     if (fits()) low = mid;
     else high = mid - 1;
   }
-  el.textContent = `${chars.slice(0, low).join('').trimEnd()}…${end}`;
+  cut(low);
 }
 
 function showSessionStrip() {

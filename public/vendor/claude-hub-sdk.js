@@ -1,4 +1,4 @@
-// claude-hub-sdk 1.15.0 (sha256 956fa00d3449). Copied by npm run sdk:sync in claude-code-hub. Do not edit.
+// claude-hub-sdk 1.17.0 (sha256 d2386a932a43). Copied by npm run sdk:sync in claude-code-hub. Do not edit.
 // Claude Code Hub SDK: the one rule that names a key press, shared by the hub page, client.js and
 // stub.js. The hub serves it to its page as /sdk/keys.js; mount() and sdk:sync put it in front of
 // client.js and stub.js, so an app still loads one file.

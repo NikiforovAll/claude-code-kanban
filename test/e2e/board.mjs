@@ -12,6 +12,7 @@ import { probe } from './probe.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const CCK_ADDON = path.join(ROOT, 'plugin/plugins/claude-code-kanban/skills/addon/scripts/cck-addon.js');
+const SDK = path.join(ROOT, 'test/vendor/claude-hub-sdk.js');
 const WINDOWS = process.platform === 'win32';
 
 // playwright-core is not a dependency of cck: PLAYWRIGHT_CORE is the folder of a copy, else the hub's, one folder up.
@@ -92,6 +93,9 @@ setInterval(() => {}, 1e6);
   return bin;
 }
 
+// `/sdk` is a page of a hub app, which shares its keys through the hub's SDK.
+const SDK_PAGE = `<input><script src="/claude-hub-sdk.js"></script><script>ClaudeHub.connect()</script>`;
+
 // /keys shares its keys with the board, /plain does not. /old has the helper from before it told of a release. /settings has buttons that set a value and open the Settings window,
 // and shows the values, the saved value of each scope and the last answer.
 const SETTINGS_PAGE = `<pre id="values"></pre><pre id="layers"></pre><pre id="answer"></pre>
@@ -149,11 +153,14 @@ async function hubPage() {
 async function addonPages() {
   const helper = fs.readFileSync(CCK_ADDON, 'utf8');
   const oldHelper = helper.replace(', releases: true', '');
+  const scripts = { '/cck-addon.js': helper, '/cck-addon.js?old': oldHelper, '/claude-hub-sdk.js': fs.readFileSync(SDK) };
+  const keys = (query = '') => `<script src="/cck-addon.js${query}"></script><script>CckAddon.keys()</script>`;
+  const bodies = { '/keys': keys(), '/old': keys('?old'), '/settings': SETTINGS_PAGE, '/sdk': SDK_PAGE };
   const { server, port } = await serve((req, res) => {
-    const js = req.url.startsWith('/cck-addon.js');
+    const js = scripts[req.url];
     res.setHeader('content-type', js ? 'text/javascript' : 'text/html');
-    const keys = (query = '') => `<script src="/cck-addon.js${query}"></script><script>CckAddon.keys()</script>`;
-    res.end(js ? (req.url.endsWith('?old') ? oldHelper : helper) : `<!doctype html><title>p</title><h1>${req.url.slice(1)}</h1><button>b</button>${req.url.startsWith('/keys') ? keys() : req.url.startsWith('/old') ? keys('?old') : req.url.startsWith('/settings') ? SETTINGS_PAGE : ''}`);
+    const body = Object.entries(bodies).find(([p]) => req.url.startsWith(p))?.[1] ?? '';
+    res.end(js ?? `<!doctype html><title>p</title><h1>${req.url.slice(1)}</h1><button>b</button>${body}`);
   });
   return { server, url: `http://127.0.0.1:${port}` };
 }
@@ -180,6 +187,11 @@ export async function press(page, ...keys) {
     await page.keyboard.press(key);
     await settled(page);
   }
+}
+
+export async function clickTab(page, id) {
+  await page.locator(`#pane-strip .pane-tab[data-pane="${id}"]`).click();
+  await settled(page);
 }
 
 // Runs `act` and waits until the page has got `times` more server events of this type.

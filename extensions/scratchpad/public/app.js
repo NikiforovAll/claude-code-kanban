@@ -2,7 +2,7 @@
 
 // The viewer uses most plain keys ([, ], letters); it leaves \ and | free. It handles Escape first, and
 // says when it had nothing to close (__scratchEsc).
-const hub = window.ClaudeHub?.connect({ plainHostKeys: ['\\', '|', 'Escape'] }) ?? null;
+const hub = window.ClaudeHub?.connect({ plainHostKeys: ['\\', '|', 'Escape'], replaysRelease: true }) ?? null;
 const frame = document.getElementById('viewer');
 const params = new URLSearchParams(location.search);
 // In a Kanban pane the pane is the pad, so the list stays hidden. The hub tab's parent is the top window.
@@ -132,8 +132,12 @@ function sendKeys() {
 }
 
 function replayKey(m) {
+  if (m.event === 'blur') {
+    window.dispatchEvent(new Event('blur'));
+    return;
+  }
   document.body.dispatchEvent(
-    new KeyboardEvent('keydown', {
+    new KeyboardEvent(m.event ?? 'keydown', {
       key: m.key,
       code: m.code,
       ctrlKey: !!m.ctrl,

@@ -315,6 +315,8 @@
 
     // From Ctrl+Tab until the release of Ctrl, every key is for the board's strip of sessions.
     let held = false;
+    // The release can come before the board's `hold`.
+    let ctrlUp = false;
     function release(how) {
       if (held) up('key', { release: how });
       held = false;
@@ -429,7 +431,15 @@
       doc.addEventListener('keydown', (e) => {
         if (e.target !== term.textarea) forwardClaimed(e);
       });
-      doc.addEventListener('keyup', (e) => e.key === 'Control' && release('key'), true);
+      doc.addEventListener(
+        'keyup',
+        (e) => {
+          if (e.key !== 'Control') return;
+          ctrlUp = true;
+          release('key');
+        },
+        true,
+      );
       term.textarea.addEventListener('focus', () => up('focused'));
       // xterm reports focus only when its textarea gains or loses it, not when an app turns focus reporting
       // (DECSET 1004) on. After a reload xterm is focused before the replayed output sets the mode, so the
@@ -487,6 +497,7 @@
       let windowBlurs = 0;
       win.addEventListener('blur', () => {
         windowBlurs++;
+        ctrlUp = false;
         release('blur');
       });
       let pointerDown = false;
@@ -625,7 +636,9 @@
         case 'focus':
           return state.term.focus();
         case 'hold':
+          if (held) return;
           held = true;
+          if (ctrlUp) release('key');
           return;
         case 'refresh':
           fit();
