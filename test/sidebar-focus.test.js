@@ -9,7 +9,7 @@ const fn = (name) => new RegExp(`^function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^\\
 
 // `at` is where the real focus is: body, sidebar, terminal, pane, rail, drawer, dock or card. `rail` is also the
 // frame of the card or an add-on that activeElement stays on after a click into the terminal.
-function press({ at = 'body', zone = 'board', terminal = false, pane = null, drawer = false, modal = false, cards = true, closed = false }) {
+function press({ at = 'body', zone = 'board', terminal = false, pane = null, drawer = false, modal = false, cards = true }) {
   const calls = [];
   const active = { at, closest: (sel) => ({ sidebar: '.sidebar', rail: '#show-card, #dock-rail' }[at] === sel ? {} : null) };
   const ctx = vm.createContext({
@@ -25,8 +25,6 @@ function press({ at = 'body', zone = 'board', terminal = false, pane = null, dra
     activePaneView: () => pane,
     paneFocusTarget: (view) => view,
     terminalSelected: () => terminal,
-    terminalClosed: () => closed,
-    toggleTerminal: () => calls.push('open terminal'),
     isAnyModalOpen: () => modal,
     focusZone: zone,
     dockFocusFrame: at === 'dock' ? 'dock frame' : null,
@@ -61,12 +59,6 @@ describe('Alt+` moves between the sidebar and the content on screen', () => {
     assert.deepEqual(press({ zone: 'sidebar', terminal: true, pane: 'doc' }), ['terminal']);
     assert.deepEqual(press({ zone: 'sidebar', terminal: true, drawer: true }), ['drawer']);
     assert.deepEqual(press({ zone: 'sidebar' }), ['board']);
-  });
-
-  it('opens a closed terminal again, but not over another tab or behind a dialog', () => {
-    assert.deepEqual(press({ zone: 'sidebar', closed: true }), ['open terminal']);
-    assert.deepEqual(press({ zone: 'sidebar', closed: true, pane: 'doc' }), ['doc']);
-    assert.deepEqual(press({ zone: 'sidebar', closed: true, modal: true }), []);
   });
 
   it('trusts the real focus over a stale zone', () => {

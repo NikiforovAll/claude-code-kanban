@@ -19963,18 +19963,12 @@ function focusContent(from) {
   const target = contentTarget();
   if (from === 'sidebar') dropFocus();
   if (!target) {
-    if (terminalClosed() && !isAnyModalOpen()) toggleTerminal();
-    else if (!isAnyModalOpen() && document.querySelector('.task-card, .column-add')) setFocusZone('board');
+    if (!isAnyModalOpen() && document.querySelector('.task-card, .column-add')) setFocusZone('board');
     return;
   }
   dropSidebarZone();
   if (target === 'terminal') focusTerminalPane();
   else focusPaneTarget(target);
-}
-
-// The board stands where the terminal was, so the way back into the content opens the terminal again.
-function terminalClosed() {
-  return viewMode === 'session' && terminalAvailable() && !wantsTerminal() && !runningTerminals.has(currentSessionId);
 }
 
 function contentTarget() {

@@ -74,18 +74,20 @@ for (const [name, style] of Object.entries(STYLES)) {
       await waitFor(async () => !(await onTerminal()), 'the double press to leave the terminal');
     });
 
-    for (const [name, key] of Object.entries({ 'Ctrl+`': TERMINAL, 'Alt+`': SIDEBAR })) {
-      it(`${name} opens a closed terminal again`, async () => {
-        const sid = await board.startSession('Closed');
-        await switchTo(sid);
-        await clickTerminal();
-        await press('Alt+Shift+Backquote');
-        await waitFor(() => page.evaluate(() => !wantsTerminal() && !runningTerminals.has(currentSessionId)), 'the close');
-        await press(key);
-        await terminalAttached(page);
-        await is(focus, 'terminal');
-      });
-    }
+    it('Ctrl+` opens a closed terminal again, and Alt+` does not', async () => {
+      const sid = await board.startSession('Closed');
+      await switchTo(sid);
+      await clickTerminal();
+      await press('Alt+Shift+Backquote');
+      await waitFor(() => page.evaluate(() => !wantsTerminal() && !runningTerminals.has(currentSessionId)), 'the close');
+      for (let i = 0; i < 3; i++) {
+        await press(SIDEBAR);
+        assert.equal(await terminalShown(), false);
+      }
+      await press(TERMINAL);
+      await terminalAttached(page);
+      await is(focus, 'terminal');
+    });
 
     it('Ctrl+` leaves the terminal and comes back to the same open panel', async () => {
       await click('Keys');
