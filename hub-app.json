@@ -7,7 +7,7 @@
   "publishes": ["session.changed", "voice.context", "attention.changed"],
   "actions": {
     "handles": {
-      "session.open": { "params": { "session": "string", "addon": "string?" }, "mode": "message" },
+      "session.open": { "params": { "session": "string", "addon": "string?", "block": "string?", "place": "string?" }, "mode": "message" },
       "session.find": { "params": { "name": "string?" }, "mode": "message" },
       "session.paste": { "params": { "text": "string", "submit": "string?", "session": "string?" }, "mode": "message" },
       "session.approve": { "params": {}, "mode": "message" },
@@ -125,7 +125,7 @@
       "key": "terminalBackend",
       "type": "choice",
       "label": "Terminal backend (experimental)",
-      "help": "Rex: new terminals run in a Rex server, which Kanban starts. Agents go on in a hub restart; a hub stop ends them. Needs Rex, and koffi on Windows; else the built-in one runs and you see why.",
+      "help": "Rex: new terminals run in a Rex server, and + in the app launcher opens Rex blocks. Agents go on in a hub restart; a hub stop ends them. Needs Rex, and koffi on Windows; else the built-in one runs.",
       "options": [
         { "value": "builtin", "label": "Built-in" },
         { "value": "rex", "label": "Rex" }
@@ -176,7 +176,7 @@
   },
   "provides": {
     "projects": { "path": "/api/projects" },
-    "terminal": { "liveWork": "/api/terminals", "end": "/api/terminals/end-all" }
+    "terminal": { "liveWork": "/api/terminals", "end": "/api/terminals/end-all", "blocks": "/api/terminal/blocks" }
   },
   "launcher": { "items": "/api/hub/launcher-items" },
   "loading": {

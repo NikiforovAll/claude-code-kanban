@@ -8144,7 +8144,7 @@ const SHORTCUT_TABS = [
           { keys: ['Ctrl', 'Alt', '['], combo: true, hubMod: true, label: 'Move the tab left', cmd: 'tabs.moveLeft' },
           { keys: ['Ctrl', 'Alt', ']'], combo: true, hubMod: true, label: 'Move the tab right', cmd: 'tabs.moveRight' },
           { keys: ['Ctrl', 'Enter'], combo: true, label: 'In the @ list: show the tab beside the current one' },
-          { keys: ['|'], label: 'Split with the tab before it / unsplit (or drag a tab onto a side)' },
+          { keys: ['|'], label: 'Split with the next tab / unsplit (or drag a tab onto a side)' },
           { keys: ['Alt', '|'], combo: true, label: 'Split / unsplit, from a shell or the Terminal tab too' },
           { keys: ['Ctrl', 'Click'], combo: true, label: 'Open a file link as a pane beside the current tab' },
           { keys: ['Ctrl', 'Shift', 'Click'], combo: true, label: 'Open a file link as a pane on its own' },
@@ -11526,7 +11526,7 @@ async function openPreviewByPath(
       return;
     }
     if (direct && paneSessionId() && !isAnyModalOpen()) {
-      openLinkPane(paneSessionId(), data.path, direct);
+      openPaneAt(paneSessionId(), { target: data.path }, direct);
       return;
     }
     openPreviewModal(data.path, data.content, data.kind, sessionId, data.assetBase);
@@ -11678,6 +11678,14 @@ async function openAddonTab(sid, id, list) {
   if (sid === paneSessionId()) syncTerminal();
   else if (newSpecs.has(sid)) openPlaceholder(sid);
   else await handleSessionOpenEvent({ id: sid });
+}
+
+// The server checks the type and builds the block's options.
+async function openBlockTab(sid, type, place) {
+  await showSessionPanes(sid);
+  const folder = getSessionBaseDir(sid);
+  if (!folder) return showToast('This session has no folder to open a block in', 'error');
+  await openPaneAt(sid, { kind: 'shell', target: folder, block: type }, place);
 }
 
 async function handlePreviewOpenEvent(data) {
@@ -17009,14 +17017,22 @@ function applyPaneLayout(sid, layout) {
   const held = paneLayouts.get(sid);
   if (!layout || (held && layout.rev <= held.rev)) return;
   const groups = held ? getPaneGroups(sid) : [];
+  const active = activeTabId(sid);
   holdTab(sid, () => {
     paneLayouts.set(sid, layout);
     leaveGoneTab(sid);
   });
   openGrownGroups(sid, groups);
   const targets = new Map(layout.panes.map((p) => [p.id, p.target]));
+  // A block closes on its own key, so the keyboard goes to the tab that takes its place. Its frame is hidden by then.
+  let refocus = false;
   for (const p of held?.panes || []) {
-    if (targets.get(p.id) !== p.target) unmountPane(sid, p.id);
+    if (targets.get(p.id) === p.target) continue;
+    const at = document.activeElement;
+    refocus ||=
+      !!p.block &&
+      ((p.id === active && at === document.body) || !!paneFrames.get(paneViewKey(sid, p.id))?.contains(at));
+    unmountPane(sid, p.id);
   }
   // Another window can have closed them. An add-on's page is shared, so a session off screen leaves it alone.
   if (sid === paneSessionId()) for (const id of tabRow(sid).closed) unmountPane(sid, id);
@@ -17026,6 +17042,7 @@ function applyPaneLayout(sid, layout) {
   if (sid !== paneSessionId()) return;
   syncMsgDetailPaneBtn();
   syncTerminal();
+  if (refocus) focusActivePane();
 }
 
 async function fetchPaneLayout(sid) {
@@ -17188,14 +17205,12 @@ function freePaneTabs(sid, id) {
   return paneTabIds(sid).filter((t) => t === id || !(isIdleTerminal(sid, t) || pairs.some((p) => splitSideOf(p, t))));
 }
 
-// The free tab before it, else the one after it. The terminal takes the tab it covers.
+// With the free tab after it, else the one before it. The sides follow the order of the row.
 function neighborPair(sid, id) {
-  let free = freePaneTabs(sid, id);
-  const covered = getActivePaneId(sid);
-  if (id === 'terminal' && free.includes(covered)) free = free.filter((t) => t === id || t === covered);
+  const free = freePaneTabs(sid, id);
   const i = free.indexOf(id);
   if (i < 0 || free.length < 2) return null;
-  return i > 0 ? { l: free[i - 1], r: id } : { l: id, r: free[1] };
+  return i + 1 < free.length ? { l: id, r: free[i + 1] } : { l: free[i - 1], r: id };
 }
 
 // {[sessionId]: ids of the groups that are collapsed}, in every window of this browser. The groups are in the tab row.
@@ -17386,6 +17401,10 @@ const PANE_ICONS = {
     '<svg class="kind" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',
   shell:
     '<svg class="kind" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>',
+  folder:
+    '<svg class="kind" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+  block:
+    '<svg class="kind" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></svg>',
   warning:
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12" y2="17"/></svg>',
 };
@@ -17510,8 +17529,8 @@ function syncPanes() {
   paneSplitBtn.title = splitShown
     ? 'Unsplit (|)'
     : term && hasTerminalTab()
-      ? 'Split with the last tab'
-      : 'Split with the tab before it (|)';
+      ? 'Split with the next tab'
+      : 'Split with the next tab (|)';
   renderPaneTabs(sid);
   if (paneFocusWait?.key === null && activePaneView()) focusActivePane();
 }
@@ -17550,8 +17569,19 @@ const hasTerminalTab = () => sessionView.classList.contains('terminal-tab') && t
 
 let paneStopCount = 0;
 
+// Every other block gets the block icon.
+const BLOCK_ICONS = new Map([
+  ['com.superlogical.fs.browser', PANE_ICONS.folder],
+  ['com.superlogical.viewer.file', PANE_ICONS.file],
+]);
+const blockIconHtml = (type) => BLOCK_ICONS.get(type) ?? PANE_ICONS.block;
+
 const paneIconHtml = (p) =>
-  p.addon ? addonIconHtml(p) : PANE_ICONS[p.id === 'board' ? 'board' : p.kind] || PANE_ICONS.file;
+  p.addon
+    ? addonIconHtml(p)
+    : p.block
+      ? blockIconHtml(p.block)
+      : PANE_ICONS[p.id === 'board' ? 'board' : p.kind] || PANE_ICONS.file;
 
 function terminalIconHtml(sid) {
   const mark = terminalMark(sid);
@@ -17610,7 +17640,7 @@ function renderPaneTabs(sid) {
     return tab(
       p.id,
       '',
-      `${paneIconHtml(p)}<span class="pane-title">${escapeHtml(p.title)}</span><span class="state ${escapeHtml(frame)}" title="${escapeHtml(frameTip)}"></span>${closeHtml(p.id, 'pane')}`,
+      `${paneIconHtml(p)}<span class="pane-title">${escapeHtml(p.title)}</span><span class="state ${escapeHtml(frame)}" title="${escapeHtml(frameTip)}"></span>${closeHtml(p.id, 'pane')}${blockProgressHtml(p.target)}`,
       paneLabel(p),
     );
   };
@@ -17794,7 +17824,7 @@ function mountPane(sid, pane) {
   while (paneFrames.size > PANE_FRAME_LIMIT) {
     const [oldKey, oldView] = paneFrames.entries().next().value;
     paneFrames.delete(oldKey);
-    shellFrames.delete(oldView.querySelector('.pane-shell-frame'));
+    dropViewShell(oldView);
     oldView.remove();
   }
   return key;
@@ -18290,12 +18320,20 @@ function syncPaneReview() {
 
 const unmountPane = (sid, paneId) => dropPaneView(paneViewKey(sid, paneId));
 
+// Without its frame, nothing reports the progress of a block.
+function dropViewShell(view) {
+  const el = view?.querySelector('.pane-shell-frame');
+  const s = shellFrames.get(el);
+  shellFrames.delete(el);
+  if (s) setBlockProgress(s);
+}
+
 function dropPaneView(key) {
   const view = paneFrames.get(key);
   const hadFocus = view?.contains(document.activeElement);
   view?.remove();
   paneFrames.delete(key);
-  shellFrames.delete(view?.querySelector('.pane-shell-frame'));
+  dropViewShell(view);
   // Chrome leaves the window without focus when a focused frame is removed, so no key reaches
   // the board until a click. Only when it had focus: under the hub, cck may be off screen.
   if (hadFocus) window.focus();
@@ -18751,7 +18789,7 @@ function openPaneMenu(x, y, id) {
         ? ''
         : paneMenuItem('link', paneIsLinked(pane) ? 'Remove from linked documents' : 'Add to linked documents')) +
       paneMenuItem('rename', 'Rename') +
-      paneMenuItem('reload', shell ? 'Restart shell' : 'Reload') +
+      paneMenuItem('reload', shell && !pane.block ? 'Restart shell' : 'Reload') +
       (url ? paneMenuItem('dock', pane.dock ? 'Remove from the dock' : 'Dock on the rail') : '') +
       paneGroupMenuItems(pane.id) +
       paneMenuItem('close', 'Close pane'),
@@ -18881,8 +18919,8 @@ function applyPaneLine(view) {
 }
 
 // The user opened it, so it takes the focus, unlike a pane that an agent puts beside the terminal.
-async function openLinkPane(sid, target, place) {
-  const res = await paneRequest('POST', apiPath`/api/panes/${sid}`, { target });
+async function openPaneAt(sid, body, place) {
+  const res = await paneRequest('POST', apiPath`/api/panes/${sid}`, body);
   if (!res.pane) {
     showToast(res.error, 'error');
     return;
@@ -19029,7 +19067,7 @@ function describePaneInput() {
   panePopDetect.textContent = doc
     ? `Enter ${linkedDocPane(paneSessionId(), doc) ? 'switches to' : 'opens'} ${linkedDocLabel(doc)}`
     : !t
-      ? 'Search linked docs · http(s) → url pane · a file path → file pane'
+      ? 'http(s) → url pane · a file path → file pane'
       : t.error || (t.kind === 'url' ? 'Kind: url · framed live' : 'Kind: file · rendered like the preview');
 }
 
@@ -19038,6 +19076,10 @@ function renderPanePopDocs() {
   const docs = getSessionPreviewPaths(sid);
   const query = panePopInput.value.trim();
   panePopMatches = query ? rankFolders(docs, query) : docs;
+  document.getElementById('pane-pop-linked').hidden = !docs.length;
+  panePopInput.placeholder = docs.length
+    ? 'Search linked docs, or paste a URL or a file path'
+    : 'Paste a URL or a file path';
   panePopIdx = query && panePopMatches.length ? 0 : -1;
   panePopDocs.innerHTML = panePopMatches.length
     ? panePopMatches
@@ -19046,7 +19088,7 @@ function renderPanePopDocs() {
             `<button class="pane-pop-row${i === panePopIdx ? ' active' : ''}" data-doc="${escapeHtml(d)}" title="${escapeHtml(d)}">${linkUrl(d) ? PANE_ICONS.url : PANE_ICONS.file}<span>${escapeHtml(linkedDocLabel(d))}</span>${linkedDocPane(sid, d) ? '<span class="pane-pop-open">open</span>' : ''}</button>`,
         )
         .join('')
-    : `<div class="pane-pop-empty">${docs.length ? 'No linked doc matches. Enter adds what you typed.' : 'This session has no linked docs.'}</div>`;
+    : '<div class="pane-pop-empty">No linked doc matches. Enter adds what you typed.</div>';
   describePaneInput();
 }
 
@@ -19953,7 +19995,8 @@ function createTerminalFrame(
   const el = document.createElement('iframe');
   el.className = className;
   el.title = title;
-  el.allow = 'clipboard-read; clipboard-write';
+  // Chrome gives a right to no frame whose address is IPv6, as [::1] is, unless it is for all.
+  el.allow = 'clipboard-read *; clipboard-write *';
   el.src = `${origin}/terminal.html#p=${encodeURIComponent(location.origin)}`;
   return { el, origin };
 }
@@ -20034,8 +20077,11 @@ function terminalInitOptions(themeOptions) {
   };
 }
 
-function openTerminalLink({ href, ctrl, shift }) {
-  if (typeof href === 'string' && isLocalHref(href)) return openLocalHref(href, linkPlace(ctrl, shift));
+function openTerminalLink({ href, ctrl, shift }, otherHost) {
+  if (typeof href === 'string' && isLocalHref(href)) {
+    if (otherHost) return showToast(`That file is on ${otherHost}, not on this computer`, 'error');
+    return openLocalHref(href, linkPlace(ctrl, shift));
+  }
   const url = linkUrl(href);
   if (url) hub.openExternal(url);
 }
@@ -21269,7 +21315,7 @@ function loadShellPaneView(pane, view) {
     );
     return;
   }
-  addShellFrame(view, 'pane-frame pane-shell-frame', pane.title, pane.target);
+  addShellFrame(view, 'pane-frame pane-shell-frame', pane.title, pane.target).block = pane.block;
 }
 
 function addShellFrame(parent, className, title, ptyId) {
@@ -21293,6 +21339,63 @@ function openShellFrame(s) {
   s.post('open', { socketId: ++s.socketId, reset: true, hello: { token: terminalToken, id: s.ptyId, mode: 'shell' } });
 }
 
+const shellPaneTitle = (s) =>
+  paneLayout(paneSessionId())?.panes.find((p) => p.target === s.ptyId)?.title || (s.block ? 'The block' : 'The shell');
+
+// What the program in a block reports. The tab of each block shows its progress.
+const PROGRESS_STEP = 5;
+const blockProgress = new Map();
+
+function setBlockProgress(s, { state, progress } = {}) {
+  const on = ['set', 'indeterminate', 'pause', 'error'].includes(state);
+  const known = Number.isFinite(progress);
+  const part = known ? Math.round(Math.min(100, Math.max(0, progress)) / PROGRESS_STEP) * PROGRESS_STEP : 100;
+  const next = on ? `${known || state !== 'set' ? state : 'indeterminate'} ${part}` : undefined;
+  if (blockProgress.get(s.ptyId) === next) return;
+  if (next) blockProgress.set(s.ptyId, next);
+  else blockProgress.delete(s.ptyId);
+  renderPaneTabs(paneSessionId());
+}
+
+function blockProgressHtml(ptyId) {
+  const [state, part] = blockProgress.get(ptyId)?.split(' ') ?? [];
+  return state ? `<span class="progress ${escapeHtml(state)}" style="width:${Number(part)}%"></span>` : '';
+}
+
+function showBlockNotice(s, { title, body }) {
+  const text = [title, body]
+    .filter((x) => typeof x === 'string' && x.trim())
+    .join(': ')
+    .slice(0, 300);
+  const [sid, paneId] = s.el.closest('.pane-view')?.dataset.key.split('/') ?? [];
+  if (!text || !sid) return;
+  showToast(text, 'info', {
+    label: 'Open',
+    onClick: () => {
+      setActivePaneId(sid, paneId);
+      revealPane(sid, sid === paneSessionId());
+    },
+  });
+}
+
+// What a card says about a shell, or about the block that runs in its place.
+function shellCardTexts(s) {
+  const shell = {
+    exited: 'The shell exited',
+    failed: 'The shell did not start',
+    lost: 'Lost the connection to the shell',
+    mayRun: 'The shell may still run on the board.',
+  };
+  if (!s.block) return shell;
+  const title = shellPaneTitle(s);
+  return {
+    exited: `${title} stopped`,
+    failed: `${title} did not open`,
+    lost: `Lost the connection to ${title}`,
+    mayRun: 'It may still run.',
+  };
+}
+
 // No title takes the card away.
 function setShellCard(el, title, text, button) {
   const view = el.parentElement;
@@ -21304,7 +21407,8 @@ function setShellCard(el, title, text, button) {
 }
 
 async function restartShellPane(sid, pane) {
-  await terminalFetch(apiPath`/api/terminals/${pane.target}`, 'DELETE').catch(() => {});
+  // A block goes on, and the new view attaches to it.
+  if (!pane.block) await terminalFetch(apiPath`/api/terminals/${pane.target}`, 'DELETE').catch(() => {});
   unmountPane(sid, pane.id);
   syncPanes();
   focusActivePane();
@@ -21325,9 +21429,13 @@ async function openShellForSession(sid, folder = getSessionBaseDir(sid)) {
     showToast('This session has no folder to start a shell in', 'error');
     return;
   }
+  await showSessionPanes(sid);
+  if (await postPane(sid, { kind: 'shell', target: folder })) await revealPane(sid, true);
+}
+
+async function showSessionPanes(sid) {
   if (sid !== paneSessionId()) await openSession(sid);
   if (!hasTerminalTab() && wantsTerminalFor(sid)) exitTerminalMode(sid);
-  if (await postPane(sid, { kind: 'shell', target: folder })) await revealPane(sid, true);
 }
 
 window.addEventListener('message', (e) => {
@@ -21354,7 +21462,8 @@ window.addEventListener('message', (e) => {
     return;
   }
   if (t === 'link') {
-    openTerminalLink(m);
+    // A block gets each click as a mouse event, so only Ctrl+click is for the board.
+    if (!s.block || m.ctrl) openTerminalLink(m, s.otherHost);
     return;
   }
   if (t === 'paths') {
@@ -21367,15 +21476,32 @@ window.addEventListener('message', (e) => {
     return;
   }
   if (m.socketId !== s.socketId) return;
+  if (t === 'copied') {
+    if (m.ok) showToast('Copied to the clipboard', 'success');
+    else showToast(`Failed to copy from ${shellPaneTitle(s)}`, 'error');
+    return;
+  }
   if (t === 'ws') {
-    if (m.msg?.t === 'ready') s.retries = 0;
+    if (m.msg?.t === 'ready') {
+      s.retries = 0;
+      s.otherHost = m.msg.otherHost;
+      setBlockProgress(s, m.msg.progress);
+    } else if (m.msg?.t === 'notify') showBlockNotice(s, m.msg);
+    else if (m.msg?.t === 'progress') setBlockProgress(s, m.msg);
     else if (m.msg?.t === 'exit') {
       s.ended = true;
+      setBlockProgress(s);
       if (s === shellDrawer.frame) return dropShellDrawer();
+      if (s.block) {
+        // Its tab closes with it.
+        if (m.msg.ended) return;
+        setShellCard(el, shellCardTexts(s).exited, 'Its server stopped or does not answer.', 'Open again');
+        return;
+      }
       const clean = m.msg.code === 0 || m.msg.ended;
       setShellCard(
         el,
-        'The shell exited',
+        shellCardTexts(s).exited,
         clean ? 'Start a new shell in this pane.' : `Exit code ${m.msg.code}.`,
         'Restart',
       );
@@ -21386,12 +21512,12 @@ window.addEventListener('message', (e) => {
         return;
       }
       if (s === shellDrawer.frame) return dropShellDrawer(m.msg.msg || 'The shell did not start');
-      setShellCard(el, 'The shell did not start', m.msg.msg || 'Terminal error', 'Try again');
+      setShellCard(el, shellCardTexts(s).failed, m.msg.msg || 'Terminal error', 'Try again');
     }
   } else if (t === 'close' && !s.ended && el.isConnected) {
     if (s.retries++ < SHELL_RETRIES) setTimeout(() => el.isConnected && !s.ended && openShellFrame(s), SHELL_RETRY_MS);
     else if (s === shellDrawer.frame) dropShellDrawer('Lost the connection to the shell');
-    else setShellCard(el, 'Lost the connection to the shell', 'The shell may still run on the board.', 'Reconnect');
+    else setShellCard(el, shellCardTexts(s).lost, shellCardTexts(s).mayRun, 'Reconnect');
   }
 });
 
@@ -23802,11 +23928,14 @@ const inSplit = (sid, id, other) => !!splitSideOf(pairOf(sid, id) || {}, other);
 
 // `pane show` and `pane add --show`. The server has saved the split, and the page has its row by now. Another
 // session on screen stays there and gets a toast.
-function handlePaneShowEvent({ sessionId: sid, paneId, title, beside, alone }) {
+function handlePaneShowEvent({ sessionId: sid, paneId, title, beside, alone, from }) {
   if (paneId === 'terminal') return handleTerminalShowEvent(sid, { beside, alone });
-  const typing = terminalPaneFocused();
+  // A block in one of the panes `from` opened this one: the keys go on in the new one.
+  const focused = from && document.activeElement.closest('.pane-view')?.dataset.key;
+  const follow = !!from?.some((id) => paneViewKey(sid, id) === focused);
+  const typing = follow || terminalPaneFocused();
   if (sid === paneSessionId() && beside && inSplit(sid, paneId, beside)) {
-    selectBeside(sid, paneId, beside, activeTabId(sid));
+    selectBeside(sid, paneId, beside, follow ? paneId : activeTabId(sid));
     if (terminalCovers()) hideTerminal();
     else syncTabs();
     if (typing && !terminalSelected()) focusActivePane();
@@ -25423,7 +25552,11 @@ hub.onStatus(pushTerminalClaims);
 // A hub before SDK 1.12 has no onKeys.
 hub.onKeys?.(pushTerminalClaims);
 hub.onSettings(applyHubSettings);
-hub.handle('session.open', (p) => p.session && openSessionFromOutside(p.session, p.addon));
+hub.handle('session.open', (p) => {
+  if (!p.session) return;
+  if (p.block) return openBlockTab(p.session, p.block, p.place);
+  return openSessionFromOutside(p.session, p.addon);
+});
 hub.handle('session.find', (p) => findSessionFromHub(p));
 hub.handle('session.paste', (p) => pasteFromHub(p));
 hub.handle('task.add', (p) => addTaskFromHub(p));

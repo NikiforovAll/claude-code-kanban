@@ -234,7 +234,28 @@ describe('rex backend', () => {
     await assert.rejects(noKoffi.prepare(), /npm install -g koffi/);
     const broken = path.join(dir, 'rex.exe');
     writeFileSync(broken, 'not a program');
-    await assert.rejects(connect(new Set(), { which: () => broken, address: null }).prepare(), /spawn|rex server start failed/);
+    await assert.rejects(connect(new Set(), { which: () => broken, address: null }).prepare(), /spawn|rex server status failed/);
+  });
+
+  it('tells that it starts a server only when none runs', async () => {
+    const dir = scratchConfigDir();
+    const exe = path.join(dir, 'rex.cmd');
+    const asked = [];
+    const b = connect(new Set(), { which: () => exe, address: null });
+    b.onStarting = () => asked.push('starting');
+    let status = null;
+    b.askServer = async (verb) => {
+      asked.push(verb);
+      return verb === 'start' ? server.name : status;
+    };
+    await b.prepare();
+    assert.deepEqual(asked.splice(0), ['status', 'starting', 'start']);
+    b.ctl.close();
+    b.address = null;
+    status = server.name;
+    await until(() => !b.ctl?.open);
+    await b.prepare();
+    assert.ok(!asked.includes('start') && asked.includes('status'));
   });
 
   // Through the keeper, which holds the time limits: each fault leaves node-pty in time, with a reason.

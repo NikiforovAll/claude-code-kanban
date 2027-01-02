@@ -5503,6 +5503,27 @@ body.show-resizing iframe {
   color: var(--text-secondary);
 }
 
+.pane-tab .progress {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.pane-tab .progress.indeterminate {
+  opacity: 0.5;
+}
+
+.pane-tab .progress.pause {
+  background: var(--warning);
+}
+
+.pane-tab .progress.error {
+  background: var(--danger);
+}
+
 .pane-tab.dragging {
   opacity: 0.5;
 }

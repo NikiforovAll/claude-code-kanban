@@ -18,6 +18,8 @@ A pane is a live page or a file that shows as a tab next to Board. Use it for so
 
 Claude adds panes with `pane add <url|file>`. The board does not switch to the new pane, so your view stays put. When you ask Claude to open a file, it adds `--show` and the board goes to the pane. Any local server with a page works. `scratch ui <pad> --browser`, for example, prints a URL for the scratch viewer, which reloads itself when the pad changes.
 
+Inside Claude Code Hub with the Rex terminal backend, a pane can also show a Rex block, such as its file browser. You open it from the app launcher. See [Open Rex blocks as tabs](https://nikiforovall.blog/claude-code-hub/guides/terminal/#open-rex-blocks-as-tabs).
+
 ## Scratchpad panes
 
 In Claude Code Hub with the Scratchpads app installed, click a linked `scratchpad.json` in the session info dialog to open the pad in a pane and go to it. Click the same pad again to go to its tab. <kbd>Ctrl</kbd>+click opens the native scratch viewer window instead. Without the app, a click opens the native viewer.
@@ -109,7 +111,7 @@ Show two tabs side by side, for example the board next to a report Claude is wri
 
 <Shot themed="13b-split-view" alt="The session view split in two: the board with pending, in progress and completed tasks on the left, and an HTML pane with a Kanagawa theme preview on the right" />
 
-- Press <kbd>|</kbd> or click the split button at the right of the tab strip. The tab on screen and the tab before it show side by side. Press <kbd>|</kbd> again to end the split.
+- Press <kbd>|</kbd> or click the split button at the right of the tab strip. The tab on screen goes to the left, and the next tab shows on the right. The last tab goes to the right, with the tab before it on the left. Press <kbd>|</kbd> again to end the split.
 - Press <kbd>Ctrl+Shift+P</kbd>, type `@` and a part of the name, and press <kbd>Ctrl+Enter</kbd>. Your tab stays on its side, and the other tab shows beside it with the focus. In a split, the tab takes the place of the other side, which goes back to the row.
 - Drag a tab onto a side to show it there.
 - <kbd>Ctrl</kbd>+click (<kbd>Cmd</kbd> on macOS) a file link to open the file beside the current tab. With <kbd>Shift</kbd> too, the file opens in a pane on its own. The keyboard goes to the file.

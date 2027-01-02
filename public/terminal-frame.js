@@ -567,6 +567,16 @@
           send({ t: 'resize', cols: term.cols, rows: term.rows });
           sendTheme();
         } else if (msg.t === 'exit') state.attached = false;
+        else if (msg.t === 'copy') {
+          // Only the tab with the keyboard may write, and the board gets no text.
+          if (!doc.hasFocus()) return;
+          const copied = msg.text ? win.navigator.clipboard?.writeText(msg.text) : null;
+          Promise.resolve(copied ?? Promise.reject()).then(
+            () => up('copied', { socketId, ok: true }),
+            () => up('copied', { socketId, ok: false }),
+          );
+          return;
+        } else if (msg.t === 'notify' && doc.hasFocus()) return;
         up('ws', { socketId, msg, ...(msg.t === 'exit' && { tail: tailOf(term.buffer.active, 6) }) });
       };
       ws.onclose = (ev) => {

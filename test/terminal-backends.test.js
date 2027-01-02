@@ -1,8 +1,10 @@
-const { describe, it, beforeEach } = require('node:test');
+const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { existsSync, readFileSync } = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const WebSocket = require('ws');
 const { fakePty } = require('./helpers/fake-pty');
 const { scratchConfigDir } = require('./helpers/server');
 const { wait, until } = require('./helpers/wait');
@@ -14,7 +16,7 @@ const A = 'aaaaaaaa-0000-4000-8000-000000000001';
 const B = 'aaaaaaaa-0000-4000-8000-000000000002';
 const SHELL = process.platform === 'win32' ? 'cmd.exe' : 'sh';
 const PUBLIC = 'http://127.0.0.1:3541';
-const LIMITS = { attach: 80, prepare: 80, create: 80, end: 80, retry: 60, slow: 50, coolDown: 200 };
+const LIMITS = { attach: 80, prepare: 80, start: 400, create: 80, end: 80, retry: 60, slow: 50, coolDown: 200 };
 
 const never = () => new Promise(() => {});
 
@@ -44,7 +46,7 @@ function fakeBackend() {
     return {
       label: 'Fake',
       create: (o) => ({
-        prepare: async () => { world.strip = o.strip; await world.faults.prepare?.(); },
+        prepare: async () => { world.strip = o.strip; world.starting = o.onStarting; await world.faults.prepare?.(); },
         create: async (launch) => {
           await world.faults.create?.();
           const t = { ...launch, pid: world.nextPid++, written: [] };
@@ -271,6 +273,30 @@ describe('kept terminals', () => {
     });
   }
 
+  it('waits for a server that starts slowly, with every terminal that is asked for meanwhile', async () => {
+    const b = board();
+    world.faults = { prepare: async () => { world.starting(); await wait(200); } };
+    const made = await Promise.all([b.t.startNew({ id: A, cwd: os.tmpdir() }), b.t.startNew({ id: B, cwd: os.tmpdir() })]);
+    assert.deepEqual(made.map((r) => r.id), [A, B]);
+    assert.equal(world.made.length, 2);
+    assert.equal(b.pty.spawned.length, 0);
+    assert.equal(b.t.backendNotice(), null);
+  });
+
+  it('gives up on a server that never starts, and the next terminal does not wait', async () => {
+    const b = board();
+    world.faults = { prepare: () => { world.starting(); return never(); } };
+    const t0 = Date.now();
+    await b.t.startNew({ id: A, cwd: os.tmpdir() });
+    const took = Date.now() - t0;
+    assert.ok(took >= 380 && took < 900, `${took} ms`);
+    assert.match(b.t.backendNotice(), /Fake did not start in 0\.4 s/);
+    const t1 = Date.now();
+    await b.t.startNew({ id: B, cwd: os.tmpdir() });
+    assert.ok(Date.now() - t1 < 100);
+    assert.equal(b.pty.spawned.length, 2);
+  });
+
   it('falls back when the backend does not load, or the public address is not stable', async () => {
     world.module = () => { throw new Error('deleted'); };
     const b = board();
@@ -357,6 +383,145 @@ describe('kept terminals', () => {
     const b = board();
     await b.t.restore();
     assert.equal((await b.t.startNew({ id: A, cwd: os.tmpdir() })).id, A);
+  });
+});
+
+describe('blocks', () => {
+  const PANE = 'aaaaaaaa-0000-4000-8000-00000000000a';
+  let file;
+  let world;
+  beforeEach(() => {
+    file = path.join(scratchConfigDir(), 'not-there-yet', 'kept.json');
+    world = { opened: [], ended: [], all: 0, open: () => blockProc(), types: async () => [{ type: 'x.files', title: 'Files' }] };
+  });
+  const blockProc = () => {
+    const proc = { exits: [], detached: 0, onData() {}, onExit: (fn) => proc.exits.push(fn), write() {}, resize() {}, pause() {}, resume() {}, kill() {}, setTheme() {}, detach: () => { proc.detached++; } };
+    return proc;
+  };
+  const backends = {
+    fake: () => ({
+      label: 'Fake',
+      create: (o) => {
+        world.say = o.onBlock;
+        return {
+          prepare: async () => {}, attach: async () => new Map(), close() {},
+          blockTypes: () => world.types(), openBlock: async (want) => { world.opened.push(want); return world.open(); },
+          endBlock: async (ref) => world.ended.push(ref), endBlocks: async () => { world.all++; world.say({ t: 'empty' }); },
+        };
+      },
+    }),
+    plain: () => ({ label: 'Plain', create: () => ({ prepare: async () => {}, attach: async () => new Map(), close() {} }) }),
+  };
+  function board({ backend = 'fake', config = {}, block = { type: 'x.files' } } = {}) {
+    const pty = fakePty();
+    const events = [];
+    const t = createTerminalService({
+      config: { enabled: true, restore: true, shell: SHELL, maxSessions: 2, scrollback: 100, backend, keptFile: file, publicUrl: PUBLIC, ...config },
+      net: { EXPOSED: false, upgradeVerdict: () => null }, pty, token: TOKEN, load: () => null, save() {}, claudeDir: os.tmpdir(), which: (n) => n, isLiveElsewhere: () => false,
+      resolveCwd: () => os.tmpdir(), isAllowedFolder: () => true, liveSessions: () => [], isPidAlive: () => true, serverUrl: () => PUBLIC, log() {},
+      shellRun: async () => null, shellBlock: async () => block, knownBlocks: async () => [PANE], onBlock: (e) => events.push(e),
+      createKeeper: (o) => createKeeper({ ...o, backends, limits: { ...LIMITS, blocks: 50 } }),
+    });
+    return { t, pty, events };
+  }
+  const open = [];
+  afterEach(() => {
+    for (const close of open.splice(0)) close();
+  });
+  async function connect(t, id = PANE) {
+    const server = http.createServer().on('upgrade', (req, socket, head) => t.handleUpgrade(req, socket, head));
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address();
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/terminal/ws`, { headers: { origin: `http://localhost:${port}` } });
+    open.push(() => { ws.terminate(); server.close(); });
+    const sent = [];
+    const shown = [];
+    ws.on('message', (data, isBinary) => { if (isBinary) shown.push(data.toString()); else sent.push(JSON.parse(data.toString())); });
+    await new Promise((r) => ws.on('open', r));
+    ws.send(JSON.stringify({ t: 'hello', token: TOKEN, id, mode: 'shell', cols: 70, rows: 20 }));
+    return { sent, shown };
+  }
+
+  it('shows the first viewer what the block drew before it came', async () => {
+    world.open = () => ({ ...blockProc(), onData: (fn) => fn('drawn before') });
+    const ws = await connect(board().t);
+    await until(() => ws.shown.length);
+    assert.equal(ws.shown.join(''), 'drawn before');
+  });
+
+  it('tells the progress to a viewer that comes later', async () => {
+    const b = board();
+    const ready = (ws) => until(() => ws.sent.find((m) => m.t === 'ready'));
+    await ready(await connect(b.t));
+    world.say({ t: 'progress', id: PANE, state: 'set', progress: 40 });
+    const late = await connect(b.t);
+    await ready(late);
+    assert.deepEqual(late.sent.find((m) => m.t === 'ready').progress, { state: 'set', progress: 40 });
+  });
+
+  it('runs the block of a pane with its folder, never a shell, and marks it for the hub', async () => {
+    const b = board();
+    const ws = await connect(b.t);
+    await until(() => ws.sent.some((m) => m.t === 'ready'));
+    assert.deepEqual(world.opened, [{ id: PANE, type: 'x.files', parent: undefined, cwd: os.tmpdir(), cols: 70, rows: 20 }]);
+    assert.equal(readFileSync(`${file}.blocks`, 'utf8'), 'fake');
+    assert.equal(existsSync(file), false);
+    const [s] = b.t.list();
+    assert.deepEqual([s.block, s.survivesRestart], [true, true]);
+    assert.equal(b.pty.spawned.length, 0);
+    world.say({ t: 'empty' });
+    assert.equal(existsSync(`${file}.blocks`), false);
+  });
+
+  for (const [name, opts, fail] of [
+    ['the setting is off', { backend: null }],
+    ['the backend has no blocks', { backend: 'plain' }],
+    ['the board runs without the hub', { config: { keptFile: null } }],
+    ['the block fails', {}, () => { throw new Error('no such block'); }],
+    ['the block does not answer', {}, never],
+  ]) {
+    it(`says why and starts no shell when ${name}`, async () => {
+      if (fail) world.open = fail;
+      const b = board(opts);
+      const ws = await connect(b.t);
+      await until(() => ws.sent.some((m) => m.t === 'error'));
+      assert.ok(ws.sent.find((m) => m.t === 'error').msg);
+      assert.equal(b.pty.spawned.length, 0);
+      assert.equal(b.t.list().length, 0);
+    });
+  }
+
+  it('closes the pane of a block that is gone', async () => {
+    const b = board({ block: { type: 'x.view', parent: PANE } });
+    world.open = () => null;
+    await connect(b.t);
+    await until(() => b.events.length === 1);
+    assert.deepEqual(b.events[0], { t: 'closed', id: PANE });
+  });
+
+  it('lists the blocks in time, and none without a backend', async () => {
+    assert.deepEqual(await board().t.blockTypes(), { label: 'Fake blocks', badge: 'Fake', types: [{ type: 'x.files', title: 'Files' }] });
+    assert.equal(await board({ backend: null }).t.blockTypes(), null);
+    assert.equal(await board({ backend: 'plain' }).t.blockTypes(), null);
+    world.types = never;
+    await assert.rejects(board().t.blockTypes(), /Fake/);
+  });
+
+  it('ends blocks with the stop of the hub and with the setting, and leaves them in a restart', async () => {
+    const b = board();
+    await connect(b.t);
+    await until(() => b.t.list().length === 1);
+    b.t.shutdown();
+    assert.equal(world.all, 0);
+    assert.ok(existsSync(`${file}.blocks`));
+    await board().t.endKept();
+    assert.equal(world.all, 1);
+    assert.equal(existsSync(`${file}.blocks`), false);
+    const c = board();
+    await connect(c.t);
+    await until(() => c.t.list().length === 1);
+    c.t.setBackend('off');
+    await until(() => world.all === 2);
   });
 });
 

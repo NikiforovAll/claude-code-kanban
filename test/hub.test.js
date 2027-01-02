@@ -38,6 +38,8 @@ async function loadShim({ enabled = true, costUrl = null, marketplaceUrl = null,
     onHubActive: (active) => calls.push(['active', active]),
     pushTerminalClaims() {},
     applyHubSettings: (s) => hubSettings.push({ ...s }),
+    openBlockTab: (...a) => calls.push(['block', ...a]),
+    openSessionFromOutside: (...a) => calls.push(['open', ...a]),
     sessions: [],
     trustWaiting: new Set(),
     currentSessionId: null,
@@ -328,6 +330,22 @@ describe('inbox.open', () => {
     shim.receive(welcome({}));
     for (const id of ['1', '2']) shim.receive({ type: 'hub:action', id, action: 'inbox.open', params: {} });
     assert.deepEqual([toggles, open], [1, true]);
+  });
+});
+
+describe('session.open', () => {
+  it('opens a session, an add-on of it or a block in it', async () => {
+    const shim = await loadShim();
+    shim.receive(welcome({}));
+    const open = (params) => shim.receive({ type: 'hub:action', id: '1', action: 'session.open', params });
+    open({ session: 's1' });
+    open({ session: 's1', addon: 'a1' });
+    open({ session: 's1', block: 'x.files', place: 'beside' });
+    assert.deepEqual(shim.calls.filter(([name]) => name === 'open' || name === 'block'), [
+      ['open', 's1', undefined],
+      ['open', 's1', 'a1'],
+      ['block', 's1', 'x.files', 'beside'],
+    ]);
   });
 });
 

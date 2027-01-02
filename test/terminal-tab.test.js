@@ -471,6 +471,17 @@ describe('a split with the terminal', () => {
     assert.deepEqual([b.now(), b.wantsTerminal()], [{ tab: 'board', shown: ['board'] }, false]);
   });
 
+  it('keeps the order of the row: with the next tab, and from the last tab with the one before it', () => {
+    const split = (active, mode) => {
+      const b = board({ active, mode });
+      b.togglePaneSplit();
+      return b.now();
+    };
+    assert.deepEqual(split('p1'), { tab: 'p1', shown: ['p1', 'p2'] });
+    assert.deepEqual(split('p2'), { tab: 'p2', shown: ['p1', 'p2'] });
+    assert.deepEqual(split('p2', true), { tab: 'terminal', shown: ['terminal', 'board'] });
+  });
+
   it('opens by a drop of a tab on a side', () => {
     const b = board({ active: 'p1' });
     b.dropPaneOnSide('terminal', 'r');

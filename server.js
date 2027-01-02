@@ -66,6 +66,8 @@ const { buildDecision, decisionFileName, isDecisionFile, approvalsFrom, boardRef
 const { getClaudeDir, getArgValue, storageNamespace, isDefaultClaudeDir } = require('./lib/claude-dir');
 const { readTerminalConfig, boardEnv, expandFolder, expandTilde } = require('./lib/terminal');
 const { createTerminalClient } = require('./lib/terminal-client');
+const { createBlockPanes } = require('./lib/block-panes');
+const { hasWorkToEnd } = require('./lib/terminal-backends');
 const { kanbotOn, kanbotModel, createKanbot, findKanbotApps, readCostServer } = require('./lib/kanbot');
 const { AGENT_ID_RE } = require('./cli');
 const { createShowStore, mountShowRoutes, showBodyParser, SHOW_PATH } = require('./lib/show');
@@ -274,7 +276,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(sig, () => {
     // Ctrl+C in the hub's terminal reaches this process too. The hub first asks it to end the kept terminals,
     // then stops it with SIGTERM.
-    if (sig !== 'SIGTERM' && terminalConfig.keptFile && existsSync(terminalConfig.keptFile)) return;
+    if (sig !== 'SIGTERM' && terminalConfig.keptFile && hasWorkToEnd(terminalConfig.keptFile)) return;
     removeServerInfo();
     process.exit(0);
   });
@@ -3392,6 +3394,9 @@ const terminal = createTerminalClient({
   // project dir it started in, and cwd drifts into subdirectories.
   resolveCwd: resolveSessionFolder,
   shellRun: (id) => panes.shellPane(id)?.run || null,
+  shellBlock: (id) => blockPanes.blockOf(id),
+  knownBlocks: () => panes.blockTargets(),
+  onBlock: (event) => blockPanes.onEvent(event),
   isAllowedFolder,
   onChange: () => broadcast({ type: 'terminals-update', ids: terminal.ids(), awaitingTrust: terminal.awaitingTrust(), programStatus: terminal.programStatus(), statusSilent: terminal.statusSilent(), backendNotice: terminal.backendNotice() }),
   onExit: (id) => {
@@ -3583,6 +3588,13 @@ app.get('/api/terminals', terminalRoute(async (req, res) => {
   });
 }));
 
+// The blocks that the terminal backend can show in a pane. A backend that is off or does not answer has none.
+app.get('/api/terminal/blocks', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const list = terminal.unavailableReason() ? null : await terminal.blockTypes().catch(() => null);
+  res.json(list ?? { types: [] });
+});
+
 // The hub calls it before it stops this board: a kill does not reach a terminal kept outside of it.
 app.post('/api/terminals/end-all', terminalRoute(async (req, res) => {
   if (!terminal.authorized(req.get('x-terminal-token'))) return res.status(401).json({ error: 'invalid terminal token' });
@@ -3601,6 +3613,12 @@ app.get('/api/terminals/stats', terminalRoute(async (_req, res) => {
 }));
 
 app.delete('/api/terminals/:id', terminalRoute(async (req, res) => {
+  const pane = terminal.authorized(req.get('x-terminal-token')) && panes.shellPane(req.params.id);
+  if (pane?.block) {
+    panes.remove(pane.sessionId, pane.id);
+    await blockPanes.end(pane);
+    return res.status(204).end();
+  }
   const err = await terminal.end(req.params.id, req.get('x-terminal-token'));
   if (err === 'auth') return res.status(401).json({ error: 'invalid terminal token' });
   if (err === 'not-found') return res.status(404).json({ error: 'no such terminal' });
@@ -4671,7 +4689,8 @@ const MAX_SHELL_RUN = 1000;
 // The target names the folder; the pane's target becomes a fresh PTY id, which the board's frame
 // starts in shell mode on first attach. `resolveSessionFolder` gives that id the folder, and
 // `shellRun` the command each start of the shell types and runs.
-async function resolveShellPane(target, _base, run) {
+async function resolveShellPane(target, _base, body) {
+  const { run, block } = body;
   const reason = terminal.unavailableReason();
   if (reason) throw previewError(409, `The terminal is off: ${reason}`, 'terminal_off');
   if (!path.isAbsolute(target) || !isAllowedFolder(target)) {
@@ -4680,7 +4699,9 @@ async function resolveShellPane(target, _base, run) {
   if (run !== undefined && (typeof run !== 'string' || /[\r\n]/.test(run) || run.length > MAX_SHELL_RUN)) {
     throw previewError(400, `run must be one line of at most ${MAX_SHELL_RUN} characters`, 'bad_run');
   }
-  return { kind: 'shell', target: crypto.randomUUID(), cwd: await fs.realpath(target), run: run?.trim() || undefined };
+  const pane = { kind: 'shell', target: crypto.randomUUID(), cwd: await fs.realpath(target) };
+  if (block === undefined) return { ...pane, run: run?.trim() || undefined };
+  return { ...pane, ...(await blockPanes.resolve(body)) };
 }
 
 // A message target is a session log message id, which the board resolves when it shows the pane.
@@ -4712,6 +4733,12 @@ function otherTabs(sessionId) {
   };
 }
 const changeTabRow = (sessionId, change, others = otherTabs(sessionId)) => panes.changeRow(sessionId, others, change);
+const blockPanes = createBlockPanes({
+  panes,
+  terminal,
+  placeBeside: (sessionId, id, beside) => changeTabRow(sessionId, { kind: 'beside', id, beside }),
+  broadcast,
+});
 const isClosedTab = (sessionId, id) => panes.get(sessionId).row.closed.includes(id);
 function openTab(sessionId, id) {
   if (isClosedTab(sessionId, id)) changeTabRow(sessionId, { kind: 'open', id });
@@ -4745,10 +4772,10 @@ app.get('/api/panes/:sessionId', (req, res) => {
 
 app.post('/api/panes/:sessionId', async (req, res) => {
   try {
-    const { target, base, title, kind, show, run } = req.body || {};
+    const { target, base, title, kind, show } = req.body || {};
     if (typeof target !== 'string' || !target) throw previewError(400, 'target is required', 'bad_target');
-    const resolved = await (PANE_RESOLVERS.get(kind) ?? resolvePaneTarget)(target, base, run);
-    res.json(panes.add(req.params.sessionId, { ...resolved, title, show: show === true }));
+    const resolved = await (PANE_RESOLVERS.get(kind) ?? resolvePaneTarget)(target, base, req.body);
+    res.json(panes.add(req.params.sessionId, { ...resolved, title: title || resolved.title, show: show === true }));
   } catch (error) {
     paneRouteError(res, error, 'POST /api/panes');
   }
@@ -4884,7 +4911,8 @@ app.delete('/api/panes/:sessionId/:paneId', (req, res) => {
   const pane = panes.get(sessionId).panes.find((p) => p.id === paneId);
   const layout = panes.remove(sessionId, paneId);
   if (!layout) return paneRouteError(res, noPaneError(sessionId, paneId), 'DELETE /api/panes/:paneId');
-  if (pane?.kind === 'shell') terminal.end(pane.target, terminal.token).catch(() => {});
+  if (pane?.block) blockPanes.end(pane);
+  else if (pane?.kind === 'shell') terminal.end(pane.target, terminal.token).catch(() => {});
   res.json({ layout });
 });
 // #endregion
