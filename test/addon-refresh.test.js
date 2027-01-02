@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createAddonStore, refreshNotes, addAndRefresh } = require('../lib/addons');
 const { scratchConfigDir, startServer } = require('./helpers/server');
+const { freePort } = require('./helpers/free-port');
 
 const svg = (x) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M${x} 1h2"/></svg>`;
 const PROJECT = path.resolve(os.tmpdir(), 'app');
@@ -246,13 +247,6 @@ describe('refresh on a board', () => {
   const SID = '11111111-1111-4111-8111-111111111111';
   const SID2 = '22222222-2222-4222-8222-222222222222';
   const SERVER = `require('http').createServer((q, r) => r.end(String(process.pid))).listen(process.env.PORT, '127.0.0.1')`;
-  const freePort = () =>
-    new Promise((resolve) => {
-      const srv = require('node:net').createServer().listen(0, '127.0.0.1', () => {
-        const { port } = srv.address();
-        srv.close(() => resolve(port));
-      });
-    });
 
   // One add-on in two sessions, one project and every session, as addons.json of an older board holds it.
   function seed(configDir, folder, port) {

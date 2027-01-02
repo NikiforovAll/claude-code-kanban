@@ -3,6 +3,7 @@ const { once } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { randomPort } = require('./free-port');
 
 // A Windows watcher under an 8.3 short path crashes the server.
 const scratchConfigDir = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'cck-server-')));
@@ -11,7 +12,7 @@ const scratchConfigDir = () => fs.realpathSync.native(fs.mkdtempSync(path.join(o
 async function launchServer(dir) {
   const env = { ...process.env, CCK_TERMINALS_FILE: path.join(dir, 'terminals.json'), CCK_ADDON_PORTS_FILE: path.join(dir, 'addon-ports.json') };
   for (const k of ['CCK_URL', 'CLAUDE_CONFIG_DIR', 'CLAUDE_HUB', 'HUB_URL', 'HUB_APP_SETTINGS', 'HUB_APP_URL', 'HUB_KEPT_TERMINALS', 'CCK_TERMINAL_SERVER', 'PORT']) delete env[k];
-  const child = spawn(process.execPath, [path.join(__dirname, '../../server.js'), '--port', '0', '--dir', dir], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [path.join(__dirname, '../../server.js'), '--port', String(randomPort()), '--dir', dir], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   const stop = async () => {
     const gone = once(child, 'exit');
     child.kill();

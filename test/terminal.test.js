@@ -8,6 +8,7 @@ const path = require('node:path');
 const { fakePty } = require('./helpers/fake-pty');
 const { QUERY_REPLY } = require('../lib/program-status');
 const { createTerminalService, shellArgs, claudeCommand, readTerminalConfig, resolveShell, effectiveShell, claudeArgsFor, expandFolder, parseNewSpec, findPickProcess, ptyEnv } = require('../lib/terminal');
+const { listen, randomPort } = require('./helpers/free-port');
 
 let WebSocket = null;
 let ptyAvailable = false;
@@ -26,7 +27,7 @@ function startServer(extraArgs) {
   // under one (fs-event.c), which kills the server the first time it writes to .cck.
   const dir = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), 'cck-term-')));
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js'), ...extraArgs], {
-    env: { ...process.env, PORT: '0', CLAUDE_CONFIG_DIR: dir, CCK_ADDON_PORTS_FILE: path.join(dir, 'addon-ports.json'), CCK_TERMINAL_TOKEN: TOKEN, CLAUDE_HUB: '', HUB_APP_SETTINGS: '', HUB_APP_URL: '', HUB_KEPT_TERMINALS: '' },
+    env: { ...process.env, PORT: String(randomPort()), CLAUDE_CONFIG_DIR: dir, CCK_ADDON_PORTS_FILE: path.join(dir, 'addon-ports.json'), CCK_TERMINAL_TOKEN: TOKEN, CLAUDE_HUB: '', HUB_APP_SETTINGS: '', HUB_APP_URL: '', HUB_KEPT_TERMINALS: '' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const port = new Promise((resolve, reject) => {
@@ -1092,10 +1093,11 @@ describe('terminal restore', { concurrency: true }, () => {
     const live = [{ pid: 4242, sessionId: B, startedAt: Date.now() + 1000 }];
     const { t } = service(false, null, { live });
     assert.equal((await t.startNew({ id: FRESH, cwd: os.tmpdir(), resume: B })).id, FRESH);
-    await until(() => t.claudePids()[FRESH] === 4242, 'claude pid');
-    assert.equal(t.list()[0].claudeExited, false);
+    await until(() => t.claudePids()[FRESH] === 4242);
+    assert.deepEqual([t.claudePids()[FRESH], t.list()[0].claudeExited], [4242, false]);
     live.length = 0;
-    await until(() => t.list()[0].claudeExited, 'claude exit');
+    await until(() => t.list()[0].claudeExited);
+    assert.equal(t.list()[0].claudeExited, true);
     t.shutdown();
   });
 
@@ -1229,7 +1231,7 @@ describe('terminal whose program ended', { skip: !WebSocket }, () => {
       pty, token: TOKEN, claudeDir: os.tmpdir(), which: (n) => n, isLiveElsewhere: () => false, resolveCwd: () => null, liveSessions: () => [],
     });
     const server = http.createServer().on('upgrade', (req, socket, head) => t.handleUpgrade(req, socket, head));
-    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    await listen(server);
     const spawn = pty.spawn;
     let resizes = 0;
     let kills = 0;
@@ -1275,8 +1277,7 @@ describe('terminal reopen', { skip: !WebSocket }, () => {
     });
     const server = http.createServer();
     server.on('upgrade', (req, socket, head) => t.handleUpgrade(req, socket, head));
-    await new Promise((r) => server.listen(0, '127.0.0.1', r));
-    const port = server.address().port;
+    const port = await listen(server);
     const sockets = [];
     const ready = async () => {
       const got = await session(port, { id: A, mode: 'shell' }, (g) => g.control.some((m) => m.t === 'ready'));

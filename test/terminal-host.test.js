@@ -6,6 +6,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { createTerminalClient } = require('../lib/terminal-client');
+const { listen } = require('./helpers/free-port');
 
 let ptyAvailable = false;
 try {
@@ -18,7 +19,6 @@ const TOKEN = 'b'.repeat(64);
 const SHELL = process.platform === 'win32' ? 'cmd.exe' : 'sh';
 const SHELL_ID = '22222222-3333-4444-5555-666666666666';
 const KNOWN = '22222222-3333-4444-5555-777777777777';
-const BLOCK_MS = 2000;
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -81,8 +81,7 @@ describe('terminal host process', { skip: !ptyAvailable }, () => {
     });
     server = http.createServer();
     server.on('upgrade', (req, socket, head) => terminal.handleUpgrade(req, socket, head));
-    await new Promise((r) => server.listen(0, '127.0.0.1', r));
-    port = server.address().port;
+    port = await listen(server);
     terminal.setServerUrl(`http://127.0.0.1:${port}`);
     assert.equal(await terminal.started, null);
   });
@@ -115,13 +114,13 @@ describe('terminal host process', { skip: !ptyAvailable }, () => {
     assert.equal(terminal.hasTerminal(listed.terminalId), true);
     assert.equal(terminal.hasTerminal('00000000-0000-4000-8000-000000000000'), false);
 
-    const result = next('result');
-    viewer.send({ t: 'go', ms: BLOCK_MS });
-    const blockedUntil = Date.now() + BLOCK_MS;
-    while (Date.now() < blockedUntil) { /* cck busy */ }
-    const { latencies } = await result;
-    assert.ok(latencies.length >= 3, `keys answered while blocked: ${latencies.length}`);
-    assert.ok(Math.max(...latencies) < BLOCK_MS / 2, `slowest echo ${Math.max(...latencies)} ms`);
+    const done = path.join(stubDir, 'typed');
+    viewer.send({ t: 'go', keys: 3, done });
+    // Nothing of cck runs here, so an echo that needs cck never comes, however slow the computer is.
+    const sleeper = new Int32Array(new SharedArrayBuffer(4));
+    const end = Date.now() + 15000;
+    while (!fs.existsSync(done) && Date.now() < end) Atomics.wait(sleeper, 0, 0, 20);
+    assert.ok(fs.existsSync(done), 'the keys got no echo while cck was blocked');
   });
 
   it('restarts a crashed host and resumes from the saved list', async () => {

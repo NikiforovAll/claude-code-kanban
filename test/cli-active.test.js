@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { listen } = require('./helpers/free-port');
 
 const SERVER = path.join(__dirname, '..', 'server.js');
 
@@ -57,7 +58,7 @@ async function withBoard(fn, { groups = GROUPS, sessions = SESSIONS, running = [
     res.statusCode = 404;
     res.end('{}');
   });
-  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  await listen(srv);
   try {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cck-cli-active-'));
     const run = (args) => new Promise((resolve) => {

@@ -1,10 +1,12 @@
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const express = require('express');
 const { createShowStore, mountShowRoutes, showBodyParser, SHOW_PATH } = require('../lib/show');
+const { listen } = require('./helpers/free-port');
 
 const TOKEN = 't'.repeat(64);
 const TERMINAL = 'dddddddd-0000-0000-0000-000000000001';
@@ -43,9 +45,9 @@ function board(root, saved = {}) {
   return { app, store, events, state };
 }
 
-async function listen(app) {
-  const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
-  const base = `http://127.0.0.1:${server.address().port}`;
+async function serve(app) {
+  const server = http.createServer(app);
+  const base = `http://127.0.0.1:${await listen(server)}`;
   const call = async (method, url, body, token = TOKEN) => {
     const headers = { 'content-type': 'application/json' };
     if (token) headers['x-terminal-token'] = token;
@@ -83,7 +85,7 @@ describe('show routes', () => {
   before(async () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'cck-show-'));
     b = board(root);
-    api = await listen(b.app);
+    api = await serve(b.app);
   });
 
   after(() => {
@@ -240,7 +242,7 @@ describe('show routes', () => {
   it('reads the posts back after a restart', async () => {
     const before = await api.call('GET', showUrl());
     const again = board(root, b.state.map);
-    const api2 = await listen(again.app);
+    const api2 = await serve(again.app);
     try {
       const after = await api2.call('GET', showUrl());
       assert.deepEqual(after.body, before.body);
@@ -296,7 +298,7 @@ describe('dock route', () => {
   before(async () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'cck-dock-'));
     b = board(root);
-    api = await listen(b.app);
+    api = await serve(b.app);
   });
 
   after(() => {
@@ -356,7 +358,7 @@ describe('show claims', () => {
   before(async () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'cck-show-claim-'));
     b = board(root);
-    api = await listen(b.app);
+    api = await serve(b.app);
   });
 
   after(() => {

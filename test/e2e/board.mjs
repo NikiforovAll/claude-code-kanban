@@ -5,9 +5,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { freePort, listen } from '../helpers/free-port.js';
 import { probe } from './probe.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
@@ -35,16 +35,6 @@ export async function waitFor(fn, what, ms = 15000) {
     if (Date.now() > end) throw new Error(`timed out waiting for ${what} (last: ${JSON.stringify(last)})`);
     await wait(50);
   }
-}
-
-export function freePort() {
-  return new Promise((resolve, reject) => {
-    const s = net.createServer().listen(0, '127.0.0.1', () => {
-      const { port } = s.address();
-      s.close(() => resolve(port));
-    });
-    s.on('error', reject);
-  });
 }
 
 const transcriptLine = (sessionId, cwd) =>
@@ -138,8 +128,7 @@ function closePalette() {
 
 async function serve(answer) {
   const server = http.createServer(answer);
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  return { server, port: server.address().port };
+  return { server, port: await listen(server) };
 }
 
 async function hubPage() {

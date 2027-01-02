@@ -41,7 +41,8 @@ const line = (mark, file, text) => console.log(`${mark} ${path.basename(file).pa
 const totals = { passed: 0, failed: 0, skipped: 0 };
 const tests = run({
   files,
-  concurrency: Math.max(1, Math.floor(os.availableParallelism() / 2)),
+  // More boards with a Chrome each slow the computer of the user, and the waits of the tests run out.
+  concurrency: Math.min(3, Math.max(1, Math.floor(os.availableParallelism() / 2))),
   env: { ...process.env, TEMP: dir, TMP: dir, TMPDIR: dir },
   signal: stop.signal,
   timeout: 10 * 60_000,

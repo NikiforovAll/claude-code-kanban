@@ -2,10 +2,12 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { writeFileSync, mkdirSync, mkdtempSync, rmSync } = require('fs');
 const path = require('path');
+const http = require('http');
 const os = require('os');
 const express = require('express');
 
 const { createPreviewAssets } = require('../lib/preview-assets');
+const { listen } = require('./helpers/free-port');
 
 describe('preview assets', () => {
   let root;
@@ -25,10 +27,8 @@ describe('preview assets', () => {
     base = assets.baseFor(path.join(root, 'page', 'index.html'));
     const app = express();
     assets.mount(app);
-    await new Promise((resolve) => {
-      server = app.listen(0, '127.0.0.1', resolve);
-    });
-    origin = `http://127.0.0.1:${server.address().port}`;
+    server = http.createServer(app);
+    origin = `http://127.0.0.1:${await listen(server)}`;
   });
   after(() => {
     server.close();

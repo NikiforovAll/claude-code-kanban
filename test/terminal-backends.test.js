@@ -10,6 +10,7 @@ const { scratchConfigDir } = require('./helpers/server');
 const { wait, until } = require('./helpers/wait');
 const { createKeeper } = require('../lib/terminal-backends');
 const { createTerminalService, readTerminalConfig } = require('../lib/terminal');
+const { listen } = require('./helpers/free-port');
 
 const TOKEN = 'a'.repeat(64);
 const A = 'aaaaaaaa-0000-4000-8000-000000000001';
@@ -430,8 +431,7 @@ describe('blocks', () => {
   });
   async function connect(t, id = PANE) {
     const server = http.createServer().on('upgrade', (req, socket, head) => t.handleUpgrade(req, socket, head));
-    await new Promise((r) => server.listen(0, '127.0.0.1', r));
-    const { port } = server.address();
+    const port = await listen(server);
     const ws = new WebSocket(`ws://127.0.0.1:${port}/api/terminal/ws`, { headers: { origin: `http://localhost:${port}` } });
     open.push(() => { ws.terminate(); server.close(); });
     const sent = [];

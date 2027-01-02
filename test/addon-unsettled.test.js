@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createAddonUnsettled, MAX_COUNT } = require('../lib/addon-unsettled');
 const { scratchConfigDir, startServer } = require('./helpers/server');
+const { freePort, listen } = require('./helpers/free-port');
 
 const S1 = '11111111-1111-4111-8111-111111111111';
 const S2 = '22222222-2222-4222-8222-222222222222';
@@ -135,10 +136,6 @@ describe('the number of unsettled items on a board', () => {
     actions: { answer: { description: 'The answer' } },
   };
   const ask = { input: 'ask', data: {} };
-  const listen = async (server) => {
-    await new Promise((r) => server.listen(0, '127.0.0.1', r));
-    return server.address().port;
-  };
   before(async () => {
     dir = scratchConfigDir();
     folder = fs.mkdtempSync(path.join(os.tmpdir(), 'cck-unsettled-'));
@@ -146,9 +143,7 @@ describe('the number of unsettled items on a board', () => {
     const project = path.join(dir, 'projects', 'demo');
     fs.mkdirSync(project, { recursive: true });
     for (const id of [S1, S2]) fs.writeFileSync(path.join(project, `${id}.jsonl`), `${JSON.stringify({ type: 'user', uuid: id, sessionId: id, cwd: dir, timestamp: new Date().toISOString(), message: { role: 'user', content: 'Demo' } })}\n`);
-    const probe = http.createServer();
-    own = await listen(probe);
-    await new Promise((r) => probe.close(r));
+    own = await freePort();
     // In the file, because an add over the API needs the token of a terminal, which is off here.
     const stored = (id, port, run) => ({ id, url: `http://localhost:${port}/`, title: id, place: 'rail', run, cwd: folder, contract, addedAt: Date.now() });
     fs.mkdirSync(path.join(dir, '.cck'), { recursive: true });

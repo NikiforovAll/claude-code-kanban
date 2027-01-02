@@ -14,7 +14,7 @@ const ROOT = path.join(__dirname, '..');
 const STUB = fs.readFileSync(path.join(ROOT, 'public', 'vendor', 'claude-hub-sdk.js'), 'utf8');
 const FAKE_SDK = path.join(__dirname, 'fixture', 'hub-sdk-server.js');
 // The hub's own server SDK, when the viewer sits in the claude-code-hub repo.
-const HUB_SDK = path.resolve(ROOT, '..', '..', '..', '..', '..', 'packages', 'claude-hub-sdk', 'src', 'server.js');
+const HUB_SDK = path.resolve(ROOT, '..', '..', '..', '..', '..', '..', '..', 'packages', 'claude-hub-sdk', 'src', 'server.js');
 const ENDED = 'swarm-add-csv-export-to-the-a3f9c2';
 const RUNNING = 'swarm-running-a3f9c2';
 

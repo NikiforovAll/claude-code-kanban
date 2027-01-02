@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
-import { afterEvent, freePort, is, openPage, sessionReady, startBoard } from './board.mjs';
+import { freePort } from '../helpers/free-port.js';
+import { afterEvent, is, openPage, sessionReady, startBoard } from './board.mjs';
 
 // Its process outlives a board that is killed, so it leaves its id for the runner.
 const SERVER = `require('node:fs').writeFileSync('../calls.pid', String(process.pid));

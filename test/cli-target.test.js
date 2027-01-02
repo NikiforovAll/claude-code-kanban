@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
-const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { freePort, listen } = require('./helpers/free-port');
 
 const SERVER = path.join(__dirname, '..', 'server.js');
 
@@ -42,7 +42,7 @@ describe('CLI server resolution', { concurrency: true }, () => {
       res.setHeader('Content-Type', 'application/json');
       res.end('{"sticky":[],"pinned":[]}');
     });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    await listen(srv);
     try {
       const dir = tempConfigDir({ port: srv.address().port, pid: process.pid });
       await runCli(['project', 'list', '--json'], { CLAUDE_CONFIG_DIR: dir });
@@ -55,7 +55,7 @@ describe('CLI server resolution', { concurrency: true }, () => {
   it('refuses a beacon whose server is dead instead of falling back to 3541', async () => {
     const hits = [];
     const srv = http.createServer((req, res) => { hits.push(req.url); res.end('[]'); });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    await listen(srv);
     try {
       const child = spawn(process.execPath, ['-e', '']);
       await new Promise((r) => child.on('exit', r));
@@ -82,7 +82,7 @@ describe('CLI server resolution', { concurrency: true }, () => {
       res.setHeader('Content-Type', 'application/json');
       res.end('[]');
     });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    await listen(srv);
     try {
       const dir = tempConfigDir({ port: 9, pid: 999999999 });
       const { code } = await runCli(['project', 'list', '--json'], {
@@ -104,7 +104,7 @@ describe('CLI server resolution', { concurrency: true }, () => {
       res.end('{"session":"s1","cwd":"."}');
     });
     const boards = [board(), board()];
-    await Promise.all(boards.map((s) => new Promise((r) => s.listen(0, '127.0.0.1', r))));
+    await Promise.all(boards.map(listen));
     try {
       const [ownerPort, pinnedPort] = boards.map((s) => s.address().port);
       const dir = tempConfigDir({ port: ownerPort, pid: process.pid });
@@ -133,7 +133,7 @@ describe('CLI server resolution', { concurrency: true }, () => {
         res.end('{"session":"s1","cwd":"."}');
       });
     });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    await listen(srv);
     try {
       const dir = tempConfigDir({ port: srv.address().port, pid: process.pid }, 't');
       const argv = ['dispatch', 'start', '--spec', 'x', '--cwd', dir, '--name', 'a', '--group', 'g', '--', '--permission-mode', 'auto', '--worktree'];
@@ -158,7 +158,7 @@ describe('CLI server resolution', { concurrency: true }, () => {
         res.end('{"session":"s1","cwd":"."}');
       });
     });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    await listen(srv);
     try {
       const dir = tempConfigDir({ port: srv.address().port, pid: process.pid }, 't');
       const base = ['dispatch', 'start', '--spec', 'x', '--cwd', dir];
@@ -201,7 +201,7 @@ describe('CLI server resolution', { concurrency: true }, () => {
         res.end(JSON.stringify({ id: other }));
       });
     });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    await listen(srv);
     try {
       const dir = tempConfigDir({ port: srv.address().port, pid: process.pid }, 't');
       const env = { CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_SESSION_ID: self, CLAUDE_CODE_TASK_LIST_ID: '' };
@@ -248,7 +248,7 @@ describe('CLI server resolution', { concurrency: true }, () => {
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ running }));
     });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    await listen(srv);
     try {
       const dir = tempConfigDir({ port: srv.address().port, pid: process.pid }, 't');
       const env ={ CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_SESSION_ID: parent };
@@ -296,7 +296,7 @@ describe('CLI server resolution', { concurrency: true }, () => {
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ sessions }));
     });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    await listen(srv);
     try {
       const dir = tempConfigDir({ port: srv.address().port, pid: process.pid });
       const mine = await runCli(['terminal', 'list'], { CLAUDE_CONFIG_DIR: dir, CLAUDE_CODE_SESSION_ID: self });
@@ -399,7 +399,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       res.setHeader('Content-Type', 'application/json');
       res.end(req.url.startsWith('/api/session/resolve') ? '{"id":"aaaa1111-full"}' : '[{"id":"1","status":"pending","subject":"Fix login"}]');
     });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    await listen(srv);
     try {
       const own = { ...env(), PORT: String(srv.address().port), CLAUDE_CODE_SESSION_ID: 'aaaa1111-full' };
       const { code, stdout } = await runCli(['task', 'list'], own);
@@ -473,7 +473,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       if (req.url.startsWith('/api/rate-limits')) return res.end('{}');
       res.end(JSON.stringify([session]));
     });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    await listen(srv);
     try {
       const own = { ...env(), PORT: String(srv.address().port), CLAUDE_CODE_SESSION_ID: 'abcdef' };
       const [view, plan, agents] = await Promise.all(['view', 'plan', 'agents'].map((verb) => runCli(['session', verb], own)));
@@ -505,7 +505,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
         res.end(JSON.stringify({ rev: 1, panes: [pane], updatedAt: 1 }));
       });
     });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    await listen(srv);
     try {
       const cliEnv = { CLAUDE_CONFIG_DIR: tempConfigDir(), PORT: String(srv.address().port) };
       const run = (args) => runCli(['pane', ...args, '--session', 'abcdef'], cliEnv);
@@ -555,7 +555,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
         res.end(JSON.stringify({ pane: { id: `p${++n}`, kind: 'markdown', target, title: 'T' }, added: true }));
       });
     });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    await listen(srv);
     try {
       const cliEnv = { CLAUDE_CONFIG_DIR: tempConfigDir(), PORT: String(srv.address().port) };
       const run = (args) => runCli(['pane', ...args, '--session', 'abcdef'], cliEnv);
@@ -604,7 +604,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
         res.end(JSON.stringify({ global: [global], session: [own] }));
       });
     });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    await listen(srv);
     try {
       const cliEnv = { CLAUDE_CONFIG_DIR: tempConfigDir(), PORT: String(srv.address().port) };
       const run = (args, from = '') => runCli(['addon', ...args, '--session', 'abcdef'], { ...cliEnv, CLAUDE_CODE_SESSION_ID: from, PREVIEW_SESSION: '' });
@@ -654,7 +654,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
         res.end(JSON.stringify({ global: [], ...(!old && { project: [item], projectPath: 'C:/app' }), session: [] }));
       });
     });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    await listen(srv);
     try {
       const dir = tempConfigDir();
       const run = (args) => runCli(['addon', ...args], { CLAUDE_CONFIG_DIR: dir, PORT: String(srv.address().port), CLAUDE_CODE_SESSION_ID: 'abcdef' });
@@ -713,7 +713,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
           return json({ panes: o.panes ?? [] });
         });
       });
-      await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+      await listen(srv);
       const { port } = srv.address();
       const dir = tempConfigDir({ port, pid: process.pid }, 'tok');
       const run = (args, env = {}) => runCli(args, { CLAUDE_CONFIG_DIR: dir, PORT: String(port), CCK_TERMINAL_ID: T1, ...env });
@@ -958,7 +958,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
         res.end(JSON.stringify({ addon: { id: 'a3', title: 'Daily', ...JSON.parse(raw) }, added: true }));
       });
     });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    await listen(srv);
     try {
       const configDir = tempConfigDir();
       const port = srv.address().port;
@@ -991,10 +991,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
   it('addon add --manifest --offline writes the global entry from addon.json with no board, and a repeat updates it', async () => {
     const configDir = tempConfigDir();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cck-addon-'));
-    const probe = net.createServer().listen(0, '127.0.0.1');
-    await new Promise((r) => probe.once('listening', r));
-    const { port } = probe.address();
-    await new Promise((r) => probe.close(r));
+    const port = await freePort();
     const manifest = { manifest: 1, kind: 'addon', id: 'git-changes', title: 'Changes', icon: '±', url: `http://localhost:${port}/?cwd={cwd}`, run: 'node server.js' };
     fs.writeFileSync(path.join(dir, 'addon.json'), JSON.stringify(manifest));
     const cliEnv = { CLAUDE_CONFIG_DIR: configDir, PORT: '1' };
@@ -1127,7 +1124,7 @@ describe('CLI argument parsing', { concurrency: true }, () => {
       if (req.method === 'DELETE') removed.push(req.url.split('/').pop());
       res.end(JSON.stringify(req.url.startsWith('/api/session/resolve') ? { id: 'abcdef12-full' } : { rev: 1, panes }));
     });
-    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    await listen(srv);
     try {
       const env = { CCK_URL: `http://127.0.0.1:${srv.address().port}` };
       const rm = (word) => runCli(['pane', 'rm', word, '--session', 'abcdef12'], env);

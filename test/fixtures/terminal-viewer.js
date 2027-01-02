@@ -1,5 +1,6 @@
 // A terminal viewer in its own process, so it keeps typing while the test's thread is blocked.
-// argv: port, token, session id. Reports the slowest echo of keys typed over `ms`.
+// argv: port, token, session id. Writes the file `done` after the echo of `keys` keys.
+const fs = require('node:fs');
 const WebSocket = require('ws');
 
 const [port, token, id] = process.argv.slice(2);
@@ -19,21 +20,15 @@ ws.on('message', (d, bin) => {
 
 function echo(mark) {
   return new Promise((resolve) => {
-    const t = Date.now();
-    waiting = { mark, done: () => { waiting = null; resolve(Date.now() - t); } };
+    waiting = { mark, done: resolve };
     ws.send(JSON.stringify({ t: 'in', d: `echo ${mark}\r` }));
   });
 }
 
 process.on('message', async (msg) => {
   if (msg.t !== 'go') return;
-  const latencies = [];
-  const end = Date.now() + msg.ms;
-  for (let i = 0; Date.now() < end; i++) {
-    latencies.push(await echo(`mk${i}-${process.pid}`));
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  process.send({ t: 'result', latencies });
+  for (let i = 0; i < msg.keys; i++) await echo(`mk${i}-${process.pid}`);
+  fs.writeFileSync(msg.done, '');
   ws.close();
   process.disconnect();
 });

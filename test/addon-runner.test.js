@@ -10,6 +10,7 @@ const { createAddonPorts } = require('../lib/addon-ports');
 const { createAddonRunner } = require('../lib/addon-runner');
 const { isPidAlive } = require('../lib/live-sessions');
 const { listeners, startTime, parseNetstat, parseSs } = require('../lib/port-owner');
+const { freePort } = require('./helpers/free-port');
 
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cck-addon-runner-'));
 
@@ -196,13 +197,6 @@ describe('the server on the port of an add-on', () => {
   const DEAD = 2 ** 31 - 2;
   const listen = `require('net').createServer().listen(+process.env.PORT, '127.0.0.1')`;
   const run = `node -e "${listen}"`;
-  const freePort = () =>
-    new Promise((resolve) => {
-      const srv = require('node:net').createServer().listen(0, '127.0.0.1', () => {
-        const { port } = srv.address();
-        srv.close(() => resolve(port));
-      });
-    });
   const until = async (test) => {
     for (let i = 0; i < 100; i++) {
       if (await test()) return;
@@ -297,23 +291,6 @@ describe('the server on the port of an add-on', () => {
     assert.equal((await listeners(port)).length, 1);
   });
 
-  it('knows its server after the shell has ended, and stops it', async (t) => {
-    const { board } = computer(t);
-    const port = await freePort();
-    const dir = tmpDir();
-    fs.writeFileSync(path.join(dir, 'server.js'), listen);
-    fs.writeFileSync(path.join(dir, 'start.js'), `require('child_process').spawn(process.execPath, ['server.js'], { detached: true, stdio: 'ignore' }).unref(); setTimeout(() => process.exit(), 1500)`);
-    const entry = { id: 'a1', title: 'Review', url: `http://127.0.0.1:${port}/`, port, run: 'node start.js', cwd: dir };
-    const one = board();
-    assert.deepEqual(await one.ensure(entry), { state: 'up' });
-    await one.recorded();
-    await new Promise((r) => setTimeout(r, 2500));
-    assert.deepEqual(await one.ensure(entry), { state: 'up' });
-    assert.deepEqual([one.owns(entry), await one.status(entry)], [true, 'running']);
-    assert.equal(await one.stop(entry), null);
-    assert.deepEqual([await one.status(entry), one.records.servers()], ['stopped', []]);
-  });
-
   const slowExit = "const s = require('net').createServer().listen(+process.env.PORT, '127.0.0.1'); process.on('SIGTERM', () => { s.close(); setTimeout(() => process.exit(), 600); });";
   const noExit = `${listen}; process.on('SIGTERM', () => {});`;
   const stops = [
@@ -344,6 +321,8 @@ describe('the server on the port of an add-on', () => {
       if (shell === 'ended') {
         fs.writeFileSync(file('end'), '');
         await until(() => !isPidAlive(Number(fs.readFileSync(file('shell.pid'), 'utf8'))));
+        assert.deepEqual(await one.ensure(entry), { state: 'up' });
+        assert.deepEqual([one.owns(entry), await one.status(entry)], [true, 'running']);
       }
       assert.equal(await one.stop(entry), null);
       assert.deepEqual([await one.status(entry), isPidAlive(pid), one.records.servers()], ['stopped', false, []]);

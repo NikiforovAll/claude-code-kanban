@@ -1,10 +1,12 @@
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const express = require('express');
 const { createAskStore, mountAskRoutes, askBodyParser, ASK_PATH } = require('../lib/ask');
+const { listen } = require('./helpers/free-port');
 
 const TOKEN = 't'.repeat(64);
 const TERMINAL = 'dddddddd-0000-0000-0000-000000000001';
@@ -29,9 +31,9 @@ function board() {
   return { app, store, events };
 }
 
-async function listen(app) {
-  const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
-  const base = `http://127.0.0.1:${server.address().port}`;
+async function serve(app) {
+  const server = http.createServer(app);
+  const base = `http://127.0.0.1:${await listen(server)}`;
   const call = async (method, url, body, token = TOKEN) => {
     const headers = { 'content-type': 'application/json' };
     if (token) headers['x-terminal-token'] = token;
@@ -56,7 +58,7 @@ describe('ask routes', () => {
     fs.writeFileSync(card, '<form data-cck-submit="pick"><button>Send</button></form>');
     fs.writeFileSync(path.join(root, 'card.md'), '# no');
     b = board();
-    api = await listen(b.app);
+    api = await serve(b.app);
   });
 
   after(() => {
