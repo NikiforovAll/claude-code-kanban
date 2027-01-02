@@ -3398,7 +3398,7 @@ const terminal = createTerminalClient({
   knownBlocks: () => panes.blockTargets(),
   onBlock: (event) => blockPanes.onEvent(event),
   isAllowedFolder,
-  onChange: () => broadcast({ type: 'terminals-update', ids: terminal.ids(), awaitingTrust: terminal.awaitingTrust(), programStatus: terminal.programStatus(), statusSilent: terminal.statusSilent(), backendNotice: terminal.backendNotice() }),
+  onChange: () => broadcast({ type: 'terminals-update', ids: terminal.ids(), terminalIds: terminal.terminalIds(), awaitingTrust: terminal.awaitingTrust(), programStatus: terminal.programStatus(), statusSilent: terminal.statusSilent(), backendNotice: terminal.backendNotice() }),
   onExit: (id) => {
     if (dispatched.get(id)) broadcast({ type: 'dispatch-update' });
   },

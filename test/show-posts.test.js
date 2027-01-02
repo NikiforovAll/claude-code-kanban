@@ -14,7 +14,7 @@ const FUNCTIONS = [
   'onShowPosted', 'postOpensCard', 'rememberShowPost', 'markShowPost', 'showCardInView', 'seeShowCard', 'loadShowPosts', 'setShowView',
   'saveShowView', 'resetShowPosts', 'dropShowPost', 'onShowRemoved', 'onShowCleared', 'syncShowCard', 'renderShow', 'drawShowCard',
   'showTicksHtml', 'openShowCard', 'openCardHere', 'saveRail', 'cardItem', 'dockActivePane', 'itemShowing', 'openRailItem', 'dockRailCommand', 'closeRailPanel', 'dockOnScreen', 'railOwner',
-  'railOnScreen', 'setRailPeekTimer', 'openRailPeek', 'dropRailPeek', 'endRailPeek', 'keepRailPeek', 'leaveRailTo', 'takeSessionRail', 'rememberTerminalIds', 'forgetEndedTerminals',
+  'railOnScreen', 'setRailPeekTimer', 'openRailPeek', 'dropRailPeek', 'endRailPeek', 'keepRailPeek', 'leaveRailTo', 'takeSessionRail', 'movedTerminalOf', 'rememberTerminalIds', 'forgetEndedTerminals', 'setRunningTerminals',
 ];
 
 function element() {
@@ -91,11 +91,22 @@ async function board({ view, posts = ['p1', 'p2'], terminals = { s1: 't1', s2: '
     layoutShow() {},
     syncAsk() {},
     loadTerminals: async () => {},
+    noteRunningTerminals: (ids) => { ctx.runningTerminals = new Set(ids); },
+    markOpenSessionRead() {},
+    setTrustWaiting() {},
+    syncTerminalTab() {},
+    pushTerminalClaims() {},
+    renderSessionViews() {},
+    renderActivityChip() {},
+    refreshInboxCount() {},
+    fetchSessions: async () => {},
+    sessions: [],
+    ibRows: null,
   });
   vm.runInContext(
     [
       'let showHostObserver = null, railPeek = null, railPeekCard = null, railPeekTimer = null;',
-      ...['railOf', 'railIds', 'cardChosen', 'cardOpen', 'cardPlaced', 'railWanted', 'hasShowMarks'].map(constSource),
+      ...['railOf', 'railIds', 'cardChosen', 'cardOpen', 'cardPlaced', 'railWanted', 'hasShowMarks', 'terminalMoved'].map(constSource),
       ...FUNCTIONS.map(fnSource),
       'Object.assign(this, { dockOnScreen, openRailPeek, endRailPeek, keepRailPeek });',
     ].join('\n'),
@@ -506,6 +517,22 @@ describe('the rail on a tab without the terminal, Tab style', () => {
     b.ctx.rememberTerminalIds([{ id: 's2', terminalId: 't1' }]);
     assert.deepEqual([b.savedView('s:s1'), b.savedView('t1').open], [undefined, 'a1']);
   });
+
+  // The list and the terminal's own message come over two connections, so either can be first.
+  for (const [first, told] of [['message', (b) => b.ctx.terminalIds.set('s2', 't1')], ['list', () => {}]]) {
+    it(`keeps the add-on open until the page shows the session that /clear made, with the ${first} first`, async () => {
+      const b = await away({ view: { open: 'a1', last: 'a1' }, terminals: { s1: 't1' } });
+      told(b);
+      b.ctx.setRunningTerminals(['s2'], [], {}, ['t1']);
+      assert.deepEqual([b.ctx.railOwner(), b.ctx.dockOnScreen(), b.savedView('s:s1')], ['t1', 'a1', undefined]);
+      b.ctx.currentSessionId = 's2';
+      b.ctx.syncShowCard();
+      assert.deepEqual([b.ctx.railOwner(), b.ctx.dockOnScreen()], ['t1', 'a1']);
+      b.ctx.currentSessionId = 's1';
+      b.ctx.syncShowCard();
+      assert.deepEqual([b.ctx.railOwner(), b.ctx.dockOnScreen()], ['s:s1', null]);
+    });
+  }
 
   it('leaves the card with the terminal when it ends', async () => {
     const b = await away({ view: { ...OPEN, docked: true } });

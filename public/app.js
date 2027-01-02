@@ -12473,7 +12473,7 @@ function setupEventSource() {
       }
 
       if (data.type === 'terminals-update' && Array.isArray(data.ids)) {
-        setRunningTerminals(data.ids, data.awaitingTrust, data.programStatus);
+        setRunningTerminals(data.ids, data.awaitingTrust, data.programStatus, data.terminalIds);
         hintSilentStatus(data.statusSilent);
         showBackendNotice(data.backendNotice);
         refetchUnknownProjects(data.ids);
@@ -22286,10 +22286,19 @@ function rememberTerminalIds(list) {
   store.writeJson(RAILS_KEY, rails);
 }
 
+const terminalMoved = (pty, tid) => [...terminalIds].some(([id, t]) => t === tid && id !== pty);
+
+// After /clear the page shows the old session until the new one has loaded. The rail stays with the terminal
+// meanwhile, else its panel would close for a moment and the terminal would resize twice.
+function movedTerminalOf(pty) {
+  const { terminalId } = showState;
+  const held = pty === showState.pty && terminalId && !runningTerminals.has(pty) && terminalMoved(pty, terminalId);
+  return held ? terminalId : null;
+}
+
 // A terminal that /clear or the resume picker gave to another session did not end, so it keeps its record.
 function leaveRailTo(pty, tid) {
-  const moved = [...terminalIds].some(([id, t]) => t === tid && id !== pty);
-  if (rails[tid] && !moved) saveRail(sessionOwner(pty), addonsOfRail(rails[tid]));
+  if (rails[tid] && !terminalMoved(pty, tid)) saveRail(sessionOwner(pty), addonsOfRail(rails[tid]));
 }
 
 // A new terminal goes on with what its session had open without one.
@@ -22336,7 +22345,7 @@ function syncShowCard() {
     showState.lookup = pty;
     loadTerminals().catch(() => {});
   }
-  const tid = pty ? (terminalIds.get(pty) ?? null) : null;
+  const tid = pty ? (terminalIds.get(pty) ?? movedTerminalOf(pty)) : null;
   const onTerminal = terminalInView();
   syncAsk(wantsTerminal() ? tid : null);
   const tab = pty && hasTerminalTab() && paneLayouts.has(pty) ? activeTabId(pty) : null;
@@ -24588,8 +24597,12 @@ function noteRunningTerminals(ids) {
   for (const id of started) showTerminalSplit(id);
 }
 
-function setRunningTerminals(ids, awaitingTrust = [], programStatus = {}) {
+function setRunningTerminals(ids, awaitingTrust = [], programStatus = {}, tids = []) {
   noteRunningTerminals(ids);
+  // Before the ended ones go: it can come ahead of the terminal's own `rekey`, and then only this tells that it moved.
+  tids.forEach((tid, i) => {
+    if (tid) terminalIds.set(ids[i], tid);
+  });
   reportedStatus = new Map(Object.entries(programStatus));
   reportsLoaded = true;
   markOpenSessionRead();
