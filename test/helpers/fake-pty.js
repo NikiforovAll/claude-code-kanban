@@ -15,9 +15,10 @@ function fakePty({ holdExit = false } = {}) {
     },
     spawn(file, args, opts) {
       let onExit = () => {};
+      const readers = new Set();
       const p = {
-        pid: 100000 + spawned.length, file, args, opts, env: opts?.env, written: [], emit: () => {},
-        onData(cb) { p.emit = cb; }, onExit(cb) { onExit = cb; }, write(d) { p.written.push(d); }, resize() {}, pause() {}, resume() {},
+        pid: 100000 + spawned.length, file, args, opts, env: opts?.env, written: [], emit: (d) => { for (const cb of [...readers]) cb(d); },
+        onData(cb) { readers.add(cb); return { dispose: () => readers.delete(cb) }; }, onExit(cb) { onExit = cb; }, write(d) { p.written.push(d); }, resize() {}, pause() {}, resume() {},
         exit() { onExit({ exitCode: 0 }); },
         kill() { if (!holdExit) setImmediate(() => onExit({ exitCode: 0 })); },
       };

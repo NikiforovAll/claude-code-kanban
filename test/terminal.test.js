@@ -1220,6 +1220,43 @@ describe('terminal restore', { concurrency: true }, () => {
   });
 });
 
+describe('terminal whose program ended', { skip: !WebSocket }, () => {
+  it('takes a resize and two kills from the page before the end is known', async () => {
+    const pty = fakePty({ holdExit: true });
+    const t = createTerminalService({
+      config: { enabled: true, restore: false, shell: SHELL, maxSessions: 30, scrollback: 100 },
+      net: { EXPOSED: false, upgradeVerdict: () => null },
+      pty, token: TOKEN, claudeDir: os.tmpdir(), which: (n) => n, isLiveElsewhere: () => false, resolveCwd: () => null, liveSessions: () => [],
+    });
+    const server = http.createServer().on('upgrade', (req, socket, head) => t.handleUpgrade(req, socket, head));
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const spawn = pty.spawn;
+    let resizes = 0;
+    let kills = 0;
+    pty.spawn = (...args) => {
+      const p = spawn(...args);
+      p.resize = () => { resizes++; throw new Error('Cannot resize a pty that has already exited'); };
+      p.kill = () => { kills++; };
+      return p;
+    };
+    const { ws } = await session(server.address().port, { id: 'aaaaaaaa-0000-0000-0000-000000000001', mode: 'shell' }, (g) => g.control.some((m) => m.t === 'ready'));
+    try {
+      pty.spawned[0].emit('hi');
+      await wait(20);
+      ws.send(JSON.stringify({ t: 'resize', cols: 90, rows: 30 }));
+      ws.send(JSON.stringify({ t: 'kill' }));
+      ws.send(JSON.stringify({ t: 'kill' }));
+      await until(() => resizes && kills);
+      await wait(20);
+      assert.equal(kills, 1);
+    } finally {
+      ws.terminate();
+      t.shutdown();
+      server.close();
+    }
+  });
+});
+
 describe('terminal reopen', { skip: !WebSocket }, () => {
   const A = 'aaaaaaaa-0000-0000-0000-000000000001';
 
